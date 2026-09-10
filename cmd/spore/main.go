@@ -874,13 +874,15 @@ func demo() {
 }
 
 // defaultDonateRegistry builds the operator's per-chain donation addresses.
-// Replace with real addresses before publishing; these are the user's known
-// rails.
+//
+// It ships with NO addresses: an operator fills these in at deploy time. A
+// wallet address in source is personal data, and baking one in also guarantees
+// that every fork of this repo donates to the same place.
 func defaultDonateRegistry() *donate.Registry {
 	r := donate.New()
 	r.Register(donate.Entry{
 		Chain:   "dero",
-		Address: "dero1qykyta6ntpd27nl0yq4xtzaf4ls6p5e9pqu0k2x4x3pqq5xavjsdxqgny8270", // spore dev (DERO)
+		Address: "", // TODO: the operator's own DERO address
 		Note:    "DERO mainnet",
 	})
 	r.Register(donate.Entry{

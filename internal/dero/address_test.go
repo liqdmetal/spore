@@ -6,7 +6,7 @@ import (
 )
 
 func TestValidateAddress(t *testing.T) {
-	valid := "dero1qykyta6ntpd27nl0yq4xtzaf4ls6p5e9pqu0k2x4x3pqq5xavjsdxqgny8270"
+	valid := "dero1qyqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqyqqhl3sy4"
 	if got, err := ValidateAddress(valid); err != nil || got != valid {
 		t.Fatalf("valid address: got %q err=%v", got, err)
 	}
