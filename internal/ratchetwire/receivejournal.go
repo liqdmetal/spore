@@ -328,7 +328,11 @@ func (e *DurableEndpoint) ReceiveNextJournaled(p Pointer, now time.Time, selectP
 		return nil, err
 	}
 	defer copySession.Erase()
-	plain, err := copySession.DecryptWithDeadline(frame.Message, frame.DeadlineTime())
+	framed, err := copySession.DecryptWithDeadline(frame.Message, frame.DeadlineTime())
+	if err != nil {
+		return nil, err
+	}
+	plain, err := unpadPlaintext(framed)
 	if err != nil {
 		return nil, err
 	}

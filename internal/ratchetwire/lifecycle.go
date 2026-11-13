@@ -258,7 +258,11 @@ func (e *DurableEndpoint) ReceiveNext(p Pointer, now time.Time) ([]byte, error) 
 	if frame.Kind != FrameMessage {
 		return nil, errors.New("ratchetwire: expected continuation")
 	}
-	plaintext, err := e.Sessions.Decrypt(frame.SessionID, frame.Message, frame.DeadlineTime())
+	framed, err := e.Sessions.Decrypt(frame.SessionID, frame.Message, frame.DeadlineTime())
+	if err != nil {
+		return nil, err
+	}
+	plaintext, err := unpadPlaintext(framed)
 	if err != nil {
 		return nil, err
 	}

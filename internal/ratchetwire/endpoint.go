@@ -171,7 +171,11 @@ func (e *Endpoint) SendNext(id [8]byte, plaintext []byte, deadline time.Time) (P
 	}
 	var ptr Pointer
 	err := e.Sessions.withSession(id, func(s *ratchet.Session) error {
-		msg, err := s.Encrypt(plaintext)
+		framed, err := padPlaintext(plaintext)
+		if err != nil {
+			return err
+		}
+		msg, err := s.Encrypt(framed)
 		if err != nil {
 			return err
 		}
@@ -199,7 +203,11 @@ func (e *Endpoint) ReceiveNext(p Pointer, now time.Time) ([]byte, error) {
 	if frame.Kind != FrameMessage {
 		return nil, errors.New("ratchetwire: expected continuation")
 	}
-	plaintext, err := e.Sessions.Decrypt(frame.SessionID, frame.Message, time.Unix(int64(frame.Deadline), 0))
+	framed, err := e.Sessions.Decrypt(frame.SessionID, frame.Message, time.Unix(int64(frame.Deadline), 0))
+	if err != nil {
+		return nil, err
+	}
+	plaintext, err := unpadPlaintext(framed)
 	if err != nil {
 		return nil, err
 	}
