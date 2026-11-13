@@ -332,11 +332,17 @@ func (e *DurableEndpoint) ReceiveNextJournaled(p Pointer, now time.Time, selectP
 	if err != nil {
 		return nil, err
 	}
-	plain, err := unpadPlaintext(framed)
+	plain, err := e.receivePlain(frame.SessionID, framed)
 	if err != nil {
 		return nil, err
 	}
 	next, err := copySession.Export()
+	if err != nil {
+		return nil, err
+	}
+	defer clear(next)
+	// Persist a capability recognised on this receive with the ratchet state.
+	next, err = withReplyPadCaps(next, e.Sessions.hasReplyPad(frame.SessionID), e.Sessions.hasAdvertised(frame.SessionID))
 	if err != nil {
 		return nil, err
 	}

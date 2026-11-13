@@ -68,7 +68,7 @@ func prepareJournal(t *testing.T, ep *DurableEndpoint, p Pointer) *ReceivePendin
 	defer session.Erase()
 	framed, err := session.DecryptWithDeadline(f.Message, f.DeadlineTime())
 	journalMust(t, err)
-	plain, err := unpadPlaintext(framed)
+	plain, err := ep.receivePlain(f.SessionID, framed)
 	journalMust(t, err)
 	next, err := session.Export()
 	journalMust(t, err)

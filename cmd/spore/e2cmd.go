@@ -1139,11 +1139,18 @@ func msgReplyE2(args []string) {
 	if err := ratchetwire.CheckSendAllowed(stateDir, sessionID, devState); err != nil {
 		check(err)
 	}
+	c, err := e2Carrier(fs)
+	check(err)
+	check(publishReplyPad(ep, sessionID, *ttl, func(raw []byte) error {
+		if _, err := c.PostPointer(context.Background(), resolvedTo, raw, 1); err != nil {
+			return err
+		}
+		fabricPublishPointer(context.Background(), fabricRoute, sessionID, raw)
+		return nil
+	}))
 	_, raw, err := ep.SendNext(sessionID, plaintext, time.Now().Add(*ttl))
 	check(err)
 	check(ratchetwire.RecordSend(stateDir, sessionID, devState))
-	c, err := e2Carrier(fs)
-	check(err)
 	r, err := c.PostPointer(context.Background(), resolvedTo, raw, 1)
 	check(err)
 	fmt.Printf("reply-e2 txid %s pointer %x\n", r.TxID, raw)

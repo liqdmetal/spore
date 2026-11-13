@@ -83,6 +83,13 @@ func newDurableEndpoint(body BodyStore, states *FileStateStore, expiry time.Dura
 		if err := e.Sessions.Restore(id, state); err != nil {
 			return nil, fmt.Errorf("ratchetwire: install restored session %x: %w", id, err)
 		}
+		peer, sent := hasReplyPadCaps(state)
+		if peer {
+			e.Sessions.setReplyPad(id)
+		}
+		if sent {
+			e.Sessions.setAdvertised(id)
+		}
 	}
 	if e.SessionExpiry > 0 {
 		if _, err := e.ExpireChecked(now); err != nil {
@@ -103,6 +110,10 @@ func (e *DurableEndpoint) StateDir() string {
 
 func (e *DurableEndpoint) save(id [8]byte) error {
 	state, err := e.Sessions.Export(id)
+	if err != nil {
+		return err
+	}
+	state, err = withReplyPadCaps(state, e.Sessions.hasReplyPad(id), e.Sessions.hasAdvertised(id))
 	if err != nil {
 		return err
 	}
@@ -167,6 +178,29 @@ func (e *DurableEndpoint) SendNext(id [8]byte, plaintext []byte, deadline time.T
 		return Pointer{}, nil, fmt.Errorf("ratchetwire: persist send transition: %w", err)
 	}
 	return p, raw, nil
+}
+
+// Advertise emits this endpoint's capability message on a session, at most once,
+// and durably records that it was sent. Callers publish the returned body
+// through the same carrier they use for messages; SendNext will not pad toward
+// this peer until that has happened.
+func (e *DurableEndpoint) Advertise(id [8]byte, deadline time.Time) (Pointer, []byte, bool, error) {
+	e.transitionMu.Lock()
+	defer e.transitionMu.Unlock()
+	if err := e.requireNoPendingReceive(); err != nil {
+		return Pointer{}, nil, false, err
+	}
+	p, raw, ok, err := e.Endpoint.Advertise(id, deadline)
+	if err != nil {
+		return Pointer{}, nil, false, err
+	}
+	if !ok {
+		return Pointer{}, nil, false, nil
+	}
+	if err := e.save(id); err != nil {
+		return Pointer{}, nil, false, fmt.Errorf("ratchetwire: persist advertisement: %w", err)
+	}
+	return p, raw, true, nil
 }
 
 // ReceiveFirst saves state after successful decryption.
@@ -262,7 +296,7 @@ func (e *DurableEndpoint) ReceiveNext(p Pointer, now time.Time) ([]byte, error) 
 	if err != nil {
 		return nil, err
 	}
-	plaintext, err := unpadPlaintext(framed)
+	plaintext, err := e.receivePlain(frame.SessionID, framed)
 	if err != nil {
 		return nil, err
 	}

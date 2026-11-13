@@ -139,9 +139,13 @@ func msgCheckInE2(args []string) {
 	check(err)
 
 	ep, _ := durableEndpointFromFlags(fs)
-	_, raw, err := ep.SendNext(sessionID, body, time.Now().Add(*ttl))
-	check(err)
 	c, err := e2Carrier(fs)
+	check(err)
+	check(publishReplyPad(ep, sessionID, *ttl, func(raw []byte) error {
+		_, err := c.PostPointer(context.Background(), *to, raw, 1)
+		return err
+	}))
+	_, raw, err := ep.SendNext(sessionID, body, time.Now().Add(*ttl))
 	check(err)
 	r, err := c.PostPointer(context.Background(), *to, raw, 1)
 	check(err)

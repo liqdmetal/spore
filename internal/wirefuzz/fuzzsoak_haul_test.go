@@ -64,6 +64,17 @@ func newSandbox(t *testing.T) sandbox {
 	gitIn(t, dir, "init", "--bare", "-q", sb.bare)
 	gitIn(t, dir, "clone", "-q", filepath.ToSlash(root), sb.repo)
 	gitIn(t, sb.repo, "remote", "set-url", "origin", sb.bare)
+	// The soak and the assertions below use main as the base branch. A clone
+	// inherits whichever branch the developer is on, so name it explicitly from
+	// the clone's own HEAD instead of assuming the checkout landed on main.
+	gitIn(t, sb.repo, "checkout", "-q", "-B", "main")
+	// The clone also carries the developer's own branch as a local ref. The
+	// sandbox models a checkout with one base branch, so drop the rest.
+	for _, b := range strings.Split(gitIn(t, sb.repo, "for-each-ref", "--format=%(refname:short)", "refs/heads"), "\n") {
+		if b = strings.TrimSpace(b); b != "" && b != "main" {
+			gitIn(t, sb.repo, "branch", "-D", b)
+		}
+	}
 	gitIn(t, sb.repo, "push", "-q", "origin", "main")
 
 	// The soak under test is the one in the working tree, which is what a

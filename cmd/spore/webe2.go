@@ -275,16 +275,7 @@ func (e *webE2) recvOnce(ctx context.Context, wrc, wlogin string) ([]webMsg, err
 		if entryID == "" || e.seen[entryID] {
 			continue
 		}
-		var plain []byte
-		var decErr error
-		switch frame.Kind {
-		case ratchetwire.FrameInit:
-			plain, decErr = ep.ReceiveFirstFromOPKPool(e.identity, e.spk, e.pool, frame, mustBody(e.store, ptr))
-		case ratchetwire.FrameMessage:
-			plain, decErr = ep.ReceiveNext(ptr, time.Now())
-		default:
-			decErr = ratchetwire.ErrLegacyDowngrade
-		}
+		m, show, decErr := e.ingestFrame(ep, frame, ptr)
 		if decErr != nil {
 			var pre *ratchetwire.PrekeyRejectedError
 			if errors.As(decErr, &pre) {
@@ -293,10 +284,10 @@ func (e *webE2) recvOnce(ctx context.Context, wrc, wlogin string) ([]webMsg, err
 			continue
 		}
 		e.seen[entryID] = true
-		m := webMsg{Txid: entry.TXID, Text: string(plain)}
-		if card := classifyWebPlain(plain); card.Kind != "" {
-			m.Card = &card
+		if !show {
+			continue
 		}
+		m.Txid = entry.TXID
 		out = append(out, m)
 	}
 	e.cursor = maxHeight
@@ -304,6 +295,38 @@ func (e *webE2) recvOnce(ctx context.Context, wrc, wlogin string) ([]webMsg, err
 		_ = os.WriteFile(e.cursorFile, b, 0o600)
 	}
 	return out, nil
+}
+
+// ingestFrame decodes one incoming E2 frame and renders it for the browser
+// inbox. The bool is false for a frame that carries protocol state only — a
+// reply-padding capability — which must never surface as a message.
+//
+// Decryption goes through the same Endpoint the CLI uses, so a padded reply is
+// unpadded exactly once, inside ratchetwire, and Text here is the sender's
+// original payload. Nothing downstream may unpad again: a payload that happens
+// to look like a padded frame is still ordinary text.
+func (e *webE2) ingestFrame(ep *ratchetwire.DurableEndpoint, frame ratchetwire.Frame, ptr ratchetwire.Pointer) (webMsg, bool, error) {
+	var plain []byte
+	var err error
+	switch frame.Kind {
+	case ratchetwire.FrameInit:
+		plain, err = ep.ReceiveFirstFromOPKPool(e.identity, e.spk, e.pool, frame, mustBody(e.store, ptr))
+	case ratchetwire.FrameMessage:
+		plain, err = ep.ReceiveNext(ptr, time.Now())
+	default:
+		err = ratchetwire.ErrLegacyDowngrade
+	}
+	if err != nil {
+		return webMsg{}, false, err
+	}
+	if ratchetwire.IsControlMessage(plain) {
+		return webMsg{}, false, nil
+	}
+	m := webMsg{Text: string(plain)}
+	if card := classifyWebPlain(plain); card.Kind != "" {
+		m.Card = &card
+	}
+	return m, true, nil
 }
 
 // mustBody mirrors the CLI's body fetch: the body must be present because the

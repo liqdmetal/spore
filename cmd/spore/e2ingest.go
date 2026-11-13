@@ -291,6 +291,11 @@ func (g *e2Ingestor) ingest(inc chain.Incoming, frame ratchetwire.Frame, p ratch
 		}
 		return
 	}
+	if ratchetwire.IsControlMessage(plain) {
+		// A capability frame is protocol state, not a message: receiving it
+		// already opted the session in, so drop it from the inbox.
+		return
+	}
 	if frame.Kind == ratchetwire.FrameMessage && (handoff.IsEnvelope(plain) || handoff.IsReceipt(plain)) {
 		// The journal callback already committed the event/receipt atomically.
 		// Do not run application persistence a second time after deleting it.
@@ -400,6 +405,12 @@ func (g *e2Ingestor) ingest(inc chain.Incoming, frame ratchetwire.Frame, p ratch
 		// Reply "delivered" on the same session; the sender's recv
 		// side prints it as an ack line. Best-effort: a failed ack
 		// send or post is logged, never fatal.
+		if advErr := publishReplyPad(g.ep, frame.SessionID, g.ackTTL, func(raw []byte) error {
+			_, err := g.carrier.PostPointer(g.ackCtx, inc.Sender, raw, 1)
+			return err
+		}); advErr != nil {
+			fmt.Fprintln(os.Stderr, "e2 ack advertise:", advErr)
+		}
 		_, raw, ackErr := sendReceipt(g.ep, frame.SessionID, inc.TxID, "delivered", g.ackTTL)
 		if ackErr != nil {
 			fmt.Fprintln(os.Stderr, "e2 ack:", ackErr)
