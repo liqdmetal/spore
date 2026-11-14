@@ -93,6 +93,7 @@ func runNetDoctorChecks(o netProbeOpts) []doctorCheck {
 	if o.RelayBase != "" {
 		out = append(out, checkScorecard(o))
 	}
+	out = append(out, checkLoRaBridge(o))
 	return out
 }
 
