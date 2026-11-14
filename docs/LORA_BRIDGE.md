@@ -121,7 +121,13 @@ seq, and never touches duty debits.
   gone) and silent skip is impossible (the flag says so). Cursors
   inside or past the retained window report `"cursor_evicted":
   false`. `since=0` on an untrimmed log is not an eviction
-  (oldest_seq is 1).
+  (oldest_seq is 1). The Go carrier client enforces this:
+  `ListIncoming` on an evicted cursor returns `*CursorEvictedError`
+  (never a partial tail), and `chain.Watch` resyncs from `OldestSeq`
+  via the `chain.CursorResyncer` interface while surfacing the
+  eviction once on its error channel. The Aurora shim's
+  `BridgeClient.recv_full` exposes the same fields and counts each
+  eviction as a `cursor_resyncs` metric.
 
 ### 4.3 `GET /status`
 

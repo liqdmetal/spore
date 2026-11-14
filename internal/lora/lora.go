@@ -88,6 +88,30 @@ var (
 	ErrDutyExhausted = errors.New("lora: duty-cycle budget exhausted (refusing before transmission)")
 )
 
+// CursorEvictedError reports that ListIncoming's cursor points at
+// frames the bridge has evicted (retention cap or TTL expiry): those
+// frames are gone and can never be delivered. OldestSeq is the first
+// retained seq — the cursor to resync from. Callers resume at
+// OldestSeq; chain.Watch does so automatically via ResyncCursor.
+type CursorEvictedError struct {
+	Cursor    uint64 // the stale cursor that was requested
+	OldestSeq uint64 // first retained frame seq (resync from here)
+}
+
+func (e *CursorEvictedError) Error() string {
+	return fmt.Sprintf("lora: cursor %d evicted by bridge retention (oldest retained seq %d); resync from %d",
+		e.Cursor, e.OldestSeq, e.OldestSeq)
+}
+
+// ResyncCursor implements chain.CursorResyncer.
+func (b *Backend) ResyncCursor(err error) (uint64, bool) {
+	var evicted *CursorEvictedError
+	if errors.As(err, &evicted) && evicted.OldestSeq > 0 {
+		return evicted.OldestSeq, true
+	}
+	return 0, false
+}
+
 // Region ceilings pin the regional max payload (EU868/US915/AU868 class).
 var regionCeilings = map[string]int{
 	"EU868": 242,
@@ -360,16 +384,28 @@ type frame struct {
 
 // ListIncoming returns V1 pointer frames at or after the seq cursor,
 // skipping self-sends and any non-pointer frames (other protocols sharing
-// the channel).
+// the channel). If the cursor points at evicted frames it returns a
+// *CursorEvictedError (never a silently partial tail); resume from its
+// OldestSeq.
 func (b *Backend) ListIncoming(ctx context.Context, min uint64) ([]chain.Incoming, error) {
 	if err := b.validateConfig(); err != nil {
 		return nil, err
 	}
 	var v struct {
-		Frames []frame `json:"frames"`
+		Frames        []frame `json:"frames"`
+		OldestSeq     uint64  `json:"oldest_seq"`
+		CursorEvicted bool    `json:"cursor_evicted"`
 	}
 	if err := b.get(ctx, fmt.Sprintf("/recv?since=%d", min), &v); err != nil {
 		return nil, err
+	}
+	if v.CursorEvicted {
+		// The bridge evicted frames at or below min (retention cap or
+		// TTL). Returning the retained-only tail as if it were
+		// complete would silently skip the gap, so fail explicitly:
+		// the caller resyncs from OldestSeq (chain.Watch does this
+		// automatically via ResyncCursor).
+		return nil, &CursorEvictedError{Cursor: min, OldestSeq: v.OldestSeq}
 	}
 	out := []chain.Incoming{}
 	for _, f := range v.Frames {
