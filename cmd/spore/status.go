@@ -21,6 +21,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -30,6 +31,7 @@ import (
 	"github.com/liqdmetal/spore/internal/crypto"
 	"github.com/liqdmetal/spore/internal/evm"
 	"github.com/liqdmetal/spore/internal/handoff"
+	"github.com/liqdmetal/spore/internal/lora"
 	"github.com/liqdmetal/spore/internal/ratchetwire"
 )
 
@@ -338,11 +340,25 @@ func statuscmd(args []string) {
 		probes = append(probes, statusProbe{name: chainName, skipped: true, detail: "No carrier RPC endpoint is configured; no network probe was attempted."})
 	} else {
 		var buildErr error
-		c, buildErr = backend.Build(ctx, backend.ChainConfig{Type: chainName, RPC: fs.Lookup("rpc").Value.String(), Login: fs.Lookup("rpc-login").Value.String(), From: fs.Lookup("from").Value.String(), KeyFile: fs.Lookup("keyfile").Value.String(), ProgramID: fs.Lookup("program").Value.String(), Mailbox: mailboxContractOrDefault(fs)})
+		c, buildErr = backend.Build(ctx, backend.ChainConfig{Type: chainName, RPC: fs.Lookup("rpc").Value.String(), Login: fs.Lookup("rpc-login").Value.String(), From: fs.Lookup("from").Value.String(), Address: fs.Lookup("address").Value.String(), Network: fs.Lookup("network").Value.String(), KeyFile: fs.Lookup("keyfile").Value.String(), ProgramID: fs.Lookup("program").Value.String(), Mailbox: mailboxContractOrDefault(fs)})
 		if buildErr != nil {
 			probes = append(probes, statusProbe{name: chainName, detail: buildErr.Error()})
 		} else {
-			probes = append(probes, probeChain(ctx, c))
+			probe := probeChain(ctx, c)
+			// LoRa enrichment: the pager tier's real budget is airtime.
+			// probeChain already proved the bridge answers; Status()
+			// adds the duty-cycle/SF/RX-window facts. A status failure
+			// must not flip an otherwise-ok probe to bad (the bridge is
+			// up — it just could not serve stats right now).
+			if lb, ok := c.(*lora.Backend); ok && probe.ok {
+				if st, serr := lb.Status(ctx); serr == nil {
+					probe.detail = fmt.Sprintf("ok (LoRa airtime %.0f/%.0f ms, duty %.1f%%, SF%d, RX %ds; bridge status, no live radio claim)",
+						st.AirtimeUsedMS, st.AirtimeBudgetMS, st.DutyCyclePct, st.SpreadingFactor, st.ReceiveWindowSec)
+				} else {
+					probe.detail = fmt.Sprintf("ok (bridge status unavailable: %v)", serr)
+				}
+			}
+			probes = append(probes, probe)
 		}
 	}
 
@@ -437,7 +453,26 @@ func mailboxStatusLine(mailbox string, connectedChainID uint64, known bool) stri
 	return fmt.Sprintf("  mailbox       %-25s chain=%s  user override (-mailbox / config evm_mailbox)", truncMid(mailbox, 22), chainID)
 }
 
+// Endpoint redaction for probe details (discrepancy D1, resolved):
+// transport errors from Go's http client embed the full endpoint URL
+// (and dial errors the host:port), which must never reach doctor/status
+// output — the dedicated lora-bridge check already redacts, and the
+// generic probe must match it. Details keep their shape ("address: …",
+// "node/chain: …") with endpoints replaced by <endpoint>.
+var (
+	probeURLRe  = regexp.MustCompile(`https?://[^\s"'\]\),;]+`)
+	probeDialRe = regexp.MustCompile(`dial tcp [^:\s]+:\d+`)
+)
+
+func redactProbeDetail(s string) string {
+	s = probeURLRe.ReplaceAllString(s, "<endpoint>")
+	s = probeDialRe.ReplaceAllString(s, "dial tcp <endpoint>")
+	return s
+}
+
 // probeChain checks one chain.Chain: reachable (Height succeeds) + address.
+// Both failure details pass through redactProbeDetail so no endpoint URL
+// or host:port from a transport error reaches doctor/status output.
 func probeChain(ctx context.Context, c chain.Chain) statusProbe {
 	name := c.Name()
 	sp := statusProbe{name: name}
@@ -447,7 +482,7 @@ func probeChain(ctx context.Context, c chain.Chain) statusProbe {
 	addr, aerr := c.Address(addrCtx)
 	if aerr != nil {
 		sp.ok = false
-		sp.detail = fmt.Sprintf("address: %v", aerr)
+		sp.detail = redactProbeDetail(fmt.Sprintf("address: %v", aerr))
 		return sp
 	}
 	sp.address = addr
@@ -458,7 +493,7 @@ func probeChain(ctx context.Context, c chain.Chain) statusProbe {
 	h, herr := c.Height(hctx)
 	if herr != nil {
 		sp.ok = false
-		sp.detail = fmt.Sprintf("node/chain: %v", herr)
+		sp.detail = redactProbeDetail(fmt.Sprintf("node/chain: %v", herr))
 		return sp
 	}
 	sp.height = h
