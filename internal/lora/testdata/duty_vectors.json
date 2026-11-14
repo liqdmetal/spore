@@ -1,0 +1,212 @@
+{
+  "vectors": [
+    {
+      "used_ms": 0,
+      "budget_ms": 36000,
+      "sf": 10,
+      "tier": "ok",
+      "frames_remaining": 46.1368,
+      "sf_estimate": false
+    },
+    {
+      "used_ms": 24295,
+      "budget_ms": 36000,
+      "sf": 10,
+      "tier": "ok",
+      "frames_remaining": 15.0009,
+      "sf_estimate": false
+    },
+    {
+      "used_ms": 24296,
+      "budget_ms": 36000,
+      "sf": 10,
+      "tier": "warn",
+      "frames_remaining": 14.9996,
+      "sf_estimate": false
+    },
+    {
+      "used_ms": 25199,
+      "budget_ms": 36000,
+      "sf": 10,
+      "tier": "warn",
+      "frames_remaining": 13.8423,
+      "sf_estimate": false
+    },
+    {
+      "used_ms": 25500,
+      "budget_ms": 36000,
+      "sf": 10,
+      "tier": "warn",
+      "frames_remaining": 13.4566,
+      "sf_estimate": false
+    },
+    {
+      "used_ms": 30599,
+      "budget_ms": 36000,
+      "sf": 10,
+      "tier": "warn",
+      "frames_remaining": 6.9218,
+      "sf_estimate": false
+    },
+    {
+      "used_ms": 30600,
+      "budget_ms": 36000,
+      "sf": 10,
+      "tier": "crit",
+      "frames_remaining": 6.9205,
+      "sf_estimate": false
+    },
+    {
+      "used_ms": 33000,
+      "budget_ms": 36000,
+      "sf": 9,
+      "tier": "crit",
+      "frames_remaining": 6.9589,
+      "sf_estimate": false
+    },
+    {
+      "used_ms": 34000,
+      "budget_ms": 36000,
+      "sf": 10,
+      "tier": "crit",
+      "frames_remaining": 2.5632,
+      "sf_estimate": false
+    },
+    {
+      "used_ms": 35000,
+      "budget_ms": 36000,
+      "sf": 10,
+      "tier": "crit",
+      "frames_remaining": 1.2816,
+      "sf_estimate": false
+    },
+    {
+      "used_ms": 35999,
+      "budget_ms": 36000,
+      "sf": 10,
+      "tier": "crit",
+      "frames_remaining": 0.0013,
+      "sf_estimate": false
+    },
+    {
+      "used_ms": 36000,
+      "budget_ms": 36000,
+      "sf": 10,
+      "tier": "exhausted",
+      "frames_remaining": 0,
+      "sf_estimate": false
+    },
+    {
+      "used_ms": 36001,
+      "budget_ms": 36000,
+      "sf": 10,
+      "tier": "exhausted",
+      "frames_remaining": 0,
+      "sf_estimate": false
+    },
+    {
+      "used_ms": 50000,
+      "budget_ms": 36000,
+      "sf": 12,
+      "tier": "exhausted",
+      "frames_remaining": 0,
+      "sf_estimate": false
+    },
+    {
+      "used_ms": 0,
+      "budget_ms": 0,
+      "sf": 10,
+      "tier": "ok",
+      "frames_remaining": -1,
+      "sf_estimate": false
+    },
+    {
+      "used_ms": 1000,
+      "budget_ms": -1,
+      "sf": 10,
+      "tier": "ok",
+      "frames_remaining": -1,
+      "sf_estimate": false
+    },
+    {
+      "used_ms": 0,
+      "budget_ms": 36000,
+      "sf": 7,
+      "tier": "ok",
+      "frames_remaining": 269.9136,
+      "sf_estimate": false
+    },
+    {
+      "used_ms": 1000,
+      "budget_ms": 36000,
+      "sf": 12,
+      "tier": "warn",
+      "frames_remaining": 11.2138,
+      "sf_estimate": false
+    },
+    {
+      "used_ms": 0,
+      "budget_ms": 36000,
+      "sf": 5,
+      "tier": "ok",
+      "frames_remaining": 46.1368,
+      "sf_estimate": true
+    },
+    {
+      "used_ms": 0,
+      "budget_ms": 36000,
+      "sf": 13,
+      "tier": "ok",
+      "frames_remaining": 46.1368,
+      "sf_estimate": true
+    },
+    {
+      "used_ms": 20000,
+      "budget_ms": 36000,
+      "sf": 8,
+      "tier": "ok",
+      "frames_remaining": 67.7874,
+      "sf_estimate": false
+    },
+    {
+      "used_ms": 3000,
+      "budget_ms": 36000,
+      "sf": 11,
+      "tier": "ok",
+      "frames_remaining": 19.1369,
+      "sf_estimate": false
+    },
+    {
+      "used_ms": 248400,
+      "budget_ms": 360000,
+      "sf": 10,
+      "tier": "ok",
+      "frames_remaining": 143.0241,
+      "sf_estimate": false
+    },
+    {
+      "used_ms": 252000,
+      "budget_ms": 360000,
+      "sf": 10,
+      "tier": "warn",
+      "frames_remaining": 138.4104,
+      "sf_estimate": false
+    },
+    {
+      "used_ms": 306000,
+      "budget_ms": 360000,
+      "sf": 10,
+      "tier": "crit",
+      "frames_remaining": 69.2052,
+      "sf_estimate": false
+    },
+    {
+      "used_ms": 324000,
+      "budget_ms": 360000,
+      "sf": 10,
+      "tier": "crit",
+      "frames_remaining": 46.1368,
+      "sf_estimate": false
+    }
+  ]
+}

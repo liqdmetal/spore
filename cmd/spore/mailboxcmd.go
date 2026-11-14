@@ -43,6 +43,8 @@ func addChainFlags(fs *flag.FlagSet) {
 	fs.String("rpc", "", "wallet/daemon JSON-RPC endpoint")
 	fs.String("rpc-login", "", "RPC basic auth user:pass")
 	fs.String("from", "", "our address (evm / chain)")
+	fs.String("address", "", "carrier wallet/address")
+	fs.String("network", "", "carrier network/region profile (tron|nile|shasta|testnet, lora region EU868|US915|AU868)")
 	fs.String("keyfile", "", "solana signer keypair JSON path")
 	fs.String("program", "", "solana mailbox program id (default mainnet)")
 	fs.String("mailbox", "", "evm: MyceliumMailbox contract address (log-based delivery)")

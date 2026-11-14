@@ -88,6 +88,7 @@ Fee column: numbers as given in input; currency unit probe pending except where 
 | **Tron** | **0 to ~0.30 TRX** | **~3 s readable; ~57 s irreversible** | memo ~200 B; V1 100 chars, V2 144 chars | no primitive; body-only compost | **shipped** (`internal/tron`, v0.11.0); not live-verified |
 | Bitcoin | ~$0.02-2 (feerate-dependent) | ~10 min-1 h (1-6 conf) | OP_RETURN 80 B; **code V1-only** (V2 108 B script refused) | immutable; body-only compost | carrier implementation; anchor |
 | Monero (XMR) | n/a | n/a | 8 B payment-id seam | n/a | **refused** for E2 pointer; never downgraded |
+| **LoRa** | **0 USD (airtime)** | **minutes (SF + RX windows + duty cycle)** | **V1 only: 74 B / 100 chars; plans <74 B refused** | **no primitive; body-only compost** | **pager-tier carrier** (`internal/lora`) behind a modem-bridge HTTP client; no Internet, no anchor claim, no sender anonymity on air; duty-cycle-limited (~60-100 msgs/day/device) |
 
 ### 2.2 Tiers over the existing Chain seam
 
