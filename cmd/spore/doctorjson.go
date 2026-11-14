@@ -15,6 +15,7 @@ import (
 	"github.com/liqdmetal/spore/internal/safehttp"
 	"github.com/liqdmetal/spore/internal/secure"
 	"github.com/liqdmetal/spore/internal/session"
+	"github.com/liqdmetal/spore/internal/transport"
 )
 
 const doctorJSONSchema = "spore/doctor/v1"
@@ -214,7 +215,19 @@ func buildDoctorJSONReport(o doctorJSONOptions) doctorJSONReport {
 	if o.Live {
 		add("live-probes", "skipped", "-live was not run because JSON mode performs no network or store probes.", "Run `spore doctor -live` separately only when its effects are acceptable.")
 	}
+	add("dns", "skipped", "No DNS lookup was made in read-only JSON mode.", "Run `spore doctor -live -host <host:port>` to check resolution, TLS, QUIC, and latency.")
+	add("tls", "skipped", "No TLS handshake was made in read-only JSON mode.", "Run `spore doctor -live -host <host:port>` to check TLS version and certificate expiry.")
+	add("quic", "skipped", "No QUIC handshake was made in read-only JSON mode.", "Run `spore doctor -live -host <host:port>` to check QUIC reachability.")
+	add("relay-latency", "skipped", "No latency probe was made in read-only JSON mode.", "Run `spore doctor -live -host <host:port>` to measure connect latency.")
+	add("clock-skew", "skipped", "No remote clock comparison was made in read-only JSON mode.", "Run `spore doctor -live` to compare against the egress echo server's Date header.")
+	add("nat", "skipped", "No egress classification was made in read-only JSON mode.", "Run `spore doctor -live -host <host:port>` to classify NAT via the egress echo.")
+	add("storage-integrity", "skipped", "Body hash verification was not run in read-only JSON mode.", "Run `spore doctor -live -dir <store-dir>` to hash-verify stored bodies.")
 	add("lora-bridge", "skipped", "No LoRa bridge status was queried in read-only JSON mode.", "Run `spore doctor -live -chain lora -rpc <bridge-url>` to probe the modem bridge airtime/duty-cycle status.")
+	add("relay-scorecard", "skipped", "No relay scorecard was fetched in read-only JSON mode.", "Run `spore doctor -live -relay <base> [-relay-pin <hex>]` to verify the signed scorecard.")
+	add("transport", "skipped",
+		fmt.Sprintf("Peer transports in this binary: auto races %s with Happy Eyeballs staggering (TCP baseline first). The winning path is printed by `spore-peer fetch`/`put` as 'via <transport> <addr>' and probed against a peer with -live -peer host:port.",
+			strings.Join(transport.DefaultChain(), ", ")),
+		"Run `spore doctor -live -peer <host:port>` to see which transport wins against a peer.")
 
 	r.finish()
 	return r

@@ -287,6 +287,9 @@ func doctorcmd(args []string) {
 	storeURL := fs.String("store", "", "with -live: mailbox base URL (https://host/u/<name>) for a real store round-trip")
 	storeTok := fs.String("store-token", "", "with -live: bearer token for -store")
 	relayHop := fs.String("relay", "", "with -live: anonymous relay hop base URL (e.g. https://relay.example.org) — probes body writes through the relay instead of straight to -store")
+	peer := fs.String("peer", "", "with -live: direct peer host:port for the transport-diversity probe (TCP/QUIC/WebSocket race; reports the winning path)")
+	host := fs.String("host", "", "with -live: network target host[:port] for DNS/TLS/QUIC/latency checks (defaults to -peer/-relay/-store host)")
+	relayPin := fs.String("relay-pin", "", "with -live: expected hex Ed25519 pubkey for the relay scorecard (out-of-band pin)")
 	jsonOutput := fs.Bool("json", false, "emit a machine-readable, read-only local diagnostic report (no network probes)")
 	tor := fs.Bool("tor", false, "probe every carrier through a SOCKS5 proxy and report which answer with real payloads")
 	torProxy := fs.String("tor-proxy", "127.0.0.1:9050", "with -tor: SOCKS5 proxy host:port (Tor SocksPort)")
@@ -378,9 +381,36 @@ func doctorcmd(args []string) {
 			Store:    *storeURL,
 			StoreTok: *storeTok,
 			Relay:    *relayHop,
+			Peer:     *peer,
 			RPC:      fs.Lookup("rpc").Value.String(),
 			RPCLogin: fs.Lookup("rpc-login").Value.String(),
 			Timeout:  *timeout,
+		}))
+	}
+
+	// Network diagnostics (DNS/TLS/QUIC/latency/NAT/clock/storage/scorecard).
+	// Live-only: every check is a real network probe; JSON mode is read-only.
+	if *live {
+		fmt.Println("  --- network diagnostics ---")
+		netHost := *host
+		if netHost == "" {
+			netHost = *peer
+		}
+		if netHost == "" && *relayHop != "" {
+			netHost = *relayHop
+		}
+		if netHost == "" && *storeURL != "" {
+			netHost = *storeURL
+		}
+		report(runNetDoctorChecks(netProbeOpts{
+			Host:      netHost,
+			RelayBase: *relayHop,
+			RelayPin:  *relayPin,
+			Dir:       *dir,
+			Timeout:   *timeout,
+			Chain:     fs.Lookup("chain").Value.String(),
+			RPC:       fs.Lookup("rpc").Value.String(),
+			Network:   fs.Lookup("network").Value.String(),
 		}))
 	}
 
