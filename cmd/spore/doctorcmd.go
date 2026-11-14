@@ -292,6 +292,15 @@ func doctorcmd(args []string) {
 	torProxy := fs.String("tor-proxy", "127.0.0.1:9050", "with -tor: SOCKS5 proxy host:port (Tor SocksPort)")
 	torTimeout := fs.Duration("tor-timeout", 15*time.Second, "with -tor: per-carrier timeout")
 	addChainFlags(fs) // optional -chain/-rpc probe (same flags as `spore status`)
+	// Address/network/base-url belong to the shared chain probe: tron and
+	// lora build need them, and the generic probe must not fail carriers
+	// for a flag the doctor flagset never registered. (address may
+	// already exist in this flagset — never redefine.)
+	for _, name := range []string{"address", "network", "base-url"} {
+		if fs.Lookup(name) == nil {
+			fs.String(name, "", "carrier address/network/endpoint (chain probe)")
+		}
+	}
 	_ = fs.Parse(args)
 
 	if *jsonOutput {

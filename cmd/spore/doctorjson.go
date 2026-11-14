@@ -214,6 +214,7 @@ func buildDoctorJSONReport(o doctorJSONOptions) doctorJSONReport {
 	if o.Live {
 		add("live-probes", "skipped", "-live was not run because JSON mode performs no network or store probes.", "Run `spore doctor -live` separately only when its effects are acceptable.")
 	}
+	add("lora-bridge", "skipped", "No LoRa bridge status was queried in read-only JSON mode.", "Run `spore doctor -live -chain lora -rpc <bridge-url>` to probe the modem bridge airtime/duty-cycle status.")
 
 	r.finish()
 	return r
