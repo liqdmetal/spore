@@ -3,8 +3,10 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -214,5 +216,108 @@ func TestProbeChainReachableStillOK(t *testing.T) {
 	p := probeChain(context.Background(), b)
 	if !p.ok || p.detail != "ok" || p.address != "devA" || p.height != 9 {
 		t.Fatalf("reachable probe wrong: %+v", p)
+	}
+}
+
+// fakeBridgeFull is a stateful bridge: /send stores the frame,
+// /recv returns it — so the doctor round-trip probe can observe it.
+// seen toggles whether /recv ever serves the sent frame (a real
+// half-duplex radio typically cannot hear its own TX).
+func fakeBridgeFull(t *testing.T, seen bool) *httptest.Server {
+	t.Helper()
+	var seq uint64 = 9
+	var frames []map[string]any
+	mux := http.NewServeMux()
+	mux.HandleFunc("/status", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"airtime_used_ms": 1800, "airtime_budget_ms": 36000,
+			"duty_cycle_pct": 5.0, "sf": 10, "rx_window_s": 2, "seq": seq,
+		})
+	})
+	mux.HandleFunc("/send", func(w http.ResponseWriter, r *http.Request) {
+		var req map[string]string
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		seq++
+		fid := fmt.Sprintf("frame-%d", seq)
+		frames = append(frames, map[string]any{
+			"id": fid, "from": req["from"], "to": req["to"],
+			"payload": req["payload"], "seq": seq, "sf": 10, "rssi": -95,
+		})
+		_ = json.NewEncoder(w).Encode(map[string]any{"txid": fid})
+	})
+	mux.HandleFunc("/recv", func(w http.ResponseWriter, r *http.Request) {
+		since := uint64(0)
+		if s := r.URL.Query().Get("since"); s != "" {
+			since, _ = strconv.ParseUint(s, 10, 64)
+		}
+		var out []map[string]any
+		for _, f := range frames {
+			if f["seq"].(uint64) >= since {
+				out = append(out, f)
+			}
+		}
+		if !seen {
+			out = nil
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"frames": out, "oldest_seq": 1, "cursor_evicted": false,
+		})
+	})
+	return httptest.NewServer(mux)
+}
+
+// TestCheckLoRaBridgeRoundTripVerified: the probe sends a test
+// pointer and polls it back — the note says so, and nothing
+// address-like leaks into the report.
+func TestCheckLoRaBridgeRoundTripVerified(t *testing.T) {
+	srv := fakeBridgeFull(t, true)
+	defer srv.Close()
+	o := netProbeOpts{Timeout: 5 * time.Second, Chain: "lora", RPC: srv.URL}
+	c := checkLoRaBridge(o)
+	if !c.OK {
+		t.Fatalf("round-trip-verified bridge must be OK: %+v", c)
+	}
+	if !strings.Contains(c.Note, "round-trip verified") {
+		t.Fatalf("note must report the verified round trip: %q", c.Note)
+	}
+	for _, leak := range []string{srv.URL, "doctor-selftest"} {
+		if strings.Contains(c.Note, leak) {
+			t.Fatalf("redaction leak: note contains %q: %q", leak, c.Note)
+		}
+	}
+}
+
+// TestCheckLoRaBridgeRoundTripUnobserved: send accepted but never
+// heard back (half-duplex radio). The note says so honestly and
+// the check stays OK — the send path itself already worked.
+func TestCheckLoRaBridgeRoundTripUnobserved(t *testing.T) {
+	srv := fakeBridgeFull(t, false)
+	defer srv.Close()
+	o := netProbeOpts{Timeout: 5 * time.Second, Chain: "lora", RPC: srv.URL}
+	c := checkLoRaBridge(o)
+	if !c.OK {
+		t.Fatalf("unobserved loopback must stay OK: %+v", c)
+	}
+	if !strings.Contains(c.Note, "round-trip not observed") {
+		t.Fatalf("note must report the missed loopback: %q", c.Note)
+	}
+}
+
+// TestCheckLoRaBridgeSendRefused: a bridge that answers /status
+// but refuses /send (the /status-only fake 404s it) degrades to a
+// redacted probe note, never a run-killer.
+func TestCheckLoRaBridgeSendRefused(t *testing.T) {
+	srv := fakeBridge(t, 1800, 36000, 5.0, 10)
+	defer srv.Close()
+	o := netProbeOpts{Timeout: 5 * time.Second, Chain: "lora", RPC: srv.URL}
+	c := checkLoRaBridge(o)
+	if !c.OK {
+		t.Fatalf("send-refused bridge must stay OK: %+v", c)
+	}
+	if !strings.Contains(c.Note, "round-trip probe: send refused") {
+		t.Fatalf("note must report the refused probe: %q", c.Note)
 	}
 }
