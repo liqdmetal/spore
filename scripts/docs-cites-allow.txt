@@ -37,6 +37,7 @@ api-key	a secret-bearing flag the deployment-unit checker refuses in ExecStart; 
 rpc-server	a monerod flag cited when reading the wallet RPC, not a spore flag
 getAccountInfo	Solana JSON-RPC method, not code in this repository
 getSignaturesForAddress	Solana JSON-RPC method, not code in this repository
+BridgeClient.recv_full	the Aurora shim's own client method, returning cursor_evicted/oldest_seq beside frames; lives in the aurora-hosted-vtt checkout, not here
 wallet_rpc_server.cpp	Monero's source file, cited when discussing the upstream wallet RPC
 FigdcZH8Kf9HP9a1vDGUNU32HrxjFSArRxemyXJ5X3Wf	an example address in solana-program/README.md, not a constant in code
 GbNWrvkTgRgPp8n1BPoh9Erp47fVFDNtoX6f1FKBraAs	an example address in LIVE_NODES.md and solana-program/README.md, not a constant in code
