@@ -279,3 +279,111 @@ func TestMailboxTrimLogIntegration(t *testing.T) {
 }
 
 func i64(v int64) string { return strconv.FormatInt(v, 10) }
+
+// --------------------------------------------------------------------------
+// Retention must be able to say how old a record is. It could not.
+//
+// MEASURED before the fix, on this tree: a legacy plaintext line written before
+// `received_at` existed decodes with ReceivedAt == 0, and Trim's age test was
+//     if ttl > 0 && m.ReceivedAt > 0 && m.ReceivedAt < cut
+// so an undated line failed the guard's own precondition and was KEPT on every
+// Trim, whatever the TTL:
+//     {"kind":"text","txid":"undated-ancient","text":"no timestamp at all"}
+// survived Trim at DefaultLogTTL with `now` advanced a full YEAR past the
+// write, and Trim then re-encrypted it and All() served it back.
+//
+// That falsifies the "messages rot" claim (audit H5, roadmap P0-5) for exactly
+// the OLDEST records on disk -- the ones a retention policy exists to remove. A
+// retention policy that cannot establish a record's age must not retain it.
+//
+// The guards drive the CONSEQUENCE (the message is gone after Trim), never the
+// new UndatedDropped() symbol: naming that on the pre-fix tree is a COMPILE
+// ERROR, which bounds no behaviour at all.
+// --------------------------------------------------------------------------
+
+func TestLogTrimDropsUndatedLegacyMessage(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "messages.log")
+	now := time.Now()
+
+	// Pre-received_at legacy line: valid JSON, no timestamp field at all.
+	legacy := `{"kind":"text","txid":"undated-ancient","text":"no timestamp at all"}` + "\n"
+	if err := os.WriteFile(path, []byte(legacy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	l, err := OpenLog(path, testLogKey(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A TTL is in force; a year of chain time has passed since the write.
+	future := now.Add(365 * 24 * time.Hour)
+	if _, err := l.Trim(future, DefaultLogTTL); err != nil {
+		t.Fatal(err)
+	}
+	all, err := l.All()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range all {
+		if m.TxID == "undated-ancient" {
+			t.Fatalf("a message with no provable age survived a 30-day TTL a year later; "+
+				"retention cannot be applied to a record whose age is unknown (kept=%d)", len(all))
+		}
+	}
+}
+
+func TestControlTrimKeepsUndatedWhenRetentionIsDisabled(t *testing.T) {
+	// ttl <= 0 is the user explicitly opting OUT of rot. Dropping then would be
+	// destroying data the owner asked to keep -- the same defect pointing the
+	// other way.
+	dir := t.TempDir()
+	path := filepath.Join(dir, "messages.log")
+	legacy := `{"kind":"text","txid":"undated-kept","text":"no timestamp at all"}` + "\n"
+	if err := os.WriteFile(path, []byte(legacy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	l, err := OpenLog(path, testLogKey(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.Trim(time.Now().Add(365*24*time.Hour), 0); err != nil {
+		t.Fatal(err)
+	}
+	all, err := l.All()
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, m := range all {
+		if m.TxID == "undated-kept" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("Trim with retention DISABLED dropped an undated message; ttl<=0 must keep everything")
+	}
+}
+
+func TestControlTrimKeepsFreshDatedMessage(t *testing.T) {
+	// The fix must not become "drop anything that is not obviously young". A
+	// dated message inside the TTL is exactly what retention is supposed to keep.
+	l, _ := newTestLog(t)
+	now := time.Now()
+	if err := l.Add(msg("fresh-dated", "recent", now.Add(-time.Hour).Unix())); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Add(msg("stale-dated", "ancient", now.Add(-90*24*time.Hour).Unix())); err != nil {
+		t.Fatal(err)
+	}
+	kept, err := l.Trim(now, DefaultLogTTL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if kept != 1 {
+		t.Fatalf("Trim kept %d, want 1 (fresh only)", kept)
+	}
+	all, _ := l.All()
+	if len(all) != 1 || all[0].TxID != "fresh-dated" {
+		t.Fatalf("survivors = %+v, want just fresh-dated", all)
+	}
+}

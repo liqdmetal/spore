@@ -50,6 +50,10 @@ type MessageLog struct {
 	index map[string]bool
 	// corrupt counts undecryptable lines seen on the last full read.
 	corrupt int
+	// undated counts messages Trim dropped because their age could not be
+	// proven (a legacy line written before received_at existed). Reported so
+	// the loss is visible instead of silent.
+	undated int
 }
 
 // cipherAEAD is the subset of cipher.AEAD used here (interface for tests).
@@ -151,6 +155,17 @@ func (l *MessageLog) Count() (int, error) {
 	return len(all), nil
 }
 
+// UndatedDropped reports how many messages the last Trim dropped because their
+// age could not be proven. Non-zero means the log held records predating
+// received_at, and a retention policy could not be applied to them. A health
+// signal for the daemon log: silence here must mean "nothing undated", never
+// "we did not look".
+func (l *MessageLog) UndatedDropped() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.undated
+}
+
 // CorruptLines reports how many undecryptable lines were skipped on the last
 // full read (a health signal for the daemon log).
 func (l *MessageLog) CorruptLines() int {
@@ -159,9 +174,24 @@ func (l *MessageLog) CorruptLines() int {
 	return l.corrupt
 }
 
-// Trim rewrites the log, dropping (a) messages older than ttl and (b) any
-// corrupt lines, and re-encrypting surviving LEGACY plaintext lines. Returns
-// the number of messages kept. Atomic via temp-file + rename.
+// Trim rewrites the log, dropping (a) messages older than ttl, (b) messages
+// whose age cannot be proven, and (c) any corrupt lines, and re-encrypting
+// surviving LEGACY plaintext lines. Returns the number of messages kept.
+// Atomic via temp-file + rename.
+//
+// AN UNDATED MESSAGE IS DROPPED WHEN A TTL IS IN FORCE. A legacy line written
+// before received_at existed decodes with ReceivedAt == 0, and the old age
+// test read that as "too young to rot" -- so any undated line survived every
+// Trim forever, whatever the TTL. MEASURED: a legacy line
+//
+//	{"kind":"text","txid":"undated-ancient","text":"no timestamp at all"}
+//
+// survived Trim at a 30-day TTL with now advanced a full YEAR past the write,
+// and it is still re-encrypted and served by All(). That falsifies the
+// "messages rot" claim (audit H5, roadmap P0-5) for exactly the oldest lines
+// on disk: a retention policy that cannot say how old a record is must not
+// retain it. ttl <= 0 still disables rot entirely, because that is the user
+// explicitly opting out -- and then nothing is dropped or counted.
 func (l *MessageLog) Trim(now time.Time, ttl time.Duration) (int, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -172,9 +202,16 @@ func (l *MessageLog) Trim(now time.Time, ttl time.Duration) (int, error) {
 	cut := now.Add(-ttl).Unix()
 	var kept []Message
 	l.index = map[string]bool{}
+	l.undated = 0
 	for _, m := range all {
-		if ttl > 0 && m.ReceivedAt > 0 && m.ReceivedAt < cut {
-			continue // rotted
+		if ttl > 0 {
+			if m.ReceivedAt <= 0 {
+				l.undated++
+				continue // age unprovable: a TTL that cannot be applied is not a TTL
+			}
+			if m.ReceivedAt < cut {
+				continue // rotted
+			}
 		}
 		kept = append(kept, m)
 		l.index[keyOf(m)] = true
