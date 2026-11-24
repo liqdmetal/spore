@@ -61,6 +61,12 @@ type BoxConfig struct {
 	PresenceTTL time.Duration // how long a member is "online" without heartbeat
 	ReapEvery   time.Duration // reaper cadence
 	MaxLines    int           // per-channel ring cap (0 = unbounded)
+	// MaxPollBytes caps what ONE Poll may return, independent of how much the
+	// box keeps. MaxLines bounds the box's memory; without this a single
+	// request still read (and serialized) the whole room, so one full room cost
+	// every client the entire room on every poll. Derived from MaxDataLen so the
+	// page cannot drift from the payload unit the box already enforces.
+	MaxPollBytes int // bytes per poll response (0 = derive, negative = unlimited)
 	// DoS caps (0 = default, negative = unlimited):
 	MaxRooms     int           // total number of channels the box will create
 	MaxPresence  int           // presence entries per channel
@@ -98,6 +104,10 @@ const (
 	DefaultMaxAddrLen   = 128
 	DefaultMaxNameLen   = 128
 	DefaultMaxSaveEvery = 5 * time.Second
+	// DefaultMaxPollLines is the page size a poll returns in units of line
+	// payloads. The byte ceiling is this times MaxDataLen, so a page can never
+	// be more than this many full-size payloads however MaxDataLen is tuned.
+	DefaultMaxPollLines = 64
 )
 
 // NewBox builds an empty channel box. Reaper starts in the background.
@@ -135,6 +145,12 @@ func NewBox(cfg BoxConfig) *Box {
 	}
 	if cfg.MaxSaveEvery == 0 {
 		cfg.MaxSaveEvery = DefaultMaxSaveEvery
+	}
+	// DoS cap: what one poll may emit. 0 = derive from MaxDataLen; negative =
+	// unlimited. Derived rather than picked so a page is always a stated number
+	// of full-size payloads.
+	if cfg.MaxPollBytes == 0 {
+		cfg.MaxPollBytes = DefaultMaxPollLines * cfg.MaxDataLen
 	}
 	b := &Box{cfg: cfg, channels: map[string]*room{}, done: make(chan struct{})}
 	go b.reaperLoop()
@@ -262,10 +278,23 @@ func (b *Box) Poll(ch string, after uint64) []Line {
 	now := time.Now()
 	r.pruneLocked(now, b.cfg)
 	out = make([]Line, 0, 16)
+	var page int
 	for _, ln := range r.lines {
-		if ln.Seq > after {
-			out = append(out, ln)
+		if ln.Seq <= after {
+			continue
 		}
+		if b.cfg.MaxPollBytes > 0 {
+			// Charge the payload plus the envelope's fixed fields. A line whose
+			// own payload exceeds the page budget is still returned: refusing it
+			// would strand the cursor forever on a line the caller is entitled to
+			// read, which is a worse failure than an oversized page of one.
+			cost := len(ln.Data) + len(ln.Sender) + len(ln.Channel) + 64
+			if len(out) > 0 && page+cost > b.cfg.MaxPollBytes {
+				break
+			}
+			page += cost
+		}
+		out = append(out, ln)
 	}
 	return out
 }
