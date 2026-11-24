@@ -92,12 +92,63 @@ func mailboxUsage() {
   spore mailbox get -dir DIR <cid-or-txid>   (print one decrypted message)`)
 }
 
+// repeatedPins collects -pin flags. A recipient has more than one contact, so
+// the flag repeats; a comma-separated single value is accepted too, which is
+// also what makes this flag readable through Lookup("pin").Value.String() by
+// any caller that registered a plain string flag under the same name.
+type repeatedPins []string
+
+func (p *repeatedPins) String() string { return strings.Join(*p, ",") }
+
+func (p *repeatedPins) Set(v string) error {
+	for _, part := range strings.Split(v, ",") {
+		if part = strings.TrimSpace(part); part != "" {
+			*p = append(*p, part)
+		}
+	}
+	return nil
+}
+
+// pinsFromFlags reads the -pin values out of a parsed FlagSet, whichever kind of
+// flag was registered under that name. Absent means "no pins", which is the
+// documented unpinned behaviour and not an error.
+func pinsFromFlags(fs *flag.FlagSet) []string {
+	if fs == nil {
+		return nil
+	}
+	f := fs.Lookup("pin")
+	if f == nil || f.Value == nil {
+		return nil
+	}
+	raw := strings.TrimSpace(f.Value.String())
+	if raw == "" {
+		return nil
+	}
+	var out []string
+	for _, part := range strings.Split(raw, ",") {
+		if part = strings.TrimSpace(part); part != "" {
+			out = append(out, part)
+		}
+	}
+	return out
+}
+
 // mailboxKeyPath is where mailbox.Open persists the long-term scalar.
 func mailboxCodec(fs *flag.FlagSet, m *mailbox.Mailbox) whisper.Codec {
 	base := whisper.Codec(whisper.CanonicalCodec{})
 	chainType := fs.Lookup("chain").Value.String()
+	pins := pinsFromFlags(fs)
 	if strings.EqualFold(chainType, "dero") {
-		// DERO encrypts the whisper payload to the wallet natively.
+		// DERO encrypts the whisper payload to the wallet natively, so there is
+		// no envelope and therefore no sender SIGNATURE to pin against. Saying
+		// so is the whole point: silently accepting -pin here would leave the
+		// operator believing a trust anchor was armed when nothing can enforce
+		// it, which is the same defect as an unread halt flag.
+		if len(pins) > 0 {
+			log.Printf("mailbox: WARNING — %d -pin value(s) IGNORED on chain dero: "+
+				"DERO whisper payloads carry no envelope signer, so no pinned key can "+
+				"be enforced on this chain", len(pins))
+		}
 		return whisper.DeroCodec{}
 	}
 	// Public chains (evm/xmr/solana): pointer-whispers are wrapped E2E to our
@@ -105,7 +156,37 @@ func mailboxCodec(fs *flag.FlagSet, m *mailbox.Mailbox) whisper.Codec {
 	// the body. Plaintext (unwrapped) canonical pointers still pass through.
 	sc, err := secure.NewRecvCodec(base, m.Key())
 	check(err)
+	armPins(sc, pins)
 	return sc
+}
+
+// armPins turns the recipient's pinned sender keys from a displayed fact into
+// enforcement.
+//
+// secure.Codec.Pin has existed since envelope v2 and its own doc states the
+// contract this function is the missing caller for: "Once at least one key is
+// pinned, unpinned senders are refused." Measured before this wiring, every
+// shipped binary had ZERO call sites — 0 in production, 5 in tests — so the
+// accept list could only ever be armed by a test. docs/SENDER_AUTH.md:31 told
+// the user "once the recipient pins their contacts' sig keys, unpinned senders'
+// mail never decodes", which was true of the library and false of the product.
+//
+// A BAD PIN IS FATAL, not a warning. The codec leaves its list UNCHANGED on a
+// malformed pin and returns ErrBadPin, and an unarmed list accepts any valid
+// signature. So continuing past this error would run the mailbox in the
+// documented unpinned mode while the operator believes they pinned a contact —
+// every "from X" display then honest-looking and unenforced. Refusing to start
+// is the only safe reading, which is what the codec's own comment asks for.
+func armPins(sc *secure.Codec, pins []string) {
+	for _, pin := range pins {
+		if err := sc.Pin([]byte(pin)); err != nil {
+			check(fmt.Errorf("mailbox: -pin %q is not a usable sender key: %w", pin, err))
+		}
+	}
+	if len(pins) > 0 {
+		log.Printf("mailbox: sender pinning ARMED — %d key(s); mail signed by any "+
+			"other key will not decode", len(pins))
+	}
 }
 
 func mailboxRun(args []string) {
@@ -119,6 +200,10 @@ func mailboxRun(args []string) {
 	peerBin := fs.String("peer-bin", "spore-peer", "path to the spore-peer binary")
 	privacy := fs.Bool("privacy", false, "hosted/privacy mode: don't record the sender in the message log")
 	logTTL := fs.Duration("log-ttl", mailbox.DefaultLogTTL, "decrypted-message log retention (rot); 0 disables trimming")
+	var pins repeatedPins
+	fs.Var(&pins, "pin", "pin a sender's Ed25519 signing key (hex; repeatable, comma-separated also accepted). "+
+		"Once any key is pinned, mail signed by any other key never decodes — sender authentication becomes "+
+		"enforcement instead of attribution. A malformed pin is fatal rather than silently unenforced.")
 	cert := fs.String("cert", "", "TLS cert PEM path (serve HTTPS when set with -key)")
 	key := fs.String("key", "", "TLS key PEM path (serve HTTPS when set with -cert)")
 	token := fs.String("token", "", "shared secret; require `Authorization: Bearer <token>` on every HTTP route")
