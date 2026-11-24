@@ -39,6 +39,12 @@ var (
 	ErrUnsupported = errors.New("peerstore: peer transport is receive-only (the sender must run `spore-peer serve` on their own node)")
 )
 
+// putRequestOverhead is the fixed-size part of a put request: the JSON keys and
+// the 64-character hex CID, excluding the hex-encoded body (two characters per
+// body byte). Derived from the format string itself so it cannot drift from the
+// literal in Put.
+var putRequestOverhead = len(`{"put":{"cid":"`) + 64 + len(`","body":"`) + len(`"}}`)
+
 // Frame request/response framing used by the spore-peer JSON subset. Both
 // sides use it: the client to send requests and read responses, the server
 // (SporePeerStore) to serve bodies from its own hold.
@@ -79,10 +85,32 @@ func Fetch(ctx context.Context, addr string, cid [32]byte) ([]byte, error) {
 // Put sends the body for cid to the peer at addr. The peer stores the body
 // and confirms receipt with a response frame. Errors map the reference status
 // codes to store sentinels where they exist.
+//
+// TWO LIMITS, and the client owns both.
+//
+// The request is JSON with the body hex-encoded, so it is roughly 2n + 108 bytes
+// for an n-byte body, and the server reads requests with maxRequestFrame (4 KiB)
+// although it advertises put bodies up to maxPeerBodyBytes (20 MiB). Measuring
+// the request BEFORE dialing is the only way to tell an operator why their push
+// failed: the server's own refusal is the generic "400 bad request", which names
+// nothing. The hex encoding is what makes this bite early, and it is stated here
+// rather than left to be rediscovered.
 func Put(ctx context.Context, addr string, cid [32]byte, body []byte) error {
 	encoded := make([]byte, hex.EncodedLen(len(body)))
 	hex.Encode(encoded, body)
-	req := []byte(`{"put":{"cid":"` + hex.EncodeToString(cid[:]) + `","body":"` + string(encoded) + `"}`)
+	// The outer closing brace was missing here until this build: the literal
+	// opened two and closed one, so the request was not JSON at all and every
+	// push failed against this package's own server.
+	req := []byte(`{"put":{"cid":"` + hex.EncodeToString(cid[:]) + `","body":"` + string(encoded) + `"}}`)
+	// Refuse a body the server cannot possibly read, before the dial, naming the
+	// limit. maxRequestFrame is the server's read cap on the whole request.
+	if len(req) > maxRequestFrame {
+		return fmt.Errorf("peerstore: body of %d bytes is too large to put: it "+
+			"serializes to a %d-byte request (hex encoding doubles it) and the "+
+			"peer reads at most %d bytes per request frame; the largest body a put "+
+			"can carry is about %d bytes",
+			len(body), len(req), maxRequestFrame, (maxRequestFrame-putRequestOverhead)/2)
+	}
 	d := net.Dialer{Timeout: dialTO}
 	conn, err := d.DialContext(ctx, "tcp", addr)
 	if err != nil {
@@ -98,15 +126,50 @@ func Put(ctx context.Context, addr string, cid [32]byte, body []byte) error {
 	if err != nil {
 		return err
 	}
-	// classifyWithLegacyFallback adds the WIRE_SPEC §5 old-server tolerance:
-	// a raw-body response (no status byte) is accepted when the whole payload
-	// hashes to the requested CID. New-style status-byte servers behave
-	// exactly as before.
-	_, err = classifyWithLegacyFallback(payload, cid)
-	if err != nil {
+	// A put response carries an ACKNOWLEDGEMENT, not the content, so it is
+	// dispatched by classifyPutAck and NOT by the fetch classifier. Running the
+	// fetch classifier here hashed the server's 0x00||"ok" ack against the
+	// body's CID, which can never match: every put that got past the malformed
+	// JSON was then reported as "body sha256 != cid".
+	if err := classifyPutAck(payload); err != nil {
 		return fmt.Errorf("peerstore: put failed: %w", err)
 	}
 	return nil
+}
+
+// classifyPutAck dispatches a put response: status byte, then the error text.
+//
+// There is deliberately NO integrity check here, and the reason is the whole
+// point of the function. A FETCH response carries the content, so its body must
+// hash to the requested CID (T6, content addressing). A PUT response carries an
+// acknowledgement — the server's 0x00 frame has body "ok", not a copy of what
+// was stored — so there is nothing here to hash a CID against. Applying the
+// fetch rule to it is a category error whose only possible outcome is a false
+// failure, which is exactly what it produced.
+//
+// The legacy WIRE_SPEC §5 tolerance is absent here on purpose: it exists because
+// an old server replies to a FETCH with the raw body and no status byte. A put
+// ack with no status byte has no defined meaning, so inventing one would be
+// worse than refusing it.
+func classifyPutAck(payload []byte) error {
+	if len(payload) == 0 {
+		return errors.New("peerstore: empty response frame")
+	}
+	switch payload[0] {
+	case 0x00:
+		return nil
+	case 0x01:
+		msg := string(payload[1:])
+		switch msg {
+		case "404 not found":
+			return store.ErrNotFound
+		case "410 gone":
+			return store.ErrExpired
+		}
+		return fmt.Errorf("peerstore: peer: %s", msg)
+	default:
+		return fmt.Errorf("peerstore: unknown status byte 0x%02x", payload[0])
+	}
 }
 
 // classify is the pure response-dispatch: status byte, then integrity.
