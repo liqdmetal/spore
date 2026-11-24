@@ -167,6 +167,27 @@ if [ -n "$REPO" ]; then
 fi
 cd "$REPO_ROOT"
 
+# Native Windows git does not apply MSYS path conversion when the caller's
+# environment sets MSYS_NO_PATHCONV (this host does), so a POSIX absolute path
+# handed to `git -C` is read as a drive-rooted Windows path: /c/REPOS/spore
+# becomes C:\c\REPOS\spore, the chdir fails, and every such call returns 128.
+# That is not hypothetical — it is what made the haul announce "the corpus would
+# not list", because the listing never ran at all and an empty failed listing is
+# indistinguishable from an empty successful one. A relative pathspec is fine
+# (the cd above already placed us), so only the absolute -C targets and the
+# worktree path need a form git can open. cygpath -m gives one that both a native
+# and an MSYS git accept, whatever the environment says about conversion.
+gitpath() { # gitpath PATH
+  if command -v cygpath >/dev/null 2>&1; then
+    cygpath -m "$1" 2>/dev/null || printf '%s
+' "$1"
+  else
+    printf '%s
+' "$1"
+  fi
+}
+GIT_ROOT="$(gitpath "$REPO_ROOT")"
+
 case "$TIME" in
   '' | *[!0-9]*)
     echo "fuzz-soak: --time must be a whole number of seconds, got '$TIME'" >&2
@@ -186,6 +207,8 @@ COVER_TMP="$SOAK_DIR/.coverage.out"
 COVERLOG="$SOAK_DIR/last-coverage.log"
 LOCK="$SOAK_DIR/lock"
 HAUL_STATE="$SOAK_DIR/last-haul.state"
+# Same reason as GIT_ROOT, one step later: SOAK_DIR is only known now.
+GIT_HAUL_WT="$(gitpath "$SOAK_DIR")/pr-worktree"
 # One rolling branch rather than one per firing. The soak rewrites this branch
 # from the base each time and the pull request under it is updated in place, so
 # review has a single place to look and it always shows the corpus as the soak
@@ -570,9 +593,9 @@ haul_commit_message() {
 # left a local branch per firing would bury the branches the user works on. The
 # commit stays reachable through the pushed ref.
 haul_cleanup() { # haul_cleanup BRANCH
-  git -C "$REPO_ROOT" worktree remove --force "$SOAK_DIR/pr-worktree" >/dev/null 2>&1 || true
+  git -C "$GIT_ROOT" worktree remove --force "$GIT_HAUL_WT" >/dev/null 2>&1 || true
   rm -rf "$SOAK_DIR/pr-worktree"
-  git -C "$REPO_ROOT" branch -D "$1" >/dev/null 2>&1 || true
+  git -C "$GIT_ROOT" branch -D "$1" >/dev/null 2>&1 || true
 }
 
 # One GitHub API call. Prints the response body and then, on its own last line,
@@ -732,13 +755,13 @@ restore_hauled_corpus() { # restore_hauled_corpus BRANCH
   # a refusal the first time any seed was ever minimized away, dressed up as a
   # sentence about a branch that was never asked anything.
   at_risk=""
-  if ! at_risk="$(git -C "$REPO_ROOT" ls-files -mo --exclude-standard -- "${paths[@]}" 2>/dev/null \
+  if ! at_risk="$(git -C "$GIT_ROOT" ls-files -mo --exclude-standard -- "${paths[@]}" 2>/dev/null \
       | while IFS= read -r p; do if [ -e "$p" ]; then printf '%s\n' "$p"; fi; done | LC_ALL=C sort)" && [ -z "$at_risk" ]; then
     HAUL_RESTORE="left the corpus in the tree: it would not list, so there is no way to know $branch carries it"
     return 0
   fi
   if printf '%s\n' "$at_risk" | grep -q .; then
-    if ! have="$(git -C "$REPO_ROOT" ls-tree -r --name-only "$branch" -- "${paths[@]}" 2>/dev/null | LC_ALL=C sort)"; then
+    if ! have="$(git -C "$GIT_ROOT" ls-tree -r --name-only "$branch" -- "${paths[@]}" 2>/dev/null | LC_ALL=C sort)"; then
       HAUL_RESTORE="left the corpus in the tree: $branch could not be read, so there is no way to know it carries the corpus"
       return 0
     fi
@@ -751,10 +774,10 @@ restore_hauled_corpus() { # restore_hauled_corpus BRANCH
 
   # Tracked entries come back from HEAD (a minimized-away seed is a deletion);
   # untracked ones are the pass's findings, and the branch has them now.
-  git -C "$REPO_ROOT" checkout -- "${paths[@]}" >/dev/null 2>&1 || true
-  git -C "$REPO_ROOT" clean -fdq -- "${paths[@]}" >/dev/null 2>&1 || true
+  git -C "$GIT_ROOT" checkout -- "${paths[@]}" >/dev/null 2>&1 || true
+  git -C "$GIT_ROOT" clean -fdq -- "${paths[@]}" >/dev/null 2>&1 || true
 
-  left="$(git -C "$REPO_ROOT" status --porcelain -- "${paths[@]}" 2>/dev/null | wc -l)"
+  left="$(git -C "$GIT_ROOT" status --porcelain -- "${paths[@]}" 2>/dev/null | wc -l)"
   if [ "$left" -eq 0 ]; then
     HAUL_RESTORE="the corpus is restored to HEAD here: it is on $branch now, so it stops sitting in git status"
   else
@@ -790,7 +813,7 @@ propose_haul() {
   base_branch="$(git rev-parse --abbrev-ref HEAD)"
   base_sha="$(git rev-parse HEAD)"
   branch="$HAUL_BRANCH_NAME"
-  wt="$SOAK_DIR/pr-worktree"
+  wt="$GIT_HAUL_WT"
 
   # Where this haul's commit goes. The branch accumulates: each haul adds one
   # commit to what is already on it and the pull request is updated in place. It
@@ -806,8 +829,8 @@ propose_haul() {
   # there yet — the first haul, or a branch the last merge cleaned up — means this
   # haul starts from the commit the pass ran against.
   parent="$base_sha"
-  if GIT_TERMINAL_PROMPT=0 git -C "$REPO_ROOT" fetch --quiet "$remote" "refs/heads/$branch" >/dev/null 2>&1; then
-    parent="$(git -C "$REPO_ROOT" rev-parse FETCH_HEAD 2>/dev/null || true)"
+  if GIT_TERMINAL_PROMPT=0 git -C "$GIT_ROOT" fetch --quiet "$remote" "refs/heads/$branch" >/dev/null 2>&1; then
+    parent="$(git -C "$GIT_ROOT" rev-parse FETCH_HEAD 2>/dev/null || true)"
     [ -n "$parent" ] || parent="$base_sha"
   fi
 
@@ -828,8 +851,8 @@ propose_haul() {
     cp -R "$REPO_ROOT/$p" "$wt/$p"
   done
 
-  git -C "$wt" add -A -- "${paths[@]}" >/dev/null 2>&1 || true
-  if git -C "$wt" diff --cached --quiet; then
+  git -C "$GIT_HAUL_WT" add -A -- "${paths[@]}" >/dev/null 2>&1 || true
+  if git -C "$GIT_HAUL_WT" diff --cached --quiet; then
     haul_cleanup "$branch"
     haul_skip "$branch already carries this corpus: nothing to hand over"
     return 0
@@ -842,7 +865,7 @@ propose_haul() {
   # lefthook.yml, so a push hook would run the whole gate suite inside a soak.
   # Both surfaced as "could not commit/push the corpus" on a box with hooks on.
   msg="$(haul_commit_message)"
-  if ! git -C "$wt" commit -q --no-verify -m "$msg" >/dev/null 2>&1; then
+  if ! git -C "$GIT_HAUL_WT" commit -q --no-verify -m "$msg" >/dev/null 2>&1; then
     haul_cleanup "$branch"
     haul_fail 'could not commit the corpus in the worktree'
     return 0
@@ -853,7 +876,7 @@ propose_haul() {
   # on top of what the branch already holds, so it is a fast-forward, and if
   # somebody pushed in the meantime the remote refuses it rather than losing
   # either side — the next pass picks the branch up where it now stands.
-  if ! GIT_TERMINAL_PROMPT=0 git -C "$wt" push --quiet --no-verify "$remote" "$branch" >/dev/null 2>&1; then
+  if ! GIT_TERMINAL_PROMPT=0 git -C "$GIT_HAUL_WT" push --quiet --no-verify "$remote" "$branch" >/dev/null 2>&1; then
     haul_cleanup "$branch"
     haul_fail "could not push $branch to $remote: the haul is still in the working tree"
     return 0
