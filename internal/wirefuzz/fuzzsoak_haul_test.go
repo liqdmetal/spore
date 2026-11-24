@@ -64,6 +64,22 @@ func newSandbox(t *testing.T) sandbox {
 	gitIn(t, dir, "init", "--bare", "-q", sb.bare)
 	gitIn(t, dir, "clone", "-q", filepath.ToSlash(root), sb.repo)
 	gitIn(t, sb.repo, "remote", "set-url", "origin", sb.bare)
+	// A clone checks out the SOURCE repository's HEAD, which is whichever branch
+	// the developer happens to be sitting on — and under that name. The haul's
+	// contract is stated relative to main (scripts/fuzz-soak.sh pushes onto it,
+	// and the tests count main..haulBranch and require main to be the only local
+	// branch), so on a feature branch this fixture had no local main at all and
+	// died on `push origin main`: "src refspec main does not match any", failing
+	// every test in this package for a reason unrelated to the soak.
+	//
+	// Rename rather than check out origin/main: renaming keeps the exact tree the
+	// developer is testing while giving it the name the contract expects. A
+	// checkout would move HEAD to a different commit, and any corpus entry that
+	// exists on the feature branch but not on main would then be missing from the
+	// tree, which the restore step cannot recover.
+	if current := gitIn(t, sb.repo, "rev-parse", "--abbrev-ref", "HEAD"); current != "main" {
+		gitIn(t, sb.repo, "branch", "-m", current, "main")
+	}
 	gitIn(t, sb.repo, "push", "-q", "origin", "main")
 
 	// The soak under test is the one in the working tree, which is what a
