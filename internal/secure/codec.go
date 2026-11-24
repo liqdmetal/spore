@@ -7,10 +7,12 @@
 package secure
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/liqdmetal/spore/internal/chain"
 	"github.com/liqdmetal/spore/internal/crypto"
@@ -56,20 +58,73 @@ type Codec struct {
 	pinned map[string]bool
 }
 
+// ErrBadPin is returned by Pin for an argument that cannot be a sender's
+// Ed25519 public key. See Pin for why a malformed pin is a refusal rather than
+// a best-effort registration.
+var ErrBadPin = errors.New("secure: pin is not a 32-byte Ed25519 key (raw or 64-char hex)")
+
 // Pin adds a sender's Ed25519 signing public key (from SigPubOf, hex or raw —
 // raw 32-byte is accepted and hex-encoded internally) to the accept list.
 // Once at least one key is pinned, unpinned senders are refused. Pass the hex
 // 'sig' line printed by keygen / msg keygen.
-func (c *Codec) Pin(sigPub []byte) {
+//
+// THE ARGUMENT IS CANONICALIZED, because arming the list with a value that can
+// never match silently refuses EVERY message, including the pinned contact's.
+// Measured before this fix, on a codec that decodes a real signed envelope:
+//
+//	pin arg              armed  sender's mail arrives
+//	lowercase hex        true   true    <- the only spelling that worked
+//	aliceSig (raw 32 B)  true   true
+//	UPPERCASE hex        true   false   <- same key, different case
+//	" " + hex + " "      true   false   <- same key, pasted with spaces
+//	truncated hex (62)   true   false   <- not a key at all
+//	31 raw bytes         true   false
+//	prose "alice"        true   false
+//
+// unwrapSender compares against a lowercase hex encoding of the verified
+// signer, so any variant that is not exactly that string arms the list and
+// then matches nothing. That is the worst shape of failure available here: the
+// user believes they pinned Alice and nothing says otherwise, while the inbox
+// quietly rejects all mail.
+//
+// A malformed pin now returns ErrBadPin and leaves the list UNCHANGED rather
+// than arming it. Both halves matter, and the trade-off is deliberate: an
+// unarmed list still accepts any VALID signature (the documented un-pinned
+// behaviour), so ignoring this error is a real mistake — which is why it is an
+// error the caller is expected to treat as fatal, not a log line. Refusing to
+// arm is still the safer half, because "the operator's pin was mistyped" must
+// not be indistinguishable from "the contact's messages are all forged".
+func (c *Codec) Pin(sigPub []byte) error {
+	key, err := canonicalPin(sigPub)
+	if err != nil {
+		return err
+	}
 	if c.pinned == nil {
 		c.pinned = map[string]bool{}
 	}
-	if len(sigPub) == ed25519.PublicKeySize {
+	c.pinned[key] = true
+	return nil
+}
+
+// canonicalPin normalizes a pin to the exact lowercase-hex form unwrapSender
+// compares against, or reports why it cannot be one.
+func canonicalPin(sigPub []byte) (string, error) {
+	trimmed := bytes.TrimSpace(sigPub)
+	if len(trimmed) == ed25519.PublicKeySize {
 		enc := make([]byte, 64)
-		hex.Encode(enc, sigPub)
-		sigPub = enc
+		hex.Encode(enc, trimmed)
+		return string(enc), nil
 	}
-	c.pinned[string(sigPub)] = true
+	if len(trimmed) != 64 {
+		return "", fmt.Errorf("%w: got %d bytes, want 32 raw or 64 hex",
+			ErrBadPin, len(trimmed))
+	}
+	lower := strings.ToLower(string(trimmed))
+	raw, err := hex.DecodeString(lower)
+	if err != nil || len(raw) != ed25519.PublicKeySize {
+		return "", fmt.Errorf("%w: 64 bytes that are not hex", ErrBadPin)
+	}
+	return lower, nil
 }
 
 // NewCodec builds a secure codec over inner. senderKey is required (the sender
