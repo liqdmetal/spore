@@ -57,12 +57,21 @@ type Mailbox struct {
 	log   *MessageLog
 	// logTTL bounds how long decrypted messages persist on disk (rot).
 	logTTL time.Duration
-	// noSenderLog, when set, blanks the Sender field before a message is
-	// persisted to the durable plaintext log. A Model-B hosted mailbox operator
-	// (who reads the log) then cannot tell WHO sent each message — only that one
-	// arrived. The recipient on the phone learns the sender from context, not
-	// from the service's on-disk record. Default off (local personal mailboxes
-	// may want to keep the sender).
+	// noSenderLog, when set, blanks metadata that identifies WHO sent a message
+	// before it is persisted to the durable log. A Model-B hosted mailbox
+	// operator (who reads the log) then cannot tell who sent each message — only
+	// that one arrived. The recipient on the phone learns the sender from
+	// context, not from the service's on-disk record. Default off (local
+	// personal mailboxes may want to keep the sender).
+	//
+	// This covers BOTH identifying fields, not just the chain sender string:
+	// SenderSigPub is the Ed25519 public key that signed the envelope, and it is
+	// a stable per-identity value. Leaving it in place while blanking the string
+	// beside it would keep the linking property the promise exists to remove —
+	// the operator could still group all of one person's mail, across every
+	// mailbox on the service, and match it anywhere else that key appears.
+	// That asymmetry was real: noSenderLog predates SenderSigPub by 80 days
+	// (76d14f0 then 2f643aa), so sanitize() was never taught about the field.
 	noSenderLog bool
 
 	// prekeyLimiter gates GET /prekey pops per client IP (audit M1). Lazily
@@ -92,10 +101,19 @@ func (m *Mailbox) TrimLog(now time.Time) (int, error) {
 }
 
 // sanitize blanks metadata the mailbox operator should not retain when
-// noSenderLog is set.
+// noSenderLog is set. It must cover EVERY field that names the sender — a
+// partially sanitized record is worse than an unsanitized one, because the
+// caller believes the promise holds.
+//
+// Sanitizing here does NOT weaken authentication: the codec has already
+// verified the signature before the message reaches this point, and a LOCAL
+// mailbox (noSenderLog off) keeps both fields. What this removes is the hosted
+// operator's ability to RETAIN the signer — not the recipient's ability to see
+// it, since the recipient holds their own key and their own log.
 func (m *Mailbox) sanitize(msg *Message) {
 	if m.noSenderLog {
 		msg.Sender = ""
+		msg.SenderSigPub = ""
 	}
 }
 
