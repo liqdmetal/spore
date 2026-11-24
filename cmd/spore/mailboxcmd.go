@@ -301,6 +301,22 @@ func printMessage(prefix string, msg mailbox.Message) {
 		kind = "long body"
 		cidNote = fmt.Sprintf(" (cid %s)", msg.CID)
 	}
+	// ATTRIBUTION. msg.Sender is chain.Incoming.Sender: a string the chain
+	// backend supplied that NO signature vouches for. msg.SenderSigPub is the
+	// Ed25519 key the envelope was actually signed with, which the secure codec
+	// verified before the mailbox recorded it. Printing only the former rendered
+	// a genuinely signed message and an injected one IDENTICALLY, so the
+	// recipient could not tell them apart -- the fact was known and thrown away
+	// at the last step. Both are shown, and as different things: the chain sender
+	// is routing, the signer is proof.
+	//
+	// This is attribution, NOT an allowlist. An unpinned sender's mail still
+	// arrives; it now arrives labelled with who signed it (or labelled unsigned),
+	// and enforcement stays the separate secure.Codec.Pin decision.
+	signer := "unsigned: no signature vouches for the claimed sender"
+	if len(msg.SenderSigPub) >= 16 {
+		signer = "signed by " + msg.SenderSigPub
+	}
 	sep := ""
 	if prefix != "" {
 		sep = " "
@@ -310,5 +326,6 @@ func printMessage(prefix string, msg mailbox.Message) {
 	} else {
 		fmt.Printf("[%s] %s%s\n", meta, kind, cidNote)
 	}
+	fmt.Printf("    %s\n", signer)
 	fmt.Println(msg.Text)
 }
