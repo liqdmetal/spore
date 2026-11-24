@@ -224,11 +224,68 @@ type Message struct {
 	CID          string `json:"cid,omitempty"`
 	TxID         string `json:"txid"`
 	Sender       string `json:"sender,omitempty"`
+	// SenderSigPub is the hex Ed25519 public key that SIGNED this payload, when
+	// the codec could name one. Sender above is the chain-supplied transaction
+	// sender and no signature vouches for it; this field does. Empty means "no
+	// authenticated signer was available", which is a different fact from
+	// "signed by nobody" and must never be read as the latter.
+	SenderSigPub string `json:"sender_sig_pub,omitempty"`
 	TopoHeight   int64  `json:"topo,omitempty"`
 	ReceivedAt   int64  `json:"received_at"` // unix seconds
 	BurnDeadline int64  `json:"burn_deadline,omitempty"`
 	Size         int    `json:"size,omitempty"`
 	Text         string `json:"text"`
+}
+
+// SenderSignedCodec is the optional half of whisper.Codec that a codec
+// implements when it can name WHO signed a payload.
+//
+// whisper.Codec exposes only DecodeText/DecodePointer, so a mailbox built on
+// that interface alone records inc.Sender — a chain-supplied string that no
+// signature vouches for — as though it were the sender. internal/secure.Codec
+// implements this interface, and its unwrapSender has ALREADY verified the
+// signature (and refused unpinned senders when any key is pinned) before
+// returning the key, so a value obtained here is authenticated rather than
+// asserted.
+//
+// A codec that does not implement it is not an error: the message is still
+// delivered, and SenderSigPub stays empty so a reader can tell an attributed
+// message from an unattributed one. Downgrading silently is the defect; saying
+// so in the record is the fix.
+type SenderSignedCodec interface {
+	DecodeTextSender(p chain.Payload) (text string, senderSigPub []byte, ok bool)
+	DecodePointerSender(p chain.Payload) (ephPub, bodyCID [32]byte, senderSigPub []byte, ok bool)
+}
+
+// decodeText uses the sender-aware decode when the codec offers it, so the
+// authenticated signer is captured instead of discarded.
+func decodeText(codec whisper.Codec, p chain.Payload) (string, []byte, bool) {
+	if signer, ok := codec.(SenderSignedCodec); ok {
+		return signer.DecodeTextSender(p)
+	}
+	text, ok := codec.DecodeText(p)
+	return text, nil, ok
+}
+
+// decodePointer mirrors decodeText for pointer-whispers.
+func decodePointer(codec whisper.Codec, p chain.Payload) (ephPub, bodyCID [32]byte, sigPub []byte, ok bool) {
+	if signer, ok := codec.(SenderSignedCodec); ok {
+		return signer.DecodePointerSender(p)
+	}
+	eph, cid, ok := codec.DecodePointer(p)
+	return eph, cid, nil, ok
+}
+
+// encodeSigPub renders a verified signer key as hex, or "" when there is none.
+//
+// Only a 32-byte raw key is accepted. A legacy unsigned envelope yields nil here
+// and MUST stay empty rather than being filled with anything derived from the
+// payload: an invented signer is worse than an absent one.
+func encodeSigPub(pub []byte) string {
+	if len(pub) != 32 {
+		return ""
+	}
+	return hex.EncodeToString(pub)
 }
 
 func keyOf(m Message) string {
@@ -244,15 +301,16 @@ func keyOf(m Message) string {
 // payload is not ours). A body that is burned (store- or deadline-expired)
 // yields an error and is NOT stored.
 func (m *Mailbox) Deliver(ctx context.Context, inc chain.Incoming, codec whisper.Codec, fetch FetchFunc) ([]Message, error) {
-	if text, ok := codec.DecodeText(inc.Payload); ok {
+	if text, sigPub, ok := decodeText(codec, inc.Payload); ok {
 		msg := Message{
-			Kind:       "text",
-			TxID:       inc.TxID,
-			Sender:     inc.Sender,
-			TopoHeight: inc.TopoHeight,
-			ReceivedAt: time.Now().Unix(),
-			Size:       len(text),
-			Text:       text,
+			Kind:         "text",
+			TxID:         inc.TxID,
+			Sender:       inc.Sender,
+			SenderSigPub: encodeSigPub(sigPub),
+			TopoHeight:   inc.TopoHeight,
+			ReceivedAt:   time.Now().Unix(),
+			Size:         len(text),
+			Text:         text,
 		}
 		m.sanitize(&msg)
 		if err := m.log.Add(msg); err != nil {
@@ -260,8 +318,8 @@ func (m *Mailbox) Deliver(ctx context.Context, inc chain.Incoming, codec whisper
 		}
 		return []Message{msg}, nil
 	}
-	if eph, cid, ok := codec.DecodePointer(inc.Payload); ok {
-		return m.receiveLong(ctx, inc, &longmsg.Pointer{EphemeralPub: eph, CID: cid}, fetch)
+	if eph, cid, sigPub, ok := decodePointer(codec, inc.Payload); ok {
+		return m.receiveLong(ctx, inc, &longmsg.Pointer{EphemeralPub: eph, CID: cid}, sigPub, fetch)
 	}
 	return nil, nil
 }
@@ -271,7 +329,10 @@ func (m *Mailbox) Deliver(ctx context.Context, inc chain.Incoming, codec whisper
 // by tests). A pointer past its BurnDeadline is refused before any fetch.
 func (m *Mailbox) ReceivePointer(ctx context.Context, ptr *longmsg.Pointer, txid, sender string, topo int64, fetch FetchFunc) (*Message, error) {
 	inc := chain.Incoming{TxID: txid, Sender: sender, TopoHeight: topo}
-	msgs, err := m.receiveLong(ctx, inc, ptr, fetch)
+	// nil sigPub: this entry point is handed a pointer by the caller rather
+	// than decoding a signed payload off a chain, so there is no signature to
+	// read and the record correctly says so instead of inventing one.
+	msgs, err := m.receiveLong(ctx, inc, ptr, nil, fetch)
 	if err != nil {
 		return nil, err
 	}
@@ -281,7 +342,7 @@ func (m *Mailbox) ReceivePointer(ctx context.Context, ptr *longmsg.Pointer, txid
 	return &msgs[0], nil
 }
 
-func (m *Mailbox) receiveLong(ctx context.Context, inc chain.Incoming, ptr *longmsg.Pointer, fetch FetchFunc) ([]Message, error) {
+func (m *Mailbox) receiveLong(ctx context.Context, inc chain.Incoming, ptr *longmsg.Pointer, sigPub []byte, fetch FetchFunc) ([]Message, error) {
 	cid := hex.EncodeToString(ptr.CID[:])
 	if m.log.Has(keyOf(Message{CID: cid})) {
 		return nil, nil // already delivered this body
@@ -297,6 +358,7 @@ func (m *Mailbox) receiveLong(ctx context.Context, inc chain.Incoming, ptr *long
 		CID:          cid,
 		TxID:         inc.TxID,
 		Sender:       inc.Sender,
+		SenderSigPub: encodeSigPub(sigPub),
 		TopoHeight:   inc.TopoHeight,
 		ReceivedAt:   time.Now().Unix(),
 		BurnDeadline: int64(ptr.BurnDeadline),
