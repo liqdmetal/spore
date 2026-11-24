@@ -66,6 +66,8 @@ type BoxConfig struct {
 	MaxPresence  int           // presence entries per channel
 	MaxDataLen   int           // bytes per line payload
 	MaxSenderLen int           // bytes per sender string
+	MaxAddrLen   int           // bytes per presence addr
+	MaxNameLen   int           // bytes per channel name
 	MaxSaveEvery time.Duration // min interval between full-state saves (I/O amplification guard)
 }
 
@@ -93,6 +95,8 @@ const (
 	DefaultMaxPresence  = 512
 	DefaultMaxDataLen   = 4096
 	DefaultMaxSenderLen = 128
+	DefaultMaxAddrLen   = 128
+	DefaultMaxNameLen   = 128
 	DefaultMaxSaveEvery = 5 * time.Second
 )
 
@@ -122,6 +126,12 @@ func NewBox(cfg BoxConfig) *Box {
 	}
 	if cfg.MaxSenderLen == 0 {
 		cfg.MaxSenderLen = DefaultMaxSenderLen
+	}
+	if cfg.MaxAddrLen == 0 {
+		cfg.MaxAddrLen = DefaultMaxAddrLen
+	}
+	if cfg.MaxNameLen == 0 {
+		cfg.MaxNameLen = DefaultMaxNameLen
 	}
 	if cfg.MaxSaveEvery == 0 {
 		cfg.MaxSaveEvery = DefaultMaxSaveEvery
@@ -174,7 +184,21 @@ func (b *Box) Stop() {
 	b.stopOnce.Do(func() { close(b.done) })
 }
 
+// withinName reports whether a channel name is inside the configured bound.
+// One predicate for every write path so the two cannot drift apart.
+func (b *Box) withinName(name string) bool {
+	return b.cfg.MaxNameLen <= 0 || len(name) <= b.cfg.MaxNameLen
+}
+
+// withinAddr reports whether a presence addr is inside the configured bound.
+func (b *Box) withinAddr(addr string) bool {
+	return b.cfg.MaxAddrLen <= 0 || len(addr) <= b.cfg.MaxAddrLen
+}
+
 func (b *Box) room(name string) (*room, error) {
+	if !b.withinName(name) {
+		return nil, fmt.Errorf("channel: channel name too long (%d > %d)", len(name), b.cfg.MaxNameLen)
+	}
 	r, ok := b.channels[name]
 	if ok {
 		return r, nil
@@ -250,6 +274,9 @@ func (b *Box) Poll(ch string, after uint64) []Line {
 func (b *Box) Heartbeat(ch, addr string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if !b.withinName(ch) || !b.withinAddr(addr) {
+		return // oversized identity; refuse rather than grow the box
+	}
 	r := b.existingRoom(ch)
 	if r == nil {
 		if b.cfg.MaxRooms > 0 && len(b.channels) >= b.cfg.MaxRooms {

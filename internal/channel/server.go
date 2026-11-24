@@ -2,9 +2,36 @@ package channel
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 )
+
+// errBodyTooLarge marks a request whose body exceeded the ceiling the box is
+// willing to read. It is distinct from a malformed-JSON error because the two
+// mean different things to the caller: one is hostile, the other is buggy.
+var errBodyTooLarge = errors.New("channel: request body too large")
+
+// lineBodyLimit is the largest POST /line body the box will read.
+//
+// A line's payload travels base64 inside JSON (4 bytes out per 3 in), so the
+// ceiling is DERIVED from the same caps Post enforces rather than picked by
+// hand. That is the whole point of the M3 guard: a caller whose line would have
+// been refused had it been read in full is now refused before it is read at
+// all. Without this the caps bounded the decoded VALUE while the box still paid
+// the full transfer and decode cost of any body a client cared to send.
+func (b *Box) lineBodyLimit() int64 {
+	const jsonOverhead = 256
+	return int64(b.cfg.MaxNameLen) + int64(b.cfg.MaxSenderLen) +
+		(int64(b.cfg.MaxDataLen)/3+1)*4 + jsonOverhead
+}
+
+// presenceBodyLimit is the largest POST /presence body the box will read,
+// derived the same way from MaxNameLen and MaxAddrLen.
+func (b *Box) presenceBodyLimit() int64 {
+	const jsonOverhead = 128
+	return int64(b.cfg.MaxNameLen) + int64(b.cfg.MaxAddrLen) + jsonOverhead
+}
 
 // NewServer wraps a Box as an HTTP relay. Routes:
 //
@@ -27,7 +54,12 @@ func BoxRoutes(b *Box) http.Handler {
 			Private bool   `json:"private"`
 			Data    []byte `json:"data"`
 		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, b.lineBodyLimit())).Decode(&req); err != nil {
+			var mbe *http.MaxBytesError
+			if errors.As(err, &mbe) {
+				http.Error(w, errBodyTooLarge.Error(), http.StatusRequestEntityTooLarge)
+				return
+			}
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
@@ -51,7 +83,12 @@ func BoxRoutes(b *Box) http.Handler {
 
 	mux.HandleFunc("POST /presence", func(w http.ResponseWriter, r *http.Request) {
 		var p Presence
-		if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, b.presenceBodyLimit())).Decode(&p); err != nil {
+			var mbe *http.MaxBytesError
+			if errors.As(err, &mbe) {
+				http.Error(w, errBodyTooLarge.Error(), http.StatusRequestEntityTooLarge)
+				return
+			}
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
