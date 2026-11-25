@@ -208,7 +208,7 @@ func mailboxCodec(fs *flag.FlagSet, m *mailbox.Mailbox) whisper.Codec {
 	// the body. Plaintext (unwrapped) canonical pointers still pass through.
 	sc, err := secure.NewRecvCodec(base, m.Key())
 	check(err)
-	armPins(sc, pins)
+	armPins(sc, pins, "mailbox")
 	return sc
 }
 
@@ -229,15 +229,15 @@ func mailboxCodec(fs *flag.FlagSet, m *mailbox.Mailbox) whisper.Codec {
 // documented unpinned mode while the operator believes they pinned a contact —
 // every "from X" display then honest-looking and unenforced. Refusing to start
 // is the only safe reading, which is what the codec's own comment asks for.
-func armPins(sc *secure.Codec, pins []string) {
+func armPins(sc *secure.Codec, pins []string, where string) {
 	for _, pin := range pins {
 		if err := sc.Pin([]byte(pin)); err != nil {
-			check(fmt.Errorf("mailbox: -pin %q is not a usable sender key: %w", pin, err))
+			check(fmt.Errorf("%s: -pin %q is not a usable sender key: %w", where, pin, err))
 		}
 	}
 	if len(pins) > 0 {
-		log.Printf("mailbox: sender pinning ARMED — %d key(s); mail signed by any "+
-			"other key will not decode", len(pins))
+		log.Printf("%s: sender pinning ARMED — %d key(s); mail signed by any "+
+			"other key will not decode", where, len(pins))
 	}
 }
 

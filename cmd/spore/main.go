@@ -1250,10 +1250,37 @@ func secureRecvCodec(fs *flag.FlagSet, chainType string) whisper.Codec {
 	if chainType == "dero" {
 		sc, err := secure.NewRecvCodecLegacy(base, key)
 		check(err)
+		// DERO WARNS RATHER THAN ARMS. Legacy receive still decodes
+		// non-envelope whispers because its native payload encryption is the
+		// secrecy layer there, so a pinned list could not cover the mail that
+		// actually arrives. Arming it would refuse legitimate old messages
+		// while the operator believed every message had been authenticated,
+		// which is the same defect as an unread halt flag. mailboxCodec makes
+		// this identical call for the identical reason.
+		if pins := pinsFromFlags(fs); len(pins) > 0 {
+			log.Printf("msg recv: WARNING — %d -pin value(s) IGNORED on chain dero: "+
+				"DERO whisper payloads carry no envelope signer, so no pinned key "+
+				"can be enforced on this chain", len(pins))
+		}
 		return sc
 	}
 	sc, err := secure.NewRecvCodec(base, key)
 	check(err)
+	// Sender pinning, the same contract `mailbox run`/`mailbox host` arm.
+	//
+	// WHY THIS IS HERE. docs/SENDER_AUTH.md:31 tells the user "once the
+	// recipient pins their contacts' sig keys, unpinned senders' mail never
+	// decodes", and `msg recv` is the receive path the usage block documents
+	// for evm|xmr|solana. It registered no -pin flag and reached no arming
+	// call, so a user following the docs on this path could not arm sender
+	// authentication at all: the promise held for the mailbox subcommands and
+	// the library, and not for this receive path.
+	//
+	// The pins come from pinsFromFlags rather than a bound variable so this
+	// reader stays the SAME shape as mailboxCodec's: one reader for the flag,
+	// one place that decides what a malformed pin means (fatal, never a shrug,
+	// because an unarmed list still accepts any valid signature).
+	armPins(sc, pinsFromFlags(fs), "msg recv")
 	return sc
 }
 
