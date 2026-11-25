@@ -1183,6 +1183,10 @@ func msgRecv(args []string) {
 	fs.String("program", "", "solana mailbox program id (default mainnet)")
 	fs.String("mailbox", "", "evm: MyceliumMailbox contract address (log-based delivery)")
 	autoBurn := fs.Bool("auto-burn", true, "erase each message from on-chain mailbox state right after receiving it (evm/solana only; nothing persists but a spent tx)")
+	var pins repeatedPins
+	fs.Var(&pins, "pin", "pin a sender's Ed25519 signing key (hex; repeatable, comma-separated also accepted). "+
+		"Once any key is pinned, mail signed by any other key does not decode. "+
+		"Ignored on DERO, whose whisper payloads carry no envelope signer.")
 	_ = fs.Parse(args)
 	c := msgBackend(fs)
 	codec := secureRecvCodec(fs, c.Name())
