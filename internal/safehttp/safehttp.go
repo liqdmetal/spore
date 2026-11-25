@@ -14,8 +14,10 @@
 package safehttp
 
 import (
+	"crypto/subtle"
 	"fmt"
 	"net"
+	"net/http"
 	"strings"
 )
 
@@ -57,4 +59,39 @@ func CheckBind(addr, token, surface string) error {
 		)
 	}
 	return nil
+}
+
+// RequireBearer wraps h so every request must present the shared secret as
+// `Authorization: Bearer <token>`. CheckBind decides whether a token is
+// REQUIRED; this decides what happens once one is configured, so a surface that
+// opts into a token actually enforces it on every route rather than only
+// advertising the flag.
+//
+// The comparison is constant-time: a token check that returns as soon as a byte
+// differs leaks the correct prefix, and this value is a shared secret.
+//
+// An empty secret is a programming error at the call site (CheckBind already
+// requires one for a non-loopback bind), so it is refused rather than treated as
+// "no auth" — the fail-open reading of an empty string is the same defect shape
+// as a corrupt store read as an empty one.
+func RequireBearer(h http.Handler, token string) http.Handler {
+	if strings.TrimSpace(token) == "" {
+		panic("safehttp: RequireBearer called with an empty token; " +
+			"use the unwrapped handler for an open loopback surface")
+	}
+	want := []byte(token)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		header := r.Header.Get("Authorization")
+		const prefix = "Bearer "
+		if !strings.HasPrefix(header, prefix) {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		got := []byte(strings.TrimPrefix(header, prefix))
+		if subtle.ConstantTimeCompare(got, want) != 1 {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		h.ServeHTTP(w, r)
+	})
 }
