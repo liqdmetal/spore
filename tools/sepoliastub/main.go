@@ -61,6 +61,7 @@ import (
 	"sync"
 
 	becdsa "github.com/btcsuite/btcd/btcec/v2/ecdsa"
+	"github.com/liqdmetal/spore/internal/safehttp"
 	"golang.org/x/crypto/sha3"
 )
 
@@ -731,8 +732,30 @@ func mustHexUint(hexStr string) uint64 {
 
 func main() {
 	addr := "127.0.0.1:8532"
-	if len(os.Args) > 1 {
-		addr = os.Args[1]
+	allowRemote := false
+	for _, arg := range os.Args[1:] {
+		switch arg {
+		case "-allow-remote", "--allow-remote":
+			allowRemote = true
+		default:
+			addr = arg
+		}
+	}
+	// Exposure policy (audit C1/C2/C3, ROADMAP-PRODUCTION T3 "least exposure").
+	// This stub was the one listener in the tree that took its whole address
+	// from argv and bound it with NO gate at all -- reachable by anyone on the
+	// network while presenting as a chain node, and it serves eth_sendTransaction
+	// and eth_sendRawTransaction. It carries no credential field (the rehearsal
+	// script talks to it unauthenticated), so CheckBind does not apply; the
+	// honest gate for a surface that CANNOT authenticate is explicit consent plus
+	// a stated limit.
+	if err := safehttp.CheckUnauthenticatedBind(
+		addr, allowRemote, "sepoliastub",
+		"-allow-remote",
+		"anyone who can reach the port can submit transactions and read the "+
+			"simulated chain state"); err != nil {
+		fmt.Fprintln(os.Stderr, "sepoliastub:", err)
+		os.Exit(2)
 	}
 	c := newStubChain()
 	log.Printf("sepoliastub: serving EVM JSON-RPC on http://%s (chain id %d, stateful MyceliumMailbox simulation)", addr, chainID)
