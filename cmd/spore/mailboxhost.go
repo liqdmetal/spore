@@ -331,7 +331,7 @@ func mailboxHost(args []string) {
 	}()
 
 	log.Printf("mailbox host: ONE shared %s chain watcher for %d mailboxes (poll every %s) — chain RPC load does not grow with user count", c.Name(), len(boxes), *interval)
-	log.Printf("mailbox host: privacy mode=%v (sender not logged), log retention %s, auto-burn=%v", *privacy, *logTTL, *autoBurn)
+	log.Printf("mailbox host: privacy mode=%v (sender not logged), log retention %s, auto-burn=%v", *privacy, mailbox.RetentionText(*logTTL), *autoBurn)
 	for _, b := range boxes {
 		auth := "open"
 		if b.tok != "" {

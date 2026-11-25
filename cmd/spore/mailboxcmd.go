@@ -284,7 +284,7 @@ func mailboxRun(args []string) {
 		m.SetNoSenderLog(true)
 		log.Printf("mailbox: privacy mode — sender not recorded in the message log")
 	}
-	log.Printf("mailbox: message log is ENCRYPTED; retention %s", *logTTL)
+	log.Printf("mailbox: message log is ENCRYPTED; retention %s", mailbox.RetentionText(*logTTL))
 
 	c := msgBackend(fs) // build the named chain.Chain backend
 	codec := mailboxCodec(fs, m)
