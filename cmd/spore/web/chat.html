@@ -266,10 +266,21 @@ async function openAes(key,blob){const b=b64dec(blob);const iv=b.slice(0,12);con
 function genKeyHex(){return bytesToHex(rnd(32));}
 
 // ---- HTTP ----
-async function j(method,path,body){
+// The box may require a shared secret (`spore web -token`). Send it when we
+// have one, and ask for it once on a 401 -- a gate the page cannot satisfy would
+// make the documented browser workflow unreachable rather than protected.
+function tokGet(){return lsGet("token","");}
+async function j(method,path,body,retry){
+  if(retry===undefined)retry=true;
   const o={method,headers:{"Content-Type":"application/json"}};
+  const tok=tokGet();
+  if(tok)o.headers.Authorization="Bearer "+tok;
   if(body)o.body=JSON.stringify(body);
   const r=await fetch(BOX+path,o);
+  if(r.status===401&&retry){
+    const entered=prompt("This box requires an access token (spore web -token):");
+    if(entered){lsSet("token",entered);return j(method,path,body,false);}
+  }
   if(!r.ok)throw new Error((await r.text()).slice(0,120)||r.status);
   const t=await r.text();return t?JSON.parse(t):null;
 }

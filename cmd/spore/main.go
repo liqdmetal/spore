@@ -512,7 +512,7 @@ func webchat(args []string) {
 	// therefore off unless explicitly enabled, and a non-loopback bind with
 	// the proxy on requires a token.
 	allowSpend := fs.Bool("allow-browser-spend", false, "enable the /whisper/send + /whisper/recv browser proxy (UNSAFE: wallet spend + inbox read; requires -token on non-loopback binds)")
-	webToken := fs.String("token", "", "shared secret; require `Authorization: Bearer <token>` on the whisper proxy routes")
+	webToken := fs.String("token", "", "shared secret; require `Authorization: Bearer <token>` on every data route (/line, /lines, /online, /presence, /e2/*, /whisper/*). Required for any non-loopback bind; the static chat page stays readable so the browser can ask for the token")
 	dir := fs.String("dir", "", "persist rooms to this dir (survives restart); empty = in-memory")
 	// E2 browser messaging: the server holds the account's ratchet state so
 	// the browser can send and receive forward-private messages without
@@ -584,17 +584,32 @@ func webchat(args []string) {
 			_, _ = w.Write(chatHTML)
 			return
 		}
+		// A token the bind gate REQUIRED must be enforced on every route that
+		// carries data -- not only on the wallet-proxy ones, and not only when
+		// the proxy happens to be enabled. MEASURED BEFORE THIS FIX, on the real
+		// binary: `spore web -listen 0.0.0.0:18778 -token SECRET123` served
+		//   POST /line  -> 200, stored {"sender":"anon-attacker",...}
+		//   GET  /lines -> 200, returned it
+		// with no Authorization header at all. CheckBind demanded that token for
+		// the non-loopback bind, so the operator was told the surface was
+		// protected while the only code enforcing it sat inside
+		// `if *wrc != "" && *allowSpend` -- the token was advertised and
+		// enforced by nothing, which is this repo's halt-flag-nobody-consults
+		// defect with a shared secret in the role of the flag.
+		//
+		// The static app shell stays public on purpose: the browser must be able
+		// to load the page (and ask for the token) before it can send one.
+		if *webToken != "" {
+			auth := r.Header.Get("Authorization")
+			if !strings.HasPrefix(auth, "Bearer ") ||
+				subtle.ConstantTimeCompare([]byte(strings.TrimPrefix(auth, "Bearer ")), []byte(*webToken)) != 1 {
+				w.Header().Set("WWW-Authenticate", `Bearer realm="spore web"`)
+				http.Error(w, "unauthorized", http.StatusUnauthorized)
+				return
+			}
+		}
 		// Wallet-proxied routes: the browser posts/reads without holding keys.
 		if *wrc != "" && *allowSpend {
-			// Token gate when configured (mandatory on non-loopback binds).
-			if *webToken != "" {
-				auth := r.Header.Get("Authorization")
-				if !strings.HasPrefix(auth, "Bearer ") ||
-					subtle.ConstantTimeCompare([]byte(strings.TrimPrefix(auth, "Bearer ")), []byte(*webToken)) != 1 {
-					http.Error(w, "unauthorized", http.StatusUnauthorized)
-					return
-				}
-			}
 			if r.URL.Path == "/e2/send" && r.Method == "POST" {
 				if e2 == nil {
 					writeJSON(w, map[string]string{"error": "E2 disabled — start `spore web` with -e2-dir"})
