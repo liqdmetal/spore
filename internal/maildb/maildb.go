@@ -237,6 +237,30 @@ func (m *MailDB) SetAllowOnly(v bool) {
 	m.allowOnly = v
 }
 
+// PeerForSession returns the chain peer recorded for a ratchet session, if one
+// has been attributed to it.
+//
+// A frame delivered by the relay fabric carries no sender of its own: its
+// pointer is a route handle, a CID, a burn deadline and an optional locator, and
+// the drain hands back raw pointer bytes with no chain transaction behind them.
+// So the only place a fabric frame's identity can come from is the session the
+// drained handle was derived from, which the chain path attributed when the init
+// frame arrived (an init never rides the fabric).
+//
+// ok is false when the session is unknown and when its thread was created with
+// no peer. Both mean "cannot attribute this frame", which callers must not read
+// as "the peer is blocked": an unattributable frame is not a frame known to be
+// safe, and the caller decides that differently in allowlist-only mode.
+func (m *MailDB) PeerForSession(sessionIDHex string) (string, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	t, ok := m.threads[sessionIDHex]
+	if !ok || t.Peer == "" {
+		return "", false
+	}
+	return t.Peer, true
+}
+
 // RecordMessage indexes a decrypted message into its thread and the search
 // index.
 func (m *MailDB) RecordMessage(sessionIDHex, peer, txid string, at time.Time, plaintext []byte) error {

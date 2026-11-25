@@ -297,12 +297,33 @@ func (g *e2Ingestor) ingest(inc chain.Incoming, frame ratchetwire.Frame, p ratch
 		return
 	}
 	// Fabric-delivered frames resolve to a known session by construction
-	// (the handle derived from that sid is what was drained). Apply the
-	// allowlist to the session's known peer: a blocked sender's messages
-	// are surfaced on neither transport.
-	if fromFabric && g.mdb != nil && inc.Sender != "" {
-		if !g.mdb.Allowed(inc.Sender) {
-			fmt.Fprintf(os.Stderr, "e2: dropped fabric message from blocked sender %s\n", shortTx(inc.Sender))
+	// (the handle derived from that sid is what was drained).
+	//
+	// They carry NO SENDER OF THEIR OWN: the drain hands back raw pointer bytes
+	// (route handle, CID, burn deadline, optional locator), so inc.Sender is
+	// always empty here and a gate written against it could never fire. Resolve
+	// the peer from the session instead -- the chain path attributed it when the
+	// init frame arrived, and an init never rides the fabric.
+	//
+	// An unattributable frame resolves to "" and is handed to Allowed as such.
+	// In allowlist-only mode that refuses it (a frame nobody can name is not a
+	// frame known to be safe); in blocklist mode Allowed("") is true, so an
+	// unattributable continuation is delivered rather than silently lost -- its
+	// confidentiality never depended on this check.
+	sender := inc.Sender
+	if fromFabric && g.mdb != nil {
+		peer, attributed := g.mdb.PeerForSession(hex.EncodeToString(frame.SessionID[:]))
+		if attributed {
+			sender = peer
+		} else {
+			sender = ""
+		}
+		if !g.mdb.Allowed(sender) {
+			if attributed {
+				fmt.Fprintf(os.Stderr, "e2: dropped fabric message from blocked sender %s\n", sender)
+			} else {
+				fmt.Fprintf(os.Stderr, "e2: dropped fabric message for session %x: allowlist-only and this session has no attributed peer\n", frame.SessionID)
+			}
 			return
 		}
 	}
@@ -360,9 +381,11 @@ func (g *e2Ingestor) ingest(inc chain.Incoming, frame ratchetwire.Frame, p ratch
 	}
 	// Mail-store hook: record into threads + search index. Blocked
 	// senders were already dropped before decryption, so everything
-	// recorded here passed the allowlist.
+	// recorded here passed the allowlist. `sender` is the resolved peer on the
+	// fabric path; recording inc.Sender there would file every fabric message
+	// under a blank peer and make the thread unattributable forever.
 	if g.mdb != nil {
-		if rerr := g.mdb.RecordMessage(hex.EncodeToString(frame.SessionID[:]), inc.Sender, inc.TxID, time.Now(), plain); rerr != nil {
+		if rerr := g.mdb.RecordMessage(hex.EncodeToString(frame.SessionID[:]), sender, inc.TxID, time.Now(), plain); rerr != nil {
 			fmt.Fprintln(os.Stderr, "e2 maildb:", rerr)
 		}
 	}
