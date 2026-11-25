@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/liqdmetal/spore/internal/peerstore"
+	"github.com/liqdmetal/spore/internal/safehttp"
 	"github.com/liqdmetal/spore/internal/store"
 )
 
@@ -50,6 +51,10 @@ func serve(args []string) error {
 	listen := fs.String("listen", "127.0.0.1:8099", "TCP listen address (default loopback; use a trusted LAN/VPN for remote peers)")
 	dir := fs.String("dir", "", "disk body-store directory; must match the sender's -store disk:// directory")
 	storeDir := fs.String("store-dir", "", "alias for -dir")
+	allowRemote := fs.Bool("allow-remote", false,
+		"acknowledge that this listener has NO authentication, so a non-loopback "+
+			"--listen lets anyone who can reach the port fetch the ciphertext bodies "+
+			"this node still holds and see fetch timing")
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, "Usage: spore-peer serve --dir <body-store> [--listen 127.0.0.1:8099]")
 		fs.PrintDefaults()
@@ -78,6 +83,26 @@ func serve(args []string) error {
 	if err != nil {
 		return fmt.Errorf("open body store: %w", err)
 	}
+	// This transport carries no credential field at all (WIRE_SPEC §5), so a
+	// non-loopback bind is readable by anyone who can reach the port. The Go
+	// `spore serve` command has gated exactly this listener since it was added,
+	// and this binary -- which documents the SAME `--listen 0.0.0.0:8099` workflow
+	// in docs/PEER_SETUP.md and docs/CARRIER_MATRIX.md -- did not.
+	//
+	// MEASURED BEFORE THIS GATE on the built binary:
+	//   spore-peer serve --dir <hold> --listen 0.0.0.0:38099
+	//     -> "LISTEN [::]:38099", exit 0
+	//     -> netstat: TCP 0.0.0.0:38099 LISTENING, TCP [::]:38099 LISTENING
+	//     -> no credential, no acknowledgement, one generic honest-limit line
+	// So the only difference between the two doors into one listener was which
+	// binary the operator happened to run.
+	if err := safehttp.CheckUnauthenticatedBind(
+		*listen, *allowRemote, "spore-peer serve", "--allow-remote",
+		"anyone who can reach the port can fetch the ciphertext bodies this node "+
+			"still holds, and can see fetch timing"); err != nil {
+		return err
+	}
+
 	listener, err := net.Listen("tcp", *listen)
 	if err != nil {
 		return fmt.Errorf("listen: %w", err)
