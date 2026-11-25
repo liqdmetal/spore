@@ -16,6 +16,7 @@ package main
 import (
 	"context"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -23,6 +24,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -133,11 +135,61 @@ func pinsFromFlags(fs *flag.FlagSet) []string {
 	return out
 }
 
+// mailboxPinsFile is the per-mailbox sender allowlist.
+//
+// WHY A FILE AND NOT A FLAG. `spore mailbox run` arms secure.Codec.Pin from its
+// -pin flag, and that is the right shape for one operator with one mailbox.
+// `spore mailbox host` serves N mailboxes from ONE process behind ONE listener,
+// and it registered no -pin flag at all -- so pinsFromFlags always returned nil
+// there and the ONLY mode that serves remote users could never arm sender
+// authentication. Measured before this change: 0 occurrences of "pin" as a flag
+// registration in mailboxhost.go, and mailboxCodec reads pins solely from
+// fs.Lookup("pin").
+//
+// A host-level flag would be the wrong fix: it would arm ONE operator's contact
+// list on EVERY tenant's inbox, so alice pinning her friend would silently
+// refuse bob's mail. The allowlist is per-recipient data, so it lives in the
+// recipient's own directory, and both subcommands reach it through the one
+// codec constructor they already share.
+const mailboxPinsFile = "pins.json"
+
+// pinsFromFile reads a mailbox's own sender allowlist: {"pins":["<hex>",...]}.
+//
+// ABSENT IS NOT MALFORMED. A mailbox with no pins.json is the documented
+// un-pinned mode (secure.Codec.Pin's own contract: an unarmed list accepts any
+// VALID signature), so absence returns nil silently. A file that exists but
+// cannot be read or parsed is FATAL, for the same reason armPins treats a bad
+// pin as fatal: continuing would run the mailbox unpinned while the operator
+// believes a trust anchor is armed.
+func pinsFromFile(dir string) []string {
+	if dir == "" {
+		return nil
+	}
+	p := filepath.Join(dir, mailboxPinsFile)
+	raw, err := os.ReadFile(p)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		check(fmt.Errorf("mailbox: reading sender pin file %s: %w", p, err))
+	}
+	var doc struct {
+		Pins []string `json:"pins"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		check(fmt.Errorf("mailbox: %s is not valid JSON of the form {\"pins\":[\"<hex>\",...]}: %w", p, err))
+	}
+	return doc.Pins
+}
+
 // mailboxKeyPath is where mailbox.Open persists the long-term scalar.
 func mailboxCodec(fs *flag.FlagSet, m *mailbox.Mailbox) whisper.Codec {
 	base := whisper.Codec(whisper.CanonicalCodec{})
 	chainType := fs.Lookup("chain").Value.String()
-	pins := pinsFromFlags(fs)
+	// One allowlist, two sources: the operator's -pin flags and the
+	// mailbox's own pins.json. Both feed the SAME slice so the dero
+	// warning below covers whichever armed it.
+	pins := append(pinsFromFlags(fs), pinsFromFile(m.Dir())...)
 	if strings.EqualFold(chainType, "dero") {
 		// DERO encrypts the whisper payload to the wallet natively, so there is
 		// no envelope and therefore no sender SIGNATURE to pin against. Saying
