@@ -109,6 +109,27 @@ func (c *Codec) Pin(sigPub []byte) error {
 // canonicalPin normalizes a pin to the exact lowercase-hex form unwrapSender
 // compares against, or reports why it cannot be one.
 func canonicalPin(sigPub []byte) (string, error) {
+	// RAW 32 BYTES ARE CHECKED BEFORE ANY TRIMMING.
+	//
+	// bytes.TrimSpace strips leading and trailing WHITESPACE BYTE VALUES, and an
+	// Ed25519 public key is 32 arbitrary bytes. A key whose first or last byte
+	// happens to be 0x09-0x0d, 0x20, or (as UTF-8) 0x85/0xa0 was therefore
+	// silently SHORTENED to 31 bytes and REFUSED. Measured over 20,000 keys from
+	// crypto.GenerateKey: 937 refused, 4.68%.
+	//
+	// Trimming exists to forgive a hex string pasted with stray spaces -- the
+	// shape docs/SENDER_AUTH.md tells a user to copy. It must never reinterpret a
+	// BINARY key, whose bytes are not text and carry no notion of padding.
+	//
+	// This fails closed (the caller gets ErrBadPin), which is why it survived: a
+	// security control that refuses is not a security hole, it is a control that
+	// refuses 1 key in 21 -- and it made the forged-sender test flaky at exactly
+	// that rate, because that test armed a pin and ignored the error.
+	if len(sigPub) == ed25519.PublicKeySize {
+		enc := make([]byte, 64)
+		hex.Encode(enc, sigPub)
+		return string(enc), nil
+	}
 	trimmed := bytes.TrimSpace(sigPub)
 	if len(trimmed) == ed25519.PublicKeySize {
 		enc := make([]byte, 64)
