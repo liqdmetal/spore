@@ -1238,6 +1238,28 @@ func secureRecvCodec(fs *flag.FlagSet, chainType string) whisper.Codec {
 	}
 	keyHex := fs.Lookup("key").Value.String()
 	if keyHex == "" {
+		// NO KEY IS NOT A NEUTRAL DEFAULT ON A PUBLIC CHAIN.
+		//
+		// Without -key this returns the bare inner codec, which on evm, xmr
+		// and solana is whisper.CanonicalCodec: a payload carrying plain
+		// text decodes as a delivered message. That is P1-4's "the default
+		// path must be E2" read the other way -- the documented receive
+		// path silently is NOT E2 -- and the operator was told nothing, so
+		// a person who lost their -key would read unauthenticated plaintext
+		// believing they were reading sender-authenticated E2 mail.
+		//
+		// WARN RATHER THAN REFUSE, for the reason the DERO pin branch below
+		// gives: mail already sent in this shape is legitimate and a
+		// refusal bricks the only way to read it. The defect was the
+		// silence, not the capability. DERO is exempt because its native
+		// payload encryption really is the secrecy layer there, so this is
+		// not a fallback on that chain.
+		if chainType != "dero" {
+			log.Printf("msg recv: WARNING -- no -key on chain %s: this receiver "+
+				"accepts PLAINTEXT payloads and verifies NO sender signature. "+
+				"Messages shown here are neither encrypted nor authenticated. "+
+				"Pass the -key you generated with `msg keygen`.", chainType)
+		}
 		return base
 	}
 	key, err := hex.DecodeString(keyHex)
