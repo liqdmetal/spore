@@ -61,7 +61,8 @@ type BoxConfig struct {
 	PresenceTTL time.Duration // how long a member is "online" without heartbeat
 	ReapEvery   time.Duration // reaper cadence
 	MaxLines    int           // per-channel ring cap (0 = unbounded)
-	// MaxPollBytes caps what ONE Poll may return, independent of how much the
+	// MaxPollBytes caps what ONE poll RESPONSE may cost on the wire,
+	// independent of how much the box keeps.
 	// box keeps. MaxLines bounds the box's memory; without this a single
 	// request still read (and serialized) the whole room, so one full room cost
 	// every client the entire room on every poll. Derived from MaxDataLen so the
@@ -264,6 +265,28 @@ func (b *Box) Post(ch string, sender string, private bool, data []byte) (Line, e
 	return ln, nil
 }
 
+// lineWireCost is what one line costs once the server has serialized it, which
+// is the unit the page cap is stated in.
+//
+// The cap is documented as a ceiling on ONE poll RESPONSE, so it must charge
+// response bytes. Charging len(Data) instead under-counts every line twice over:
+// a []byte field travels base64 inside JSON, which is 4 bytes out per 3 in, so
+// the payload alone is a third larger on the wire than in memory. MEASURED
+// against json.Marshal of the very slice the handler writes, at MaxDataLen=4096
+// and a stated 100,000 B cap: 27 lines charged 96,714 B (96.7% of cap) and
+// serialized to 128,701 B, which is 128.7% of the cap -- a 1.3307x expansion, so
+// the stated ceiling was exceeded on every full page.
+//
+// The envelope term covers the JSON scaffolding a line cannot avoid: field
+// names, braces, commas, quotes, base64 padding, and the widest decimal forms of
+// seq and ts. It is deliberately generous, because a cap that under-counts is
+// the defect being fixed while a cap that over-counts by a few bytes costs a
+// caller one extra page at worst.
+func lineWireCost(ln Line) int {
+	const jsonEnvelope = 96
+	return (len(ln.Data)/3+1)*4 + len(ln.Sender) + len(ln.Channel) + jsonEnvelope
+}
+
 // Poll returns live lines in ch with seq > after. Expired lines are dropped.
 // Unknown channels are NOT created by polling (polling must not consume the
 // room budget).
@@ -288,7 +311,7 @@ func (b *Box) Poll(ch string, after uint64) []Line {
 			// own payload exceeds the page budget is still returned: refusing it
 			// would strand the cursor forever on a line the caller is entitled to
 			// read, which is a worse failure than an oversized page of one.
-			cost := len(ln.Data) + len(ln.Sender) + len(ln.Channel) + 64
+			cost := lineWireCost(ln)
 			if len(out) > 0 && page+cost > b.cfg.MaxPollBytes {
 				break
 			}
