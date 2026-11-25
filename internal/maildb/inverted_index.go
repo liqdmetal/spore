@@ -57,9 +57,7 @@ func (idx *InvertedIndex) Add(txid, peerAddr string, atUnix int64, snippet strin
 	defer idx.mu.Unlock()
 
 	// Truncate snippet to prevent unbounded token accumulation from a single message.
-	if len(snippet) > maxSnippetLen {
-		snippet = snippet[:maxSnippetLen]
-	}
+	snippet = truncateUTF8(snippet, maxSnippetLen)
 
 	toks := tokenize(snippet)
 	msgIdx := len(idx.msgAt)

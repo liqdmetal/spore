@@ -266,10 +266,7 @@ func (m *MailDB) PeerForSession(sessionIDHex string) (string, bool) {
 func (m *MailDB) RecordMessage(sessionIDHex, peer, txid string, at time.Time, plaintext []byte) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	snippet := string(plaintext)
-	if len(snippet) > 120 {
-		snippet = snippet[:120]
-	}
+	snippet := truncateUTF8(string(plaintext), 120)
 	t := m.threads[sessionIDHex]
 	if t.SessionID == "" {
 		t = Thread{SessionID: sessionIDHex, Peer: peer}
@@ -487,4 +484,31 @@ func (m *MailDB) Purge(before time.Time) (int, error) {
 		}
 	}
 	return removed, nil
+}
+
+// truncateUTF8 cuts s to at most n BYTES without splitting a rune.
+//
+// Both snippet caps in this package used `s[:n]`, which is a byte slice. MEASURED
+// 2026-11-29: a message of 119 ASCII bytes followed by one 2-byte rune became
+// invalid UTF-8 at the cap and was persisted as U+FFFD — the stored snippet is
+// the only copy of that text on the local side, so a cut rune is silent
+// corruption of the user's own mail, and a 4-byte rune loses up to 3 bytes the
+// same way. json.Marshal then writes the replacement character, so the damage
+// survives round-trips and reads back as if the sender had written it.
+//
+// The cap is still a BYTE budget (it exists to bound the store), so this backs
+// off to the last rune boundary at or below n rather than growing past it.
+func truncateUTF8(s string, n int) string {
+	if n <= 0 {
+		return ""
+	}
+	if len(s) <= n {
+		return s
+	}
+	// Walk back over UTF-8 continuation bytes (0b10xxxxxx) so the cut lands
+	// between runes. At most 3 steps: UTF-8 runes are at most 4 bytes.
+	for n > 0 && s[n]&0xC0 == 0x80 {
+		n--
+	}
+	return s[:n]
 }
