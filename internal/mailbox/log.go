@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"sync"
@@ -54,6 +55,10 @@ type MessageLog struct {
 	// proven (a legacy line written before received_at existed). Reported so
 	// the loss is visible instead of silent.
 	undated int
+	// rotted counts messages Trim dropped because their age exceeded the TTL.
+	// It is counted so a trim that ages out the whole log cannot report the
+	// same "kept 0" as a trim with nothing to do.
+	rotted int
 }
 
 // cipherAEAD is the subset of cipher.AEAD used here (interface for tests).
@@ -174,6 +179,45 @@ func (l *MessageLog) CorruptLines() int {
 	return l.corrupt
 }
 
+// TrimReport is what ONE trim pass did, stated as what it destroyed and not
+// only as what survived.
+//
+// The defect this exists to remove: Trim returned the kept COUNT and the two
+// loss counters were left to be discovered afterwards through separate
+// accessors. One of them, UndatedDropped, documented itself as "a health signal
+// for the daemon log: silence here must mean 'nothing undated', never 'we did
+// not look'" -- and had zero production callers, so the daemon was silent
+// whether or not anything had been dropped. The other, rotted, was counted
+// nowhere at all: a trim that aged out every message in the log returned 0 and
+// the operator saw the same nothing as a trim that had no work to do.
+//
+// A count nobody displays is the same defect as a guard nobody calls. So the
+// loss travels WITH the result, every field is always stated (zero included,
+// because ABSENT and ZERO are different facts), and there is exactly one
+// rendering of it (String) so two call sites cannot describe one event two
+// ways.
+type TrimReport struct {
+	Kept    int // messages still in the log
+	Rotted  int // dropped because their age exceeded the TTL
+	Undated int // dropped because their age could not be proven at all
+	Corrupt int // skipped because they were neither decryptable nor valid JSON
+}
+
+// Lost reports whether this pass destroyed anything, which is the question a
+// daemon log line is answering.
+func (r TrimReport) Lost() bool { return r.Rotted > 0 || r.Undated > 0 || r.Corrupt > 0 }
+
+// String is the ONE rendering of a trim pass, so both daemon call sites state
+// the same facts in the same words. Every count appears even when zero.
+func (r TrimReport) String() string {
+	s := fmt.Sprintf("kept %d, rotted %d, undated %d, corrupt %d",
+		r.Kept, r.Rotted, r.Undated, r.Corrupt)
+	if r.Undated > 0 {
+		s += " (undated: retention cannot be applied to a record whose age is unknown, so it is not retained)"
+	}
+	return s
+}
+
 // Trim rewrites the log, dropping (a) messages older than ttl, (b) messages
 // whose age cannot be proven, and (c) any corrupt lines, and re-encrypting
 // surviving LEGACY plaintext lines. Returns the number of messages kept.
@@ -192,17 +236,18 @@ func (l *MessageLog) CorruptLines() int {
 // on disk: a retention policy that cannot say how old a record is must not
 // retain it. ttl <= 0 still disables rot entirely, because that is the user
 // explicitly opting out -- and then nothing is dropped or counted.
-func (l *MessageLog) Trim(now time.Time, ttl time.Duration) (int, error) {
+func (l *MessageLog) Trim(now time.Time, ttl time.Duration) (TrimReport, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	all, err := l.readAll()
 	if err != nil {
-		return 0, err
+		return TrimReport{}, err
 	}
 	cut := now.Add(-ttl).Unix()
 	var kept []Message
 	l.index = map[string]bool{}
 	l.undated = 0
+	l.rotted = 0
 	for _, m := range all {
 		if ttl > 0 {
 			if m.ReceivedAt <= 0 {
@@ -210,6 +255,7 @@ func (l *MessageLog) Trim(now time.Time, ttl time.Duration) (int, error) {
 				continue // age unprovable: a TTL that cannot be applied is not a TTL
 			}
 			if m.ReceivedAt < cut {
+				l.rotted++
 				continue // rotted
 			}
 		}
@@ -219,37 +265,36 @@ func (l *MessageLog) Trim(now time.Time, ttl time.Duration) (int, error) {
 	tmp := l.path + ".tmp"
 	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
 	if err != nil {
-		return 0, err
+		return TrimReport{}, err
 	}
 	for _, m := range kept {
 		plain, merr := json.Marshal(m)
 		if merr != nil {
 			f.Close()
 			os.Remove(tmp)
-			return 0, merr
+			return TrimReport{}, merr
 		}
 		line, serr := l.sealLine(plain)
 		if serr != nil {
 			f.Close()
 			os.Remove(tmp)
-			return 0, serr
+			return TrimReport{}, serr
 		}
 		if _, werr := f.Write(append(line, '\n')); werr != nil {
 			f.Close()
 			os.Remove(tmp)
-			return 0, werr
+			return TrimReport{}, werr
 		}
 	}
 	if err := f.Close(); err != nil {
 		os.Remove(tmp)
-		return 0, err
+		return TrimReport{}, err
 	}
 	if err := os.Rename(tmp, l.path); err != nil {
 		os.Remove(tmp)
-		return 0, err
+		return TrimReport{}, err
 	}
-	l.corrupt = 0
-	return len(kept), nil
+	return TrimReport{Kept: len(kept), Rotted: l.rotted, Undated: l.undated, Corrupt: l.corrupt}, nil
 }
 
 // sealLine encrypts one JSON line: base64(nonce(24) || XChaCha20 ct).

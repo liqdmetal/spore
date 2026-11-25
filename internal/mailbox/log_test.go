@@ -174,12 +174,12 @@ func TestLogTrimDropsRottedAndMigratesLegacy(t *testing.T) {
 	if err := l.Add(msg("new-1", "brand new", now.Unix())); err != nil {
 		t.Fatal(err)
 	}
-	kept, err := l.Trim(now, DefaultLogTTL)
+	rep, err := l.Trim(now, DefaultLogTTL)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if kept != 2 {
-		t.Fatalf("Trim kept %d, want 2 (fresh legacy + new; ancient dropped)", kept)
+	if rep.Kept != 2 {
+		t.Fatalf("Trim kept %d, want 2 (fresh legacy + new; ancient dropped): %s", rep.Kept, rep)
 	}
 
 	// The rewritten log must contain NO plaintext (legacy line re-encrypted).
@@ -261,12 +261,12 @@ func TestMailboxTrimLogIntegration(t *testing.T) {
 	if err := m.log.Add(fresh); err != nil {
 		t.Fatal(err)
 	}
-	kept, err := m.TrimLog(time.Now())
+	rep, err := m.TrimLog(time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if kept != 1 {
-		t.Fatalf("TrimLog kept %d, want 1", kept)
+	if rep.Kept != 1 {
+		t.Fatalf("TrimLog kept %d, want 1: %s", rep.Kept, rep)
 	}
 	list, _ := m.List()
 	if len(list) != 1 || list[0].TxID != "fresh-tx" {
@@ -375,12 +375,12 @@ func TestControlTrimKeepsFreshDatedMessage(t *testing.T) {
 	if err := l.Add(msg("stale-dated", "ancient", now.Add(-90*24*time.Hour).Unix())); err != nil {
 		t.Fatal(err)
 	}
-	kept, err := l.Trim(now, DefaultLogTTL)
+	rep, err := l.Trim(now, DefaultLogTTL)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if kept != 1 {
-		t.Fatalf("Trim kept %d, want 1 (fresh only)", kept)
+	if rep.Kept != 1 {
+		t.Fatalf("Trim kept %d, want 1 (fresh only): %s", rep.Kept, rep)
 	}
 	all, _ := l.All()
 	if len(all) != 1 || all[0].TxID != "fresh-dated" {

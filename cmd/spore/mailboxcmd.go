@@ -327,10 +327,10 @@ func mailboxRun(args []string) {
 				if n := m.Reap(time.Now()); n > 0 {
 					log.Printf("mailbox: reaped %d burned body(ies)", n)
 				}
-				if kept, err := m.TrimLog(time.Now()); err != nil {
+				if rep, err := m.TrimLog(time.Now()); err != nil {
 					log.Printf("mailbox: log trim: %v", err)
-				} else if c := m.CorruptLogLines(); c > 0 {
-					log.Printf("mailbox: log trim kept %d, skipped %d corrupt line(s)", kept, c)
+				} else if line := trimAlertLine("mailbox:", rep); line != "" {
+					log.Print(line)
 				}
 			case <-ctx.Done():
 				return

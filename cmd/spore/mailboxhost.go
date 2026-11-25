@@ -305,8 +305,10 @@ func mailboxHost(args []string) {
 					if n := b.mb.Reap(time.Now()); n > 0 {
 						log.Printf("mailbox host: [%s] reaped %d burned body(ies)", b.name, n)
 					}
-					if _, err := b.mb.TrimLog(time.Now()); err != nil {
+					if rep, err := b.mb.TrimLog(time.Now()); err != nil {
 						log.Printf("mailbox host: [%s] log trim: %v", b.name, err)
+					} else if line := trimAlertLine(fmt.Sprintf("mailbox host: [%s]", b.name), rep); line != "" {
+						log.Print(line)
 					}
 				}
 			case <-ctx.Done():

@@ -81,7 +81,17 @@ type Mailbox struct {
 
 // CorruptLogLines reports how many undecryptable log lines were skipped on the
 // last read/trim (health signal).
+//
+// TrimReport now carries this with the result, so a caller that has the report
+// does not need this accessor: reading a counter AFTER the pass it describes is
+// how the undated loss went unreported for a release.
 func (m *Mailbox) CorruptLogLines() int { return m.log.CorruptLines() }
+
+// UndatedDropped reports how many messages the last Trim dropped because their
+// age could not be proven. It exists so a caller holding only the mailbox can
+// ask; a caller holding the TrimReport already has the same number and should
+// read it there instead of re-reading state after the fact.
+func (m *Mailbox) UndatedDropped() int { return m.log.UndatedDropped() }
 
 // SetNoSenderLog toggles whether the durable log records the sender. Intended
 // for a hosted/Model-B mailbox where the operator must not learn who messages
@@ -94,9 +104,11 @@ func (m *Mailbox) SetLogTTL(ttl time.Duration) { m.logTTL = ttl }
 
 // TrimLog rewrites the message log, dropping messages older than the log TTL
 // (rot, audit H5), re-encrypting any legacy plaintext lines, and dropping
-// corrupt lines. Returns the number of messages kept. Call periodically
-// (mailbox run does, on the reap cadence).
-func (m *Mailbox) TrimLog(now time.Time) (int, error) {
+// corrupt lines. It returns what the pass DID -- including what it destroyed --
+// rather than only the number kept, so a caller cannot report a successful rot
+// while hiding a loss. Call periodically (mailbox run does, on the reap
+// cadence).
+func (m *Mailbox) TrimLog(now time.Time) (TrimReport, error) {
 	return m.log.Trim(now, m.logTTL)
 }
 
