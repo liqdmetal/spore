@@ -116,6 +116,27 @@ func flagValueOr(fs *flag.FlagSet, name, def string) string {
 	return f.Value.String()
 }
 
+// boolFlagOr is flagValueOr's boolean twin, for the same reason: the narrower
+// legacy flag sets do not register every flag the shared E2 store path reads,
+// and an unguarded Lookup nil-derefs. A boolean is compared as text because
+// that is the only surface flag.Value guarantees; an unparseable value falls
+// to def, which is the safe direction for an acknowledgement flag (unread as
+// true would grant remote exposure nobody asked for).
+func boolFlagOr(fs *flag.FlagSet, name string, def bool) bool {
+	f := fs.Lookup(name)
+	if f == nil {
+		return def
+	}
+	switch strings.ToLower(strings.TrimSpace(f.Value.String())) {
+	case "1", "t", "true":
+		return true
+	case "0", "f", "false":
+		return false
+	default:
+		return def
+	}
+}
+
 // refuseValueOnMailboxPath rejects -amount on the EVM MyceliumMailbox
 // contract path — whether given as -mailbox or arriving via the config
 // evm_mailbox default (mailboxContractOrDefault, incl. the v0.9.0 shipped

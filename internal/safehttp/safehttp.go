@@ -61,6 +61,47 @@ func CheckBind(addr, token, surface string) error {
 	return nil
 }
 
+// CheckUnauthenticatedBind validates a listen address for a surface that CANNOT
+// enforce a bearer token at all.
+//
+// CheckBind requires a token for any non-loopback bind, which is right for the
+// HTTP surfaces. It is not usable here: the spore-peer JSON subset (WIRE_SPEC
+// §5) carries no credential field, so a token would be advertised and enforced
+// by nothing -- the same defect shape as a halt flag nothing consults. Refusing
+// every non-loopback bind instead would break a documented workflow (PEER_SETUP
+// and CARRIER_MATRIX both instruct `-store-serve 0.0.0.0:8099`), and per this
+// repo's rule an argued restriction that outlaws the stated product is not an
+// improvement.
+//
+// So the gate is explicit consent plus a stated limit: a non-loopback bind is
+// refused unless the operator passes the acknowledgement flag, and the refusal
+// names both the flag and what the exposure actually is. honestLimit is quoted
+// in the refusal so the operator is told what they are accepting at the moment
+// they are asked, not in a doc they did not open.
+func CheckUnauthenticatedBind(addr string, acknowledged bool, surface, ackFlag, honestLimit string) error {
+	// An EMPTY address is not a bind: it is the caller saying "do not start this
+	// listener". peerstore.NewSporePeerStore only calls serve() when Listen is
+	// non-empty, so there is no port to expose and nothing to consent to. This is
+	// distinct from `:0` or `0.0.0.0:0` below, which DO bind (all interfaces) and
+	// are refused -- collapsing the two is how a fail-open gets written.
+	if strings.TrimSpace(addr) == "" {
+		return nil
+	}
+	if HostIsLoopback(addr) {
+		return nil
+	}
+	if acknowledged {
+		return nil
+	}
+	return fmt.Errorf(
+		"%s: refusing to listen on %s — a non-loopback bind here is reachable by "+
+			"anyone on that network and this transport has NO authentication (%s). "+
+			"Default is loopback-only; pass %s to accept that exposure deliberately, "+
+			"or keep the bind on 127.0.0.1 and reach it over a trusted VPN/tunnel",
+		surface, addr, honestLimit, ackFlag,
+	)
+}
+
 // RequireBearer wraps h so every request must present the shared secret as
 // `Authorization: Bearer <token>`. CheckBind decides whether a token is
 // REQUIRED; this decides what happens once one is configured, so a surface that

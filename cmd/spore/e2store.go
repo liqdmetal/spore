@@ -15,6 +15,7 @@ import (
 	"github.com/liqdmetal/spore/internal/peerstore"
 	"github.com/liqdmetal/spore/internal/ratchetwire"
 	"github.com/liqdmetal/spore/internal/relay"
+	"github.com/liqdmetal/spore/internal/safehttp"
 	"github.com/liqdmetal/spore/internal/store"
 )
 
@@ -37,6 +38,11 @@ type e2StoreOptions struct {
 	// ServeAddr is the -store-serve bind address for this node's spore-peer
 	// listener (sporepeer:// only).
 	ServeAddr string
+	// AllowRemote is the -store-serve-allow-remote acknowledgement, required
+	// before a non-loopback -store-serve bind is permitted. Same listener, same
+	// unauthenticated transport as `spore serve`, so it takes the same gate; a
+	// gate on one of two doors into one room is not a gate.
+	AllowRemote bool
 	// ReapEvery is the -store-reap-every background compost cadence for the
 	// sporepeer:// hold (0 = on-access only).
 	ReapEvery time.Duration
@@ -50,6 +56,7 @@ func registerE2StoreFlags(fs *flag.FlagSet) {
 	fs.String("store-token", "", "bearer token for an HTTP store (ignored for nostr:// and sporepeer://)")
 	fs.String("store-dir", "", "directory where THIS node holds the bodies it produces (required for sporepeer://; `spore init` layouts can use ~/.spore/hold)")
 	fs.String("store-serve", "", "bind address for this node's spore-peer listener, e.g. 0.0.0.0:8099 (sporepeer:// only): your contact points -store sporepeer://<your-addr>:<port> at it")
+	fs.Bool("store-serve-allow-remote", false, "acknowledge that the spore-peer listener has NO authentication, so a non-loopback -store-serve lets anyone who can reach the port fetch the ciphertext bodies this node still holds")
 	fs.Duration("store-reap-every", 0, "compost expired bodies from -store-dir in the background on this cadence, e.g. 10m (sporepeer:// only; default: only on access — expiry is enforced at read time either way)")
 	fs.String("relay", "", "anonymous relay hop base URL (e.g. https://relay.example.org): route off-chain body WRITES through this relay instead of PUTting straight to -store — the mailbox sees the relay's IP and you never need the mailbox's own token. The relay operator must allowlist your destination (-allow-dest). HTTP stores only")
 	fs.String("store-key", "", "file with a 32-byte hex DEDICATED signing key for -store nostr:// (do NOT reuse identity/chain keys — publishing is linkable by pubkey; `spore init` writes one)")
@@ -60,13 +67,14 @@ func registerE2StoreFlags(fs *flag.FlagSet) {
 // build e2StoreOptions directly instead.
 func e2StoreOptionsFromFlags(fs *flag.FlagSet) e2StoreOptions {
 	return e2StoreOptions{
-		URL:       flagValueOr(fs, "store", ""),
-		Token:     flagValueOr(fs, "store-token", ""),
-		KeyFile:   flagValueOr(fs, "store-key", ""),
-		RelayBase: flagValueOr(fs, "relay", ""),
-		HoldDir:   flagValueOr(fs, "store-dir", ""),
-		ServeAddr: flagValueOr(fs, "store-serve", ""),
-		ReapEvery: durationFlagOr(fs, "store-reap-every"),
+		URL:         flagValueOr(fs, "store", ""),
+		Token:       flagValueOr(fs, "store-token", ""),
+		KeyFile:     flagValueOr(fs, "store-key", ""),
+		RelayBase:   flagValueOr(fs, "relay", ""),
+		HoldDir:     flagValueOr(fs, "store-dir", ""),
+		ServeAddr:   flagValueOr(fs, "store-serve", ""),
+		AllowRemote: boolFlagOr(fs, "store-serve-allow-remote", false),
+		ReapEvery:   durationFlagOr(fs, "store-reap-every"),
 	}
 }
 
@@ -163,6 +171,16 @@ func newE2BodyStore(opts e2StoreOptions) (ratchetwire.BodyStore, error) {
 		}
 		if opts.HoldDir == "" {
 			return nil, errors.New("-store sporepeer:// requires -store-dir (a directory where THIS node holds the bodies it produces; the sender's hold is what the receiver fetches from)")
+		}
+		// The SAME listener and the SAME unauthenticated transport as `spore serve`,
+		// reached through a different door. Gating one and not the other would be a
+		// policy with a hole shaped like whichever flag the operator happened to use.
+		if err := safehttp.CheckUnauthenticatedBind(
+			opts.ServeAddr, opts.AllowRemote, "spore -store-serve",
+			"-store-serve-allow-remote",
+			"anyone who can reach the port can fetch the ciphertext bodies this node "+
+				"still holds, and can see fetch timing"); err != nil {
+			return nil, err
 		}
 		st, err := peerstore.NewSporePeerStore(peerstore.SporePeerConfig{
 			Dir:       opts.HoldDir,

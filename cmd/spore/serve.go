@@ -30,6 +30,7 @@ import (
 	"time"
 
 	"github.com/liqdmetal/spore/internal/peerstore"
+	"github.com/liqdmetal/spore/internal/safehttp"
 )
 
 // reapHeartbeat prints one line per interval so an operator tailing the
@@ -62,6 +63,7 @@ func servecmd(args []string) {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	dir := fs.String("dir", "", "hold directory: bodies served from here until their burn deadline (same layout as -store-dir)")
 	listen := fs.String("listen", "127.0.0.1:8099", "bind address for the spore-peer listener (loopback by default; use 0.0.0.0:8099 to serve contacts over the network)")
+	allowRemote := fs.Bool("allow-remote", false, "acknowledge that the spore-peer listener has NO authentication, so a non-loopback bind lets anyone who can reach the port fetch the ciphertext bodies this node still holds")
 	reapEvery := fs.Duration("reap-every", 10*time.Minute, "compost expired bodies in the background on this cadence (expiry is enforced at read time regardless; 0 disables background composting)")
 	if err := fs.Parse(args); err != nil {
 		os.Exit(2)
@@ -72,6 +74,26 @@ func servecmd(args []string) {
 	}
 	if fs.NArg() > 0 {
 		fmt.Fprintf(os.Stderr, "spore serve: unexpected argument %q\n", fs.Arg(0))
+		os.Exit(2)
+	}
+
+	// This listener is the one surface in spore that can neither authenticate
+	// nor be left ungated. `serve -listen 0.0.0.0:8099` is a DOCUMENTED workflow
+	// (docs/PEER_SETUP.md, docs/CARRIER_MATRIX.md both instruct it), and the
+	// spore-peer JSON subset carries no credential field at all -- so refusing
+	// every non-loopback bind would outlaw the stated product, and minting a
+	// -token here would advertise auth that nothing enforces.
+	//
+	// Measured before this gate: `spore serve -dir <hold> -listen 0.0.0.0:20811`
+	// bound 0.0.0.0:20811 AND [::]:20811 (netstat LISTENING) with no credential,
+	// no acknowledgement and not one warning line on stdout or stderr. The
+	// Rust spore-peer binary at least prints an honest-limit line when it binds
+	// remote (cmd/spore-peer/main.go); this command printed nothing.
+	if err := safehttp.CheckUnauthenticatedBind(
+		*listen, *allowRemote, "spore serve", "-allow-remote",
+		"anyone who can reach the port can fetch the ciphertext bodies this node "+
+			"still holds, and can see fetch timing"); err != nil {
+		fmt.Fprintln(os.Stderr, "spore serve:", err)
 		os.Exit(2)
 	}
 
