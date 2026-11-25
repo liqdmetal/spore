@@ -87,6 +87,10 @@ type Box struct {
 	stopOnce sync.Once
 	dir      string    // optional persistence dir; empty = in-memory only
 	lastSave time.Time // last full-state save (I/O amplification guard)
+	// loadReport states what the persisted snapshot had to drop to fit
+	// this box's caps. It is recorded rather than logged inside loadBox so
+	// the caller (and a test) can read the numbers instead of scraping log output.
+	loadReport LoadReport
 }
 
 type room struct {
@@ -192,6 +196,17 @@ func (b *Box) reaperLoop() {
 // shutdown therefore never drops lines that were accepted; only a hard crash
 // within MaxSaveEvery of the last save can lose the trailing window — that is
 // the accepted trade of the I/O-amplification guard (audit M3). Idempotent.
+// LoadReport states what the persisted snapshot had to drop to fit this box's
+// caps when it was opened. The zero value means loading dropped nothing.
+//
+// A count nobody displays is the same defect as a guard nobody calls, so the
+// numbers are readable here and logged at startup by the channel command.
+func (b *Box) LoadReport() LoadReport {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.loadReport
+}
+
 func (b *Box) Stop() {
 	b.mu.Lock()
 	if b.dir != "" {

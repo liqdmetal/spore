@@ -463,6 +463,16 @@ func channelserve(args []string) {
 			log.Fatalf("channel: cannot open box dir: %v", err)
 		}
 		b = pb
+		// Audit M3 capped every WRITE path and the load path applied none of
+		// them, so a restart adopted state nobody capped. Say what fitting the
+		// snapshot to this box's caps cost; a count nobody displays is the same
+		// defect as a guard nobody calls.
+		if lr := pb.LoadReport(); !lr.Empty() {
+			log.Printf("channel: load dropped %d room(s), %d line(s) over the ring cap, "+
+				"%d over the payload cap, %d over the sender cap, %d expired (kept %d room(s))",
+				lr.Dropped(), lr.LinesDropped, lr.DataTooLong, lr.SenderTooLong,
+				lr.LinesExpired, lr.RoomsKept)
+		}
 	} else {
 		b = channel.NewBox(channel.BoxConfig{
 			LineTTL: *linettl, PresenceTTL: *presencettl,
@@ -536,6 +546,13 @@ func webchat(args []string) {
 			log.Fatalf("web: cannot open box dir: %v", err)
 		}
 		b = pb
+		// Same report on the web surface: one rule, both call sites.
+		if lr := pb.LoadReport(); !lr.Empty() {
+			log.Printf("web: load dropped %d room(s), %d line(s) over the ring cap, "+
+				"%d over the payload cap, %d over the sender cap, %d expired (kept %d room(s))",
+				lr.Dropped(), lr.LinesDropped, lr.DataTooLong, lr.SenderTooLong,
+				lr.LinesExpired, lr.RoomsKept)
+		}
 	} else {
 		b = channel.NewBox(channel.BoxConfig{
 			LineTTL: *linettl, PresenceTTL: *presencettl,
