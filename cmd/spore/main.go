@@ -1296,6 +1296,29 @@ func secureRecvCodec(fs *flag.FlagSet, chainType string) whisper.Codec {
 				"Messages shown here are neither encrypted nor authenticated. "+
 				"Pass the -key you generated with `msg keygen`.", chainType)
 		}
+		// A -pin HERE IS ENFORCED BY NOTHING, so it must say so.
+		//
+		// Sender pinning is applied by armPins on the codec this function builds
+		// from a -key; with an empty -key it returns the bare inner codec, whose
+		// arm list cannot exist. The pin is therefore not REJECTED, it is never
+		// read -- and on DERO this branch logged nothing whatsoever, so an
+		// operator who pasted a contact's sig key and forgot the -key believed
+		// sender authentication was armed on a receiver that cannot even see a
+		// signature. The with-key DERO branch already warns for exactly this
+		// shape ("-pin value(s) IGNORED on chain dero"); the silence one branch
+		// earlier was the inconsistency, not a deliberate choice.
+		//
+		// WARN RATHER THAN REFUSE, for the same reason the branches above give:
+		// a pin pasted onto a keyless receiver usually accompanies legitimate
+		// mail the user still needs to read, and a hard failure would lock them
+		// out of it. The defect was the silence.
+		if pins := pinsFromFlags(fs); len(pins) > 0 {
+			log.Printf("msg recv: WARNING -- %d -pin value(s) IGNORED on chain "+
+				"%s: sender pinning is armed on the codec built from -key, and "+
+				"this receiver has no -key, so no pin can be enforced and NO "+
+				"sender signature is checked. Pass the -key you generated with "+
+				"`msg keygen` to arm the pin.", len(pins), chainType)
+		}
 		return base
 	}
 	key, err := hex.DecodeString(keyHex)
