@@ -124,6 +124,10 @@ func (m *Mailbox) TrimLog(now time.Time) (TrimReport, error) {
 // it, since the recipient holds their own key and their own log.
 func (m *Mailbox) sanitize(msg *Message) {
 	if m.noSenderLog {
+		// Set BEFORE blanking, so the flag describes what WAS there.
+		if msg.SenderSigPub != "" {
+			msg.SignerWithheld = true
+		}
 		msg.Sender = ""
 		msg.SenderSigPub = ""
 	}
@@ -250,21 +254,38 @@ func adaptFetch(ctx context.Context, fetch FetchFunc) func(cid [32]byte) ([]byte
 // Message is one decrypted thing the mailbox has received: either a short text
 // whisper (Kind "text") or a fetched + decrypted long body (Kind "long").
 type Message struct {
-	Kind         string `json:"kind"` // "text" | "long"
-	CID          string `json:"cid,omitempty"`
-	TxID         string `json:"txid"`
-	Sender       string `json:"sender,omitempty"`
+	Kind   string `json:"kind"` // "text" | "long"
+	CID    string `json:"cid,omitempty"`
+	TxID   string `json:"txid"`
+	Sender string `json:"sender,omitempty"`
 	// SenderSigPub is the hex Ed25519 public key that SIGNED this payload, when
 	// the codec could name one. Sender above is the chain-supplied transaction
 	// sender and no signature vouches for it; this field does. Empty means "no
 	// authenticated signer was available", which is a different fact from
 	// "signed by nobody" and must never be read as the latter.
 	SenderSigPub string `json:"sender_sig_pub,omitempty"`
-	TopoHeight   int64  `json:"topo,omitempty"`
-	ReceivedAt   int64  `json:"received_at"` // unix seconds
-	BurnDeadline int64  `json:"burn_deadline,omitempty"`
-	Size         int    `json:"size,omitempty"`
-	Text         string `json:"text"`
+	// SignerWithheld records that a VERIFIED signer was deliberately not
+	// retained (the hosted/noSenderLog policy blanked it). It is a bool
+	// precisely because it must never re-identify: it says THAT this mail was
+	// signed, not BY WHOM.
+	//
+	// MEASURED 2026-12-02 at 36feecf, before this field existed: one real signed
+	// delivery through Deliver, rendered by the shipped printMessage --
+	//   privacy=false  "signed by f932b32a69f77836..."
+	//   privacy=true   "unsigned: no signature vouches for the claimed sender"
+	// The second sentence is FALSE. sanitize() withheld the signer on purpose;
+	// it did not establish that no signature existed. An empty SenderSigPub had
+	// two causes and the renderer could express only one, so the privacy path
+	// reintroduced the exact identical rendering between "genuinely signed" and
+	// "injected" that printMessage's own comment says it exists to prevent --
+	// in the direction that ACCUSES the sender. The operator promise is "cannot
+	// tell WHO", and "this was signed" is not who.
+	SignerWithheld bool   `json:"signer_withheld,omitempty"`
+	TopoHeight     int64  `json:"topo,omitempty"`
+	ReceivedAt     int64  `json:"received_at"` // unix seconds
+	BurnDeadline   int64  `json:"burn_deadline,omitempty"`
+	Size           int    `json:"size,omitempty"`
+	Text           string `json:"text"`
 }
 
 // SenderSignedCodec is the optional half of whisper.Codec that a codec

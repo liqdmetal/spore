@@ -507,9 +507,29 @@ func printMessage(prefix string, msg mailbox.Message) {
 	// path. The verification happened at DELIVERY time and is not re-provable
 	// from the stored record, so the renderer's shape check is the last thing
 	// standing between a stored claim and the word "signed".
+	// FOUR states, not two. An empty SenderSigPub has two causes and this
+	// branch used to express only one of them:
+	//   - no signature was present at all (injected plaintext), and
+	//   - a signature WAS verified at delivery and then deliberately withheld
+	//     by the hosted/noSenderLog policy (mailbox.sanitize).
+	//
+	// MEASURED 2026-12-02 at 36feecf: one real signed delivery through
+	// mailbox.Deliver rendered as
+	//   privacy=false  "signed by f932b32a69f77836..."
+	//   privacy=true   "unsigned: no signature vouches for the claimed sender"
+	// The second sentence is FALSE -- the signature was verified -- and it is
+	// the exact identical rendering between signed and injected mail that the
+	// comment above this function says the attribution exists to prevent. It
+	// accuses the sender of sending unattributable mail, when all the policy
+	// did was decline to RETAIN their key. The operator promise is "cannot
+	// tell WHO"; "this was signed" is not who, so the recipient loses the one
+	// fact this renderer exists to show and the operator learns nothing.
 	signer := "unsigned: no signature vouches for the claimed sender"
 	if validSenderSigPub(msg.SenderSigPub) {
 		signer = "signed by " + msg.SenderSigPub
+	} else if msg.SignerWithheld {
+		signer = "signed, signer withheld by this mailbox (the signature was "
+		signer += "verified at delivery; the hosted policy does not retain WHO)"
 	}
 	sep := ""
 	if prefix != "" {
