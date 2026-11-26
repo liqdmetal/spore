@@ -45,6 +45,55 @@ func isLoopbackHost(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
+// TokenUsable reports whether a configured secret counts as a credential at
+// all.
+//
+// The rule is "non-empty after trimming", and it is the rule this package
+// already applies everywhere: CheckBind refuses a non-loopback bind whose
+// token is blank after TrimSpace, and RequireBearer panics on the same
+// condition rather than reading an empty secret as "no auth". A caller that
+// re-implements the test as `token == ""` gets a THIRD behaviour -- a
+// whitespace-only value is present-but-blank, which is neither "no credential"
+// nor a secret.
+func TokenUsable(token string) bool {
+	return strings.TrimSpace(token) != ""
+}
+
+// HostTokenDecision decides what ONE user's entry in a hosted mail node's
+// -tokens map means for the listener that user shares with every other user.
+//
+// MEASURED 2026-12-03 at acab108: cmd/spore/mailboxhost.go decided this inline
+// with `tok == ""`, so `-tokens {"alice": "   "}` was read as a CREDENTIAL --
+// gated, with the bearer gate then demanding exactly three spaces. The shared
+// gate here reads the same value as absent and refuses the bind outright. One
+// listen address and one tokens file were being judged by two policies, and
+// the drifted one was on the only hosted, multi-user surface in the tree.
+//
+// The verdict REFUSES rather than coerces, because both readings of a blank
+// secret are wrong: read as absent it silently opens a mailbox its operator
+// tried to lock, and read as present it ships a secret of three spaces. A
+// blank entry is a configuration error and is reported as one.
+//
+// gated is meaningful only when err is nil.
+func HostTokenDecision(token, listen string) (gated bool, err error) {
+	if !TokenUsable(token) {
+		if token != "" {
+			return false, fmt.Errorf(
+				"a token in -tokens is blank after trimming whitespace; a blank " +
+					"secret is neither a credential nor its absence -- remove the " +
+					"entry to leave this mailbox open on loopback, or set a real one")
+		}
+		if !HostIsLoopback(listen) {
+			return false, fmt.Errorf(
+				"no token for this user and -listen %s is not loopback; refusing "+
+					"to expose an unauthenticated mailbox to the network (set one "+
+					"in -tokens, or bind 127.0.0.1)", listen)
+		}
+		return false, nil
+	}
+	return true, nil
+}
+
 // CheckBind validates a listen address against the exposure policy:
 // a non-loopback bind requires a non-empty auth token. surface names the
 // component (for the error message). Returns nil when the bind may proceed.

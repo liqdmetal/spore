@@ -157,12 +157,19 @@ func mailboxHost(args []string) {
 			mb.SetNoSenderLog(true)
 		}
 		tok := tokens[n]
-		if tok == "" && !safehttp.HostIsLoopback(*listen) {
-			log.Fatalf("mailbox host: user %q has no token in -tokens and -listen %s is not loopback; refusing to expose an unauthenticated mailbox to the network", n, *listen)
+		// What this entry MEANS is the shared policy's call, not this block's.
+		// MEASURED 2026-12-03 at acab108: the test here was `tok == ""`, so
+		// -tokens {"alice": "   "} read as a credential and the bearer gate then
+		// demanded exactly three spaces, while every surface routed through
+		// safehttp treats the same value as absent and refuses the bind. See
+		// safehttp.HostTokenDecision.
+		gated, tokErr := safehttp.HostTokenDecision(tok, *listen)
+		if tokErr != nil {
+			log.Fatalf("mailbox host: user %q: %v", n, tokErr)
 		}
 		boxes = append(boxes, userBox{name: n, mb: mb, tok: tok})
 		var handler http.Handler
-		if tok != "" {
+		if gated {
 			handler = mb.HandlerToken(tok)
 		} else {
 			handler = mb.Handler()
