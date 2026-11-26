@@ -430,6 +430,48 @@ func mailboxGet(args []string) {
 	printMessage("", *msg)
 }
 
+// validSenderSigPub reports whether a Message.SenderSigPub value is a 32-byte
+// Ed25519 public key rendered as hex -- the shape mailbox.encodeSigPub produces
+// (lowercase) and the only shape any tool produces for that field.
+//
+// WHY AN EXACT SHAPE AND NOT A LENGTH FLOOR. The renderer's job is to say which
+// messages carry a signature and which do not. The producer has exactly two
+// outputs -- "" for "no verified signer was available" and 64 hex characters --
+// so any other value in the field is something no verified signature produced.
+// The earlier rule was `len(msg.SenderSigPub) >= 16`, which is a floor on a
+// string nobody validated at this point: MessageLog.readAll accepts a legacy
+// plaintext JSON line by unmarshalling it straight into Message, so a
+// sender_sig_pub that no codec ever checked can reach this function, and any
+// 16-character string would then render as "signed by <text>".
+//
+// CASE IS NOT THE PROPERTY. An uppercase spelling of a real key is still that
+// key, so hex decoding accepts either case; refusing it would be cosmetic
+// strictness that hides a genuine key rather than a forged one.
+//
+// WHAT THIS DOES NOT CLAIM. It cannot re-verify the signature -- the transcript
+// binds the recipient's key and is checked once, at delivery, and the stored
+// record does not carry what a re-check needs. So this is a shape gate, not
+// authentication: it stops the renderer from asserting "signed" about a value
+// the producer could not have written, and leaves the authenticated fact to the
+// codec that established it.
+func validSenderSigPub(s string) bool {
+	if len(s) != ed25519HexLen {
+		return false
+	}
+	key, err := hex.DecodeString(s)
+	if err != nil {
+		return false
+	}
+	return len(key) == senderSigPubBytes
+}
+
+// ed25519HexLen is the hex length of a 32-byte Ed25519 public key.
+const ed25519HexLen = 64
+
+// senderSigPubBytes is the byte length of an Ed25519 public key. Spelled as a
+// local constant so this file does not import crypto/ed25519 for one number.
+const senderSigPubBytes = 32
+
 func printMessage(prefix string, msg mailbox.Message) {
 	meta := fmt.Sprintf("%s/%s/%s", time.Unix(msg.ReceivedAt, 0).UTC().Format("2006-01-02 15:04:05"), msg.TxID, msg.Sender)
 	kind := msg.Kind
@@ -450,8 +492,23 @@ func printMessage(prefix string, msg mailbox.Message) {
 	// This is attribution, NOT an allowlist. An unpinned sender's mail still
 	// arrives; it now arrives labelled with who signed it (or labelled unsigned),
 	// and enforcement stays the separate secure.Codec.Pin decision.
+	// Everything on this field that is not the producer's exact shape is
+	// treated as NO signer, because that is the only thing the producer can
+	// emit. mailbox.encodeSigPub renders a 32-byte key as 64 lowercase hex
+	// characters or as "" -- there is no third shape it can produce. A
+	// renderer that accepted anything shorter (the earlier rule was "any
+	// string of at least 16 characters") displays "signed by <text>" for a
+	// value no verified signature could have produced, which is exactly the
+	// distinction this whole function exists to make.
+	//
+	// This is reachable, not theoretical: MessageLog.readAll accepts a legacy
+	// plaintext JSON line by unmarshalling it straight into Message, so a
+	// sender_sig_pub that no codec ever verified can arrive on the render
+	// path. The verification happened at DELIVERY time and is not re-provable
+	// from the stored record, so the renderer's shape check is the last thing
+	// standing between a stored claim and the word "signed".
 	signer := "unsigned: no signature vouches for the claimed sender"
-	if len(msg.SenderSigPub) >= 16 {
+	if validSenderSigPub(msg.SenderSigPub) {
 		signer = "signed by " + msg.SenderSigPub
 	}
 	sep := ""
