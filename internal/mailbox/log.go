@@ -245,22 +245,30 @@ func (l *MessageLog) Trim(now time.Time, ttl time.Duration) (TrimReport, error) 
 	}
 	cut := now.Add(-ttl).Unix()
 	var kept []Message
-	l.index = map[string]bool{}
-	l.undated = 0
-	l.rotted = 0
+	// The loss counters and the delivery index are COMPUTED here and COMMITTED
+	// only after the rename that makes them true. Mutating them in place was a
+	// defect: a trim that failed to write (a full disk, an unrenamable temp
+	// file) returned an error while leaving the index describing a log that was
+	// never written -- every message it "dropped" was still on disk and no
+	// longer reported by Has, so a redelivery of one appended a DUPLICATE line
+	// under a delivery key the log already held. A trim that fails must leave
+	// the log exactly as it found it, in memory as well as on disk.
+	undated := 0
+	rotted := 0
+	index := map[string]bool{}
 	for _, m := range all {
 		if ttl > 0 {
 			if m.ReceivedAt <= 0 {
-				l.undated++
+				undated++
 				continue // age unprovable: a TTL that cannot be applied is not a TTL
 			}
 			if m.ReceivedAt < cut {
-				l.rotted++
+				rotted++
 				continue // rotted
 			}
 		}
 		kept = append(kept, m)
-		l.index[keyOf(m)] = true
+		index[keyOf(m)] = true
 	}
 	tmp := l.path + ".tmp"
 	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
@@ -294,7 +302,11 @@ func (l *MessageLog) Trim(now time.Time, ttl time.Duration) (TrimReport, error) 
 		os.Remove(tmp)
 		return TrimReport{}, err
 	}
-	return TrimReport{Kept: len(kept), Rotted: l.rotted, Undated: l.undated, Corrupt: l.corrupt}, nil
+	// The log on disk has changed; only now do the in-memory views follow.
+	l.index = index
+	l.undated = undated
+	l.rotted = rotted
+	return TrimReport{Kept: len(kept), Rotted: rotted, Undated: undated, Corrupt: l.corrupt}, nil
 }
 
 // sealLine encrypts one JSON line: base64(nonce(24) || XChaCha20 ct).
