@@ -406,7 +406,7 @@ func mailboxList(args []string) {
 			preview = preview[:44] + "…"
 		}
 		fmt.Printf("%-3d %-5s %-18s %-10d %-18s %6d  %s\n",
-			i, msg.Kind, time.Unix(msg.ReceivedAt, 0).UTC().Format("2006-01-02 15:04"), msg.TopoHeight, id, msg.Size, preview)
+			i, msg.Kind, receivedStamp(msg.ReceivedAt, "2006-01-02 15:04"), msg.TopoHeight, id, msg.Size, preview)
 	}
 }
 
@@ -472,8 +472,43 @@ const ed25519HexLen = 64
 // local constant so this file does not import crypto/ed25519 for one number.
 const senderSigPubBytes = 32
 
+// receivedStamp renders a message's received-at time for display, and it is the
+// ONE rendering of it so two surfaces cannot state one record two ways.
+//
+// THE DEFECT THIS REMOVES: both renderers called time.Unix(msg.ReceivedAt, 0)
+// directly. ReceivedAt == 0 is not a time -- it is the ABSENCE of one -- and
+// time.Unix(0, 0) is 1970-01-01T00:00:00Z, so a record with no timestamp was
+// printed with a confident date. MEASURED 2026-12-02, a legacy plaintext line
+// {"kind":"text","txid":"undated-ancient","text":"no timestamp at all"} served
+// by mailbox.Open().List() rendered as:
+//
+//	>> [1970-01-01 00:00:00/undated-ancient/] text
+//
+// The same record is dropped by Trim, whose comment says an undated message's
+// "age unprovable: a TTL that cannot be applied is not a TTL". So the tool held
+// both beliefs at once: the retention path refused to trust the age, and the
+// display path published a date. ABSENT is not ZERO, and here the absent value
+// is worse than a zero -- it is a specific, wrong instant that a reader has no
+// reason to doubt.
+//
+// The zero is also reachable on the WRITE path, not just from legacy lines:
+// Message.ReceivedAt is int64 with no validation, and MessageLog.readAll
+// unmarshals a legacy plaintext line straight into Message, so any log written
+// by an older build can carry it.
+//
+// This says "time unrecorded" -- the same words the retention path uses -- and
+// never invents a date. A real timestamp 0 (the epoch itself) is not a
+// distinguishable case in this format and is not a case a mailbox can produce:
+// both Add sites stamp time.Now().
+func receivedStamp(receivedAt int64, layout string) string {
+	if receivedAt <= 0 {
+		return "received-time unrecorded"
+	}
+	return time.Unix(receivedAt, 0).UTC().Format(layout)
+}
+
 func printMessage(prefix string, msg mailbox.Message) {
-	meta := fmt.Sprintf("%s/%s/%s", time.Unix(msg.ReceivedAt, 0).UTC().Format("2006-01-02 15:04:05"), msg.TxID, msg.Sender)
+	meta := fmt.Sprintf("%s/%s/%s", receivedStamp(msg.ReceivedAt, "2006-01-02 15:04:05"), msg.TxID, msg.Sender)
 	kind := msg.Kind
 	cidNote := ""
 	if msg.Kind == "long" {
