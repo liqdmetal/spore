@@ -100,6 +100,17 @@ type Box struct {
 	reapRemoved     uint64
 	lastReapPass    int64 // unix nanos; 0 = no pass has completed
 	lastReapRemoved int64
+	reapReclaimed   uint64
+	lastReclaimed   int64
+	// seqFloor preserves a reclaimed channel's sequence high-water mark so a
+	// recreated room does not restart at 1 and blind a client holding a cursor
+	// from the room's earlier incarnation. Bounded by MaxRooms: a floor table
+	// that grew without bound would be the same unbounded memory the room cap
+	// exists to prevent, one field over. seqOrder is the FIFO that keeps that
+	// table bounded: insertion order, oldest evicted first, so eviction is a
+	// stated rule rather than a map-iteration coin toss.
+	seqFloor map[string]uint64
+	seqOrder []string
 }
 
 type room struct {
@@ -166,7 +177,8 @@ func NewBox(cfg BoxConfig) *Box {
 	if cfg.MaxPollBytes == 0 {
 		cfg.MaxPollBytes = DefaultMaxPollLines * cfg.MaxDataLen
 	}
-	b := &Box{cfg: cfg, channels: map[string]*room{}, done: make(chan struct{})}
+	b := &Box{cfg: cfg, channels: map[string]*room{}, seqFloor: map[string]uint64{},
+		done: make(chan struct{})}
 	go b.reaperLoop()
 	return b
 }
@@ -228,7 +240,15 @@ type ReapStats struct {
 	Removed     uint64
 	LastPass    time.Time // zero = no pass has completed yet
 	LastRemoved int64
-	Every       time.Duration
+	// Reclaimed counts rooms the composter released. A room with no lines and
+	// no live presence holds a slot in a map capped by MaxRooms, so a box that
+	// never reclaims one can be filled with 256 empty rooms once and refuse a
+	// new channel forever — a permanent brick that no amount of waiting fixes.
+	// Counted separately from Removed because a pass can release rooms while
+	// removing no lines, and those are different facts about the composter.
+	Reclaimed     uint64
+	LastReclaimed int64
+	Every         time.Duration
 }
 
 // ReapStats reports the compost loop's progress. A channel box that stops
@@ -238,10 +258,12 @@ func (b *Box) ReapStats() ReapStats {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	st := ReapStats{
-		Passes:      b.reapPasses,
-		Removed:     b.reapRemoved,
-		LastRemoved: b.lastReapRemoved,
-		Every:       b.cfg.ReapEvery,
+		Passes:        b.reapPasses,
+		Removed:       b.reapRemoved,
+		LastRemoved:   b.lastReapRemoved,
+		Reclaimed:     b.reapReclaimed,
+		LastReclaimed: b.lastReclaimed,
+		Every:         b.cfg.ReapEvery,
 	}
 	// Only map the stored nanos when a pass has actually run, so a never-run
 	// reaper reports a genuinely zero LastPass and the heartbeat keys off
@@ -284,8 +306,29 @@ func (b *Box) room(name string) (*room, error) {
 		return nil, fmt.Errorf("channel: room limit (%d) exceeded — no new rooms", b.cfg.MaxRooms)
 	}
 	r = &room{nextSeq: 1, presence: map[string]int64{}}
+	// A channel that was reclaimed and is being recreated inherits its sequence
+	// high-water mark. Restarting at 1 would leave a client holding a cursor
+	// from the earlier incarnation stranded: it polls after=N and every new
+	// line arrives with a seq it has already passed, so the room looks silent
+	// to that client while looking healthy to everyone else.
+	if floor, ok := b.seqFloor[name]; ok && floor > 1 {
+		r.nextSeq = floor
+		b.forgetFloorLocked(name)
+	}
 	b.channels[name] = r
 	return r, nil
+}
+
+// forgetFloorLocked drops one entry from the bounded floor table. Caller holds
+// b.mu.
+func (b *Box) forgetFloorLocked(name string) {
+	delete(b.seqFloor, name)
+	for i, key := range b.seqOrder {
+		if key == name {
+			b.seqOrder = append(b.seqOrder[:i], b.seqOrder[i+1:]...)
+			return
+		}
+	}
 }
 
 func (b *Box) existingRoom(name string) *room {
@@ -428,16 +471,36 @@ func (b *Box) Reap(now time.Time) int {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	n := 0
-	for _, r := range b.channels {
+	reclaimed := 0
+	cut := now.Add(-b.cfg.PresenceTTL).UnixMilli()
+	for name, r := range b.channels {
 		n += r.pruneLocked(now, b.cfg)
-		cut := now.Add(-b.cfg.PresenceTTL).UnixMilli()
 		for addr, ts := range r.presence {
 			if ts < cut {
 				delete(r.presence, addr)
 			}
 		}
+		// A room with no lines and no live presence holds one of the MaxRooms
+		// slots while serving nobody. Before this the room map was
+		// append-only: pruneLocked emptied a room's lines and the loop above
+		// emptied its presence, but the room itself was never released, so
+		// len(channels) never fell. MaxRooms therefore latched on the
+		// HIGH-WATER COUNT of distinct channel names ever posted to, not on how
+		// many were in use.
+		//
+		// MEASURED before this fix, MaxRooms=2: post #a, post #b, let every line
+		// expire, Reap -> "reaped 2 lines", both rooms 0 lines / 0 presence,
+		// and POST #c still answered "room limit (2) exceeded — no new rooms".
+		// Waiting cannot fix that and nothing else would either, so 256
+		// one-line channels opened once bricked the box permanently against
+		// every future channel. Deleting from a map during a range over that
+		// same map is defined behaviour in Go, so the release happens in place.
+		if len(r.lines) == 0 && len(r.presence) == 0 {
+			b.releaseLocked(name, r)
+			reclaimed++
+		}
 	}
-	if n > 0 {
+	if n > 0 || reclaimed > 0 {
 		b.saveLocked()
 	}
 	// Count the pass even when it removed nothing: a frozen pass count is the
@@ -446,8 +509,36 @@ func (b *Box) Reap(now time.Time) int {
 	b.reapPasses++
 	b.reapRemoved += uint64(n)
 	b.lastReapRemoved = int64(n)
+	b.reapReclaimed += uint64(reclaimed)
+	b.lastReclaimed = int64(reclaimed)
 	b.lastReapPass = now.UnixNano()
 	return n
+}
+
+// releaseLocked frees one room's MaxRooms slot, preserving its sequence
+// high-water mark for a later recreation. Caller holds b.mu.
+//
+// The floor table is BOUNDED, deliberately. Keeping every reclaimed channel's
+// floor forever would be the same unbounded memory the room cap exists to
+// prevent, one field over — an attacker cycling one-line channels would grow it
+// without limit while never exceeding MaxRooms live. So it holds at most
+// MaxRooms entries, oldest insertion evicted first, and losing an entry costs
+// only what the pre-fix code cost every room: a client's cursor can outlive the
+// sequence it points at.
+func (b *Box) releaseLocked(name string, r *room) {
+	delete(b.channels, name)
+	if r.nextSeq <= 1 {
+		return // no line was ever served, so there is no sequence to preserve
+	}
+	if _, seen := b.seqFloor[name]; !seen {
+		b.seqOrder = append(b.seqOrder, name)
+	}
+	b.seqFloor[name] = r.nextSeq
+	for b.cfg.MaxRooms > 0 && len(b.seqOrder) > b.cfg.MaxRooms {
+		oldest := b.seqOrder[0]
+		b.seqOrder = b.seqOrder[1:]
+		delete(b.seqFloor, oldest)
+	}
 }
 
 func (r *room) pruneLocked(now time.Time, cfg BoxConfig) int {
