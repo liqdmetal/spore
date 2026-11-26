@@ -331,6 +331,12 @@ func daemon(args []string) {
 	priv := fs.String("priv", "", "our medium-term privkey (hex)")
 	interval := fs.Duration("interval", 5*time.Second, "anchor poll interval")
 	reap := fs.Duration("reap", 30*time.Second, "body reaper interval")
+	// The bind gate below refuses a non-loopback listen unless a token is
+	// supplied, and names this flag as the remedy. It did not exist here, so
+	// the refusal was unreachable: an operator told to pass -token got
+	// "flag provided but not defined" and had no way to serve their own inbox
+	// to their own phone. Measured on the built binary before this fix.
+	token := fs.String("token", "", "shared secret; require `Authorization: Bearer <token>` on every route (required for a non-loopback -listen)")
 	addRPCFlags(fs)
 	_ = fs.Parse(args)
 
@@ -340,8 +346,9 @@ func daemon(args []string) {
 		os.Exit(2)
 	}
 	// Exposure policy (audit C2): the daemon inbox accepts pushed bodies from
-	// the network; refuse a non-loopback bind without a token.
-	if err := safehttp.CheckBind(*listen, "", "daemon"); err != nil {
+	// the network; refuse a non-loopback bind without a token, and enforce that
+	// token on every route when one is set (see the RequireBearer wrap below).
+	if err := safehttp.CheckBind(*listen, *token, "daemon"); err != nil {
 		fmt.Fprintln(os.Stderr, "daemon:", err)
 		os.Exit(2)
 	}
@@ -358,7 +365,14 @@ func daemon(args []string) {
 
 	// Inbox: accept pushed bodies into the same durable store the scanner reads.
 	inbox := store.NewServer(st, *reap)
-	hsrv := &http.Server{Addr: *listen, Handler: inbox.Handler()}
+	var inboxHandler http.Handler = inbox.Handler()
+	// A token the bind gate REQUIRED must be enforced on every route, not only
+	// advertised -- otherwise the operator is told the surface is protected while
+	// the only code enforcing it does not exist.
+	if *token != "" {
+		inboxHandler = safehttp.RequireBearer(inboxHandler, *token)
+	}
+	hsrv := &http.Server{Addr: *listen, Handler: inboxHandler}
 	go func() {
 		log.Printf("mailbox listening on %s (dir %s)", *listen, *dir)
 		if err := hsrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
@@ -471,6 +485,9 @@ func channelserve(args []string) {
 	presencettl := fs.Duration("presencettl", time.Minute, "presence window")
 	maxlines := fs.Int("maxlines", 2000, "per-channel ring cap")
 	dir := fs.String("dir", "", "persist rooms to this dir (survives restart); empty = in-memory")
+	// Same shape as `daemon`: the bind gate below names -token as the remedy for
+	// a non-loopback listen, so the flag has to exist and be enforced.
+	token := fs.String("token", "", "shared secret; require `Authorization: Bearer <token>` on every route (required for a non-loopback -listen)")
 	_ = fs.Parse(args)
 
 	var b *channel.Box
@@ -502,7 +519,7 @@ func channelserve(args []string) {
 	// Exposure policy (audit C3/M3): the box relays any room it is given and
 	// its sender names are client-supplied — refuse a network bind without a
 	// token and serve the tokened surface.
-	if err := safehttp.CheckBind(*listen, "", "channel"); err != nil {
+	if err := safehttp.CheckBind(*listen, *token, "channel"); err != nil {
 		fmt.Fprintln(os.Stderr, "channel:", err)
 		os.Exit(2)
 	}
@@ -511,7 +528,12 @@ func channelserve(args []string) {
 	// box now records its compost passes, so publish them where the continuity
 	// watchdog already looks.
 	go channelReapHeartbeat(b, 30*time.Second)
-	log.Fatal(http.ListenAndServe(*listen, channel.NewServer(b)))
+	var boxHandler http.Handler = channel.NewServer(b)
+	if *token != "" {
+		boxHandler = safehttp.RequireBearer(boxHandler, *token)
+		log.Printf("channel: HTTP auth enabled — every route requires `Authorization: Bearer <token>`")
+	}
+	log.Fatal(http.ListenAndServe(*listen, boxHandler))
 }
 
 // webchat runs a channel box AND serves the in-browser chat UI on the same
