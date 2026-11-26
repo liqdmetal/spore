@@ -175,7 +175,13 @@ func mailboxHost(args []string) {
 			handler = mb.Handler()
 		}
 		if notifier := notifiers[n]; notifier != nil {
-			handler = notifyBodyPut(handler, notifier)
+			// The arrival notification is a SECOND on-disk record of this
+			// delivery and it obeyed no privacy policy at all: sanitize()
+			// replaced the log's TxID with a surrogate while this path wrote
+			// the RAW one to <usersDir>/outbox/<user>.json and handed it to
+			// the provider. mb.NotifyOpaque is the same predicate, so the
+			// notified id equals the stored id.
+			handler = notifyBodyPut(handler, notifier, mb.NotifyOpaque)
 		}
 		if sec := totpSecrets[n]; sec != "" {
 			handler = totpGate(handler, sec)

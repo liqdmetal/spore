@@ -117,7 +117,12 @@ func buildMailboxNotifiers(path string, names []string, common notify.Options) (
 
 // notifyBodyPut emits a durable arrival alert after the authenticated mailbox
 // accepts an encrypted body. The alert contains only the body CID, never bytes.
-func notifyBodyPut(next http.Handler, q *notify.Outbox) http.Handler {
+// opaque maps a chain txid to the identifier this notification may carry. A
+// nil opaque means the caller states no privacy policy and the raw txid is
+// used; `mailbox host` always passes (*mailbox.Mailbox).NotifyOpaque, so the
+// hosted path cannot take that default by omission.
+func notifyBodyPut(next http.Handler, q *notify.Outbox,
+	opaque func(string) string) http.Handler {
 	if q == nil {
 		return next
 	}
@@ -132,6 +137,25 @@ func notifyBodyPut(next http.Handler, q *notify.Outbox) http.Handler {
 		next.ServeHTTP(sw, r)
 		if sw.status >= 200 && sw.status < 300 {
 			id := r.URL.Path[strings.LastIndexByte(r.URL.Path, '/')+1:]
+			if opaque != nil {
+				mapped := opaque(id)
+				if mapped == "" {
+					// The mailbox could not derive an opaque identifier, so
+					// the only one available names the sender. Refuse the
+					// alert rather than write or send the raw txid: a
+					// privacy promise that leaks on its error path is not a
+					// promise.
+					short := id
+					if len(short) > 12 {
+						short = short[:12]
+					}
+					log.Printf("mailbox notification skipped for %q: the "+
+						"mailbox could not derive an opaque identifier, and "+
+						"the raw txid names the sender", short)
+					return
+				}
+				id = mapped
+			}
 			if err := q.Enqueue(notify.Event{TxID: id, Subject: "Spore private message pending", Received: time.Now()}); err != nil {
 				log.Printf("mailbox notification queue: %v", err)
 			}

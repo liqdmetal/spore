@@ -49,7 +49,10 @@ func TestNotifyBodyPutEmitsMetadataOnlyAfterAcceptedPut(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer queue.Close()
-	wrapped := notifyBodyPut(inner, queue)
+	// nil opaque = the caller states no privacy policy, which is the LOCAL
+	// mailbox's correct behaviour: keep the raw txid. The hosted path always
+	// passes (*mailbox.Mailbox).NotifyOpaque.
+	wrapped := notifyBodyPut(inner, queue, nil)
 
 	req := httptest.NewRequest(http.MethodPut, "/put/abcdef0123456789", strings.NewReader("ciphertext must not be forwarded"))
 	res := httptest.NewRecorder()

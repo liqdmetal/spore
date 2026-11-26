@@ -105,6 +105,42 @@ func (m *Mailbox) SetNoSenderLog(on bool) { m.noSenderLog = on }
 // TrimLog rewrites them away (default DefaultLogTTL; <= 0 disables trimming).
 func (m *Mailbox) SetLogTTL(ttl time.Duration) { m.logTTL = ttl }
 
+// NotifyOpaque returns the identifier an ARRIVAL NOTIFICATION may carry for
+// this delivery: the raw chain txid on a local mailbox, and the SAME HMAC
+// surrogate the log stores under noSenderLog.
+//
+// WHY THIS EXISTS. sanitize() replaces the retained TxID under noSenderLog
+// because on EVM and Solana a txid resolves to its sender on any public
+// explorer. The notification path was never routed through that decision, so
+// the raw txid the log had just withheld was written to
+// <usersDir>/outbox/<user>.json — a file in the operator's own tree — and
+// handed to the configured provider. MEASURED 2026-12-03 against the real
+// notifyBodyPut with a provider that fails (the only state in which an event
+// STAYS queued rather than being drained immediately): the outbox held
+//
+//	{"TxID":"0xdeadbeefcafe1234...","Subject":"Spore private message pending"}
+//
+// for a mailbox whose own log stores a surrogate, and `mailbox host` defaults
+// -privacy to TRUE for exactly the hosted operator this protects against.
+//
+// It is the SAME predicate, not a second spelling of it: DeliveryKey with the
+// same per-mailbox salt, so the notified id equals the stored id and dedupe,
+// Get(real txid) and lookup all keep working.
+//
+// It REFUSES (returns "") rather than falling back to the raw value when a
+// surrogate cannot be derived: a privacy promise that silently leaks on its
+// error path is not a promise. The caller skips the notification and says so.
+func (m *Mailbox) NotifyOpaque(txid string) string {
+	txid = strings.TrimSpace(txid)
+	if txid == "" {
+		return ""
+	}
+	if !m.noSenderLog {
+		return txid
+	}
+	return DeliveryKey(m.deliverySalt, txid)
+}
+
 // TrimLog rewrites the message log, dropping messages older than the log TTL
 // (rot, audit H5), re-encrypting any legacy plaintext lines, and dropping
 // corrupt lines. It returns what the pass DID -- including what it destroyed --
