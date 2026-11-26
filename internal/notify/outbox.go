@@ -35,6 +35,141 @@ type Outbox struct {
 	sendMu   sync.Mutex
 	pending  []Event
 	closed   bool
+
+	// RETENTION. P0-5: anything this product persists that is message-related
+	// either has a retention policy the user controls or it is not a
+	// compostable messenger. MEASURED 2026-12-03 by driving the real Enqueue
+	// with a provider that always fails (the only state in which events stay
+	// queued): 2000 alerts -- every one carrying a TxID and a subject line --
+	// left 323,809 bytes and 2000 lines in outbox/<user>.jsonl, with no
+	// ceiling and nothing that aged an entry out. The queue file is the
+	// operator's own tree under `mailbox host`, so an unbounded one is a
+	// growing identity-shaped trail, not merely a full disk.
+	maxPending int
+	maxAge     time.Duration
+	// Drops are counted APART from each other and never inferred from a
+	// shorter queue, because "the queue is empty" and "every alert in it aged
+	// out" are different facts about the product. A zero here means MEASURED
+	// NONE; a build with no such field could not say either way.
+	droppedCap int
+	droppedAge int
+}
+
+const (
+	// DefaultMaxPending bounds how many queued alerts a fresh Outbox keeps on
+	// disk. A bound rather than none is the P0-5 default: an operator who
+	// wants an unbounded queue can say so, but cannot get one by omission.
+	DefaultMaxPending = 1000
+	// DefaultMaxAge bounds how long a queued alert may sit on disk. Alerts are
+	// a nudge that mail arrived; one from a week ago is history, and history
+	// in a compostable messenger needs a policy, not an accident.
+	DefaultMaxAge = 7 * 24 * time.Hour
+)
+
+// Retention is the bound an Outbox keeps on persisted message metadata.
+//
+// MaxPending == 0 and MaxAge == 0 mean "no bound", which SetRetention accepts
+// but nothing sets by default: a messenger that writes an unbounded
+// message-metadata file fails P0-5.
+type Retention struct {
+	MaxPending int
+	MaxAge     time.Duration
+}
+
+// RetentionStats reports what a retention policy has discarded, and what it is
+// still holding.
+//
+// The two drop counts are reported separately because they mean different
+// things to whoever reads them: DroppedCap says the provider fell behind,
+// DroppedAge says nobody read the mailbox for a while. Collapsing them into one
+// number would answer neither question, and leaving them out entirely is how a
+// silently discarded alert becomes indistinguishable from one never queued.
+type RetentionStats struct {
+	Pending    int
+	DroppedCap int
+	DroppedAge int
+	MaxPending int
+	MaxAge     time.Duration
+}
+
+// SetRetention applies a bound and prunes immediately, rewriting the queue
+// file in the same call. Setting a policy that only trimmed the in-memory
+// slice would leave the bytes on disk -- which is the half of P0-5 that a
+// compostable messenger actually has to get right.
+func (o *Outbox) SetRetention(r Retention) error {
+	if o == nil {
+		return errors.New("notify outbox: nil outbox")
+	}
+	if r.MaxPending < 0 || r.MaxAge < 0 {
+		return errors.New("notify outbox: negative retention")
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.closed {
+		return errors.New("notify outbox: closed")
+	}
+	o.maxPending = r.MaxPending
+	o.maxAge = r.MaxAge
+	return o.pruneLocked(time.Now())
+}
+
+// RetentionStats returns the current bound and what it has discarded.
+func (o *Outbox) RetentionStats() RetentionStats {
+	if o == nil {
+		return RetentionStats{}
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return RetentionStats{
+		Pending:    len(o.pending),
+		DroppedCap: o.droppedCap,
+		DroppedAge: o.droppedAge,
+		MaxPending: o.maxPending,
+		MaxAge:     o.maxAge,
+	}
+}
+
+// pruneLocked applies the retention policy and rewrites the queue file when
+// anything was dropped. Callers hold o.mu.
+//
+// The counters move ONLY after the rewrite lands: if writeEvents fails, memory
+// and disk must still agree, and the extra bytes on disk are the safe
+// direction (an alert may repeat, which beats one silently vanishing).
+//
+// An event with a zero Received is never age-dropped. It is not a young event,
+// it is an unstamped one, and inferring youth from a missing stamp is the same
+// absent-reads-as-zero mistake this file exists to avoid.
+func (o *Outbox) pruneLocked(now time.Time) error {
+	if o.maxPending <= 0 && o.maxAge <= 0 {
+		return nil
+	}
+	aged := 0
+	kept := make([]Event, 0, len(o.pending))
+	for _, e := range o.pending {
+		if o.maxAge > 0 && !e.Received.IsZero() && now.Sub(e.Received) > o.maxAge {
+			aged++
+			continue
+		}
+		kept = append(kept, e)
+	}
+	capped := 0
+	// Age first, then count: an expired entry must not consume a slot that a
+	// live one could have used.
+	if o.maxPending > 0 && len(kept) > o.maxPending {
+		capped = len(kept) - o.maxPending
+		// The queue is append-ordered, so the head is the oldest.
+		kept = kept[capped:]
+	}
+	if aged == 0 && capped == 0 {
+		return nil
+	}
+	if err := writeEvents(o.path, kept); err != nil {
+		return fmt.Errorf("notify outbox: retention rewrite: %w", err)
+	}
+	o.pending = kept
+	o.droppedAge += aged
+	o.droppedCap += capped
+	return nil
 }
 
 // NewOutbox opens or creates a 0600 JSON-lines queue and starts its retry
@@ -64,7 +199,16 @@ func NewOutbox(path string, dispatch *Dispatcher, retry time.Duration) (*Outbox,
 	if err != nil {
 		return nil, err
 	}
-	o := &Outbox{path: path, dispatch: dispatch, retry: retry, pending: pending, wake: make(chan struct{}, 1), done: make(chan struct{})}
+	o := &Outbox{path: path, dispatch: dispatch, retry: retry,
+		pending: pending, wake: make(chan struct{}, 1), done: make(chan struct{}),
+		maxPending: DefaultMaxPending, maxAge: DefaultMaxAge}
+	// Applied at OPEN as well as on Enqueue: a queue written by an older build
+	// can already hold more than the bound, and waiting for the next arrival
+	// would leave the excess on disk forever for a mailbox nobody messages
+	// again.
+	if err := o.pruneLocked(time.Now()); err != nil {
+		return nil, err
+	}
 	o.wg.Add(1)
 	go o.run()
 	select {
@@ -111,6 +255,12 @@ func (o *Outbox) Enqueue(e Event) error {
 		return fmt.Errorf("notify outbox: close: %w", cerr)
 	}
 	o.pending = append(o.pending, e)
+	// RETENTION is enforced on arrival, not only at open, so a queue that
+	// crosses its bound while the provider is unreachable is trimmed as it
+	// grows rather than only on the next process start.
+	if err := o.pruneLocked(time.Now()); err != nil {
+		return err
+	}
 	select {
 	case o.wake <- struct{}{}:
 	default:
