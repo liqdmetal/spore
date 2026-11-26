@@ -442,11 +442,23 @@ func writeFrameErr(conn net.Conn, msg string) {
 // and are handled by classify. This exists so a Go client can fetch from any
 // spore-peer distribution it meets on the wire.
 func classifyWithLegacyFallback(payload []byte, cid [32]byte) ([]byte, error) {
+	// The CID decides which framing this is, never the content. A raw legacy
+	// body may legitimately begin with any byte, including 0x00 and 0x01.
+	// Sniffing payload[0] to choose a framing routed such a body into
+	// classify(), which consumed the first byte as a status code and then
+	// reported the remaining bytes as not matching their own CID -- so a
+	// valid body was refused for the value of its first byte. That is the
+	// audit's H4 defect class one layer down: framing must be verified
+	// against the pointer, not guessed from the payload.
+	//
+	// Raw-body match is therefore tested FIRST. The two branches can only
+	// both match on a sha256 collision, so the order costs nothing and
+	// removes the guess.
+	if len(payload) > 0 && sha256.Sum256(payload) == cid {
+		return payload, nil
+	}
 	if len(payload) > 0 && (payload[0] == 0x00 || payload[0] == 0x01) {
 		return classify(payload, cid)
-	}
-	if sha256.Sum256(payload) == cid {
-		return payload, nil
 	}
 	// Neither a valid status-byte frame nor a raw body matching the CID.
 	return nil, fmt.Errorf("peerstore: peer: unrecognizable response (%d bytes)", len(payload))
