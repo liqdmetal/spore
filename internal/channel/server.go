@@ -100,7 +100,19 @@ func BoxRoutes(b *Box) http.Handler {
 		if ch == "" {
 			ch = r.URL.Query().Get("channel")
 		}
-		b.Heartbeat(ch, p.Addr)
+		if err := b.Heartbeat(ch, p.Addr); err != nil {
+			// A refused heartbeat used to answer 200 OK, so the caller believed
+			// it was present while no peer could see it. The status now says
+			// whether the REQUEST was out of bounds (400, the caller must fix
+			// what it sent) or the box was full (429, retry later) -- two
+			// different facts that used to be the same word: success.
+			status := http.StatusBadRequest
+			if errors.Is(err, ErrRoomLimit) || errors.Is(err, ErrPresenceLimit) {
+				status = http.StatusTooManyRequests
+			}
+			http.Error(w, err.Error(), status)
+			return
+		}
 		w.WriteHeader(http.StatusOK)
 	})
 

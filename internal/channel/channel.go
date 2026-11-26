@@ -426,26 +426,64 @@ func (b *Box) Poll(ch string, after uint64) []Line {
 }
 
 // Heartbeat marks addr present in ch (bounded presence; no room creation).
-func (b *Box) Heartbeat(ch, addr string) {
+//
+// It returns WHY a heartbeat was refused, because it can be refused three
+// different ways and the HTTP surface used to report all of them as success.
+// MEASURED 2026-11-29 through BoxRoutes with MaxAddrLen=4: a POST /presence for
+// addr "toolongaddr" answered 200 OK, and the box recorded only "ok" -- so the
+// caller believed it was present in the room while no peer could see it. A
+// refusal that reports success is the same defect shape as a halt flag nothing
+// consults: the surface says the work happened.
+//
+// Presence is how peers discover each other on a rendezvous box, so a silent
+// refusal is not cosmetic -- a user whose heartbeat is dropped is invisible to
+// everyone in the room and has no way to learn that from the wire.
+//
+// NOTE the deliberate carve-out: a heartbeat for an EXISTING member is always
+// answered nil even at the presence cap. The cap bounds NEW identities, so a
+// full room must not evict or refuse the people already in it.
+// Presence refusals, named so a caller can see WHICH bound was hit.
+//
+// These exist because the HTTP surface used to answer every one of them with
+// 200 OK: the box dropped the heartbeat and told the caller it was fine, so a
+// user whose heartbeat was refused was invisible to every peer in the room and
+// had no way to learn it from the wire. A status code is the only channel the
+// caller has, so the reason has to survive the trip.
+var (
+	ErrNameTooLong   = errors.New("channel: channel name too long")
+	ErrAddrTooLong   = errors.New("channel: presence addr too long")
+	ErrRoomLimit     = errors.New("channel: room limit reached")
+	ErrPresenceLimit = errors.New("channel: presence limit reached")
+)
+
+func (b *Box) Heartbeat(ch, addr string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if !b.withinName(ch) || !b.withinAddr(addr) {
-		return // oversized identity; refuse rather than grow the box
+	if !b.withinName(ch) {
+		return fmt.Errorf("%w (%d > %d)",
+			ErrNameTooLong, len(ch), b.cfg.MaxNameLen)
+	}
+	if !b.withinAddr(addr) {
+		return fmt.Errorf("%w (%d > %d)",
+			ErrAddrTooLong, len(addr), b.cfg.MaxAddrLen)
 	}
 	r := b.existingRoom(ch)
 	if r == nil {
 		if b.cfg.MaxRooms > 0 && len(b.channels) >= b.cfg.MaxRooms {
-			return // refuse to grow
+			return fmt.Errorf("%w (%d) -- no new rooms",
+				ErrRoomLimit, b.cfg.MaxRooms)
 		}
 		r = &room{nextSeq: 1, presence: map[string]int64{}}
 		b.channels[ch] = r
 	}
 	if b.cfg.MaxPresence > 0 {
 		if _, known := r.presence[addr]; !known && len(r.presence) >= b.cfg.MaxPresence {
-			return // presence full; do not grow
+			return fmt.Errorf("%w (%d) in this room -- the identity was not added",
+				ErrPresenceLimit, b.cfg.MaxPresence)
 		}
 	}
 	r.presence[addr] = time.Now().UnixMilli()
+	return nil
 }
 
 // Online returns the live members of ch (heartbeat within PresenceTTL).
