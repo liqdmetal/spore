@@ -389,6 +389,23 @@ func mailboxList(args []string) {
 	msgs, err := m.List()
 	check(err)
 	if len(msgs) == 0 {
+		// AN EMPTY INBOX IS NOT THE SAME FACT AS A LOG WE COULD NOT READ.
+		// `List()` tolerates corruption by SKIPPING every undecryptable line
+		// (a crash mid-write must not brick the mailbox), and CorruptLines()
+		// counts them -- but nothing in the tree ever read that counter, so a
+		// log whose lines are ALL unreadable rendered exactly like a mailbox
+		// that had never received anything. MEASURED with three garbage lines
+		// in messages.log: All() -> 0 messages, CorruptLines() -> 3, and this
+		// command printed "no messages". A recipient told they have no mail
+		// when they in fact have mail a key cannot open has been told the
+		// opposite of the truth by the surface they check first.
+		if n := m.CorruptLogLines(); n > 0 {
+			fmt.Printf("no readable messages, but %d log line(s) could not "+
+				"be decrypted or parsed and were skipped\n", n)
+			fmt.Println("(the log is intact on disk; a wrong or rotated " +
+				"mailbox key produces this, and so does a partial write)")
+			return
+		}
 		fmt.Println("no messages")
 		return
 	}
