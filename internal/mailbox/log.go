@@ -3,9 +3,11 @@ package mailbox
 import (
 	"bufio"
 	"bytes"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -81,6 +83,46 @@ func LogKey(priv []byte) ([]byte, error) {
 		return nil, err
 	}
 	return out, nil
+}
+
+// DeliverySalt derives the per-mailbox salt used to turn a chain txid into an
+// opaque delivery key. A DISTINCT HKDF info keeps it separate from the log key
+// and from every message AEAD key derived from the same scalar.
+func DeliverySalt(priv []byte) ([]byte, error) {
+	if len(priv) != 32 {
+		return nil, errors.New("mailbox: delivery salt needs a 32-byte scalar")
+	}
+	h := hkdf.New(sha256.New, priv, nil, []byte("spore/mailbox/delivery-salt/v1"))
+	out := make([]byte, 32)
+	if _, err := io.ReadFull(h, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// DeliveryKey returns hex(HMAC-SHA256(salt, txid)): a stable, OPAQUE surrogate
+// for one delivery.
+//
+// WHY IT EXISTS. Under noSenderLog the mailbox promises a hosted operator
+// "cannot tell WHO sent each message", and sanitize() blanks Sender and
+// SenderSigPub. It did NOT blank TxID, and on EVM and Solana a txid resolves to
+// its sender on any public explorer (tx.From / fee payer). The operator HAS the
+// mailbox key -- `mailbox host` opens each user dir with mailbox.Open(dir, nil),
+// which loads <dir>/key from the operator's own disk -- so the operator can
+// decrypt the log and read every retained field. Blanking the label while
+// keeping the pointer is therefore not the promise; it is the promise's shape.
+//
+// The txid cannot simply be dropped: it is the delivery key (keyOf), so removing
+// it makes redelivery append duplicates. A deterministic surrogate keeps
+// de-duplication and lookup-by-txid (Get) working while the stored record holds
+// nothing that resolves to an identity.
+func DeliveryKey(salt []byte, txid string) string {
+	if len(salt) == 0 || txid == "" {
+		return ""
+	}
+	mac := hmac.New(sha256.New, salt)
+	mac.Write([]byte(txid))
+	return hex.EncodeToString(mac.Sum(nil))
 }
 
 // OpenLog opens (creating if needed) the encrypted message log at path.

@@ -15,11 +15,11 @@ The service hosts the body/prekey endpoint and sells access; the user's device r
 | Operator sees | Operator does NOT see |
 |---|---|
 | encrypted blobs (E2E ciphertext) | message content (never plaintext) |
-| traffic patterns / timing / volume | who sent what (privacy mode blanks Sender) |
+| traffic patterns / timing / volume | who sent what (privacy mode blanks Sender and SenderSigPub, and replaces the chain txid with an opaque surrogate) |
 | the phone's connection IP (reduced by Tor) | keys (phone holds them) |
 | body sizes (reduced by padding) | decrypted bodies |
 
-**Hosted privacy mode (shipped):** `mailbox host -privacy` avoids recording sender identities in the hosted log. The hosted service stores TTL-bound ciphertext and serves prekeys; `spore msg recv-e2` performs E2 ratchet decryption on the user's device. **Body padding (shipped):** all long bodies pad to a fixed 1 KiB bucket, so the operator can't fingerprint message length.
+**Hosted privacy mode (shipped):** `mailbox host -privacy` avoids recording sender identities in the hosted log. It blanks `Sender` and `SenderSigPub` and replaces the chain `TxID` with a per-mailbox HMAC surrogate (`txid_withheld: true`), because on EVM and Solana a txid resolves to its sender on any public explorer — and the host holds the mailbox key, so "encrypted at rest" protects the log from everyone except the party this policy is about. The hosted service stores TTL-bound ciphertext and serves prekeys; `spore msg recv-e2` performs E2 ratchet decryption on the user's device. **Body padding (shipped):** all long bodies pad to a fixed 1 KiB bucket, so the operator can't fingerprint message length.
 
 ## The product (tiers)
 

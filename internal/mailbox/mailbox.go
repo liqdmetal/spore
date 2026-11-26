@@ -73,6 +73,9 @@ type Mailbox struct {
 	// That asymmetry was real: noSenderLog predates SenderSigPub by 80 days
 	// (76d14f0 then 2f643aa), so sanitize() was never taught about the field.
 	noSenderLog bool
+	// deliverySalt is the per-mailbox HMAC salt (see DeliveryKey) used to
+	// replace a retained chain txid with an opaque surrogate under noSenderLog.
+	deliverySalt []byte
 
 	// prekeyLimiter gates GET /prekey pops per client IP (audit M1). Lazily
 	// initialized under prekeyMu so every HTTP handler shares one budget.
@@ -130,6 +133,26 @@ func (m *Mailbox) sanitize(msg *Message) {
 		}
 		msg.Sender = ""
 		msg.SenderSigPub = ""
+		// TxID NAMES THE SENDER TOO, and blanking the label beside it was not
+		// the promise. On EVM and Solana a txid resolves to its sender on any
+		// public explorer (tx.From / fee payer), so a log that kept the raw
+		// txid gave the hosted operator the identity sanitize() had just
+		// removed -- in a field the operator can join against the chain
+		// themselves, with no key needed. MEASURED 2026-12-03: a delivery
+		// under noSenderLog recorded Sender="" SigPub="" and
+		// TxID="0xdeadbeefcafe1234".
+		//
+		// The txid cannot be DROPPED: it is the delivery key (keyOf), so
+		// removing it makes every redelivery append a duplicate. A
+		// deterministic surrogate keeps de-duplication and lookup-by-txid
+		// working while the stored record holds nothing that resolves to an
+		// identity.
+		if msg.TxID != "" {
+			if surrogate := DeliveryKey(m.deliverySalt, msg.TxID); surrogate != "" {
+				msg.TxID = surrogate
+				msg.TxIDWithheld = true
+			}
+		}
 	}
 }
 
@@ -192,6 +215,13 @@ func Open(dir string, priv []byte) (*Mailbox, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The delivery-salt derives the opaque txid surrogates used under
+	// noSenderLog. Derived here so it exists for every code path that can
+	// sanitize, and never persisted: it is a function of the scalar.
+	salt, err := DeliverySalt(privRaw)
+	if err != nil {
+		return nil, err
+	}
 	prekey, err := loadPrekey(dir)
 	if err != nil {
 		return nil, err
@@ -200,7 +230,9 @@ func Open(dir string, priv []byte) (*Mailbox, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Mailbox{dir: dir, st: st, ep: ep, log: ml, logTTL: DefaultLogTTL, prekey: prekey, batch: batch, prekeyLimiter: newPrekeyLimiter()}, nil
+	return &Mailbox{dir: dir, st: st, ep: ep, log: ml, logTTL: DefaultLogTTL,
+		prekey: prekey, batch: batch, prekeyLimiter: newPrekeyLimiter(),
+		deliverySalt: salt}, nil
 }
 
 // Dir returns the mailbox's data directory.
@@ -280,12 +312,18 @@ type Message struct {
 	// "injected" that printMessage's own comment says it exists to prevent --
 	// in the direction that ACCUSES the sender. The operator promise is "cannot
 	// tell WHO", and "this was signed" is not who.
-	SignerWithheld bool   `json:"signer_withheld,omitempty"`
-	TopoHeight     int64  `json:"topo,omitempty"`
-	ReceivedAt     int64  `json:"received_at"` // unix seconds
-	BurnDeadline   int64  `json:"burn_deadline,omitempty"`
-	Size           int    `json:"size,omitempty"`
-	Text           string `json:"text"`
+	SignerWithheld bool `json:"signer_withheld,omitempty"`
+	// TxIDWithheld records that the chain txid was REPLACED by an opaque
+	// delivery surrogate because this mailbox does not retain sender-linking
+	// metadata. It says THAT the record is de-identified, never what the txid
+	// was -- like SignerWithheld, a bool because any richer value would
+	// reintroduce the linking property the policy exists to remove.
+	TxIDWithheld bool   `json:"txid_withheld,omitempty"`
+	TopoHeight   int64  `json:"topo,omitempty"`
+	ReceivedAt   int64  `json:"received_at"` // unix seconds
+	BurnDeadline int64  `json:"burn_deadline,omitempty"`
+	Size         int    `json:"size,omitempty"`
+	Text         string `json:"text"`
 }
 
 // SenderSignedCodec is the optional half of whisper.Codec that a codec
@@ -453,6 +491,17 @@ func (m *Mailbox) Get(id string) (*Message, error) {
 	for _, msg := range all {
 		if msg.TxID == id || msg.CID == id {
 			return &msg, nil
+		}
+	}
+	// Under noSenderLog the stored TxID is a surrogate, so a caller holding the
+	// REAL txid (the one they read off the chain) would otherwise never find
+	// their own message. Deriving the same surrogate makes lookup-by-txid keep
+	// working without the log holding the txid.
+	if surrogate := DeliveryKey(m.deliverySalt, id); surrogate != "" && surrogate != id {
+		for _, msg := range all {
+			if msg.TxID == surrogate {
+				return &msg, nil
+			}
 		}
 	}
 	return nil, store.ErrNotFound
