@@ -25,6 +25,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sort"
 	"strings"
 	"syscall"
 	"time"
@@ -173,13 +174,70 @@ func pinsFromFile(dir string) []string {
 		}
 		check(fmt.Errorf("mailbox: reading sender pin file %s: %w", p, err))
 	}
-	var doc struct {
-		Pins []string `json:"pins"`
+	// A FILE THAT PARSES BUT STATES NO ALLOWLIST IS THE SAME DEFECT, and it
+	// was silent. Measured on the tree before this: {"pin":[...]} (the key
+	// name one character short of the documented one), {} and {"pins":null}
+	// all unmarshalled into a nil slice and returned nil, so the mailbox
+	// started in the documented UN-PINNED mode while the operator had written
+	// a file they believed armed a trust anchor. Absence of the FILE is the
+	// un-pinned mode; a file that IS there has to say what it means.
+	//
+	// An explicitly EMPTY list stays the un-pinned mode, because that is an
+	// allowlist being stated ("I pinned nobody") rather than a failed attempt
+	// to state one. That distinction is the whole point: it is decidable from
+	// the bytes, so it is not a judgement call.
+	pins, err := parsePinFile(p, raw)
+	if err != nil {
+		check(err)
 	}
+	return pins
+}
+
+// parsePinFile is the one place that decides what a pins.json MEANS. It exists
+// so the three shapes that are not a stated allowlist each get their own
+// refusal naming what was actually found, instead of collapsing into "no pins"
+// and starting an unauthenticated mailbox.
+func parsePinFile(path string, raw []byte) ([]string, error) {
+	var doc map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &doc); err != nil {
-		check(fmt.Errorf("mailbox: %s is not valid JSON of the form {\"pins\":[\"<hex>\",...]}: %w", p, err))
+		return nil, fmt.Errorf("mailbox: %s is not valid JSON of the form {\"pins\":[\"<hex>\",...]}: %w", path, err)
 	}
-	return doc.Pins
+	body, ok := doc["pins"]
+	if !ok || len(body) == 0 || string(body) == "null" {
+		found := make([]string, 0, len(doc))
+		for k := range doc {
+			found = append(found, fmt.Sprintf("%q", k))
+		}
+		sort.Strings(found)
+		keys := "none"
+		if len(found) > 0 {
+			keys = strings.Join(found, ", ")
+		}
+		return nil, fmt.Errorf("mailbox: %s exists but states no \"pins\" list (keys found: %s). "+
+			"This file is a sender allowlist, so a mailbox that has one must state it; "+
+			"a file that parses but arms nothing would run this mailbox UN-PINNED while "+
+			"the operator believes a trust anchor is armed. Write {\"pins\":[\"<hex>\",...]} "+
+			"or delete the file to run in the documented un-pinned mode", path, keys)
+	}
+	var pins []string
+	if err := json.Unmarshal(body, &pins); err != nil {
+		return nil, fmt.Errorf("mailbox: %s has a \"pins\" entry that is not a list of hex keys: %w", path, err)
+	}
+	// A SECOND KEY IS AMBIGUOUS, and the ambiguous case is the dangerous one:
+	// {"pins":["<alice>"],"pn":["<bob>"]} would arm alice while the operator
+	// reading their own file believes bob is pinned too.
+	unknown := make([]string, 0, len(doc))
+	for k := range doc {
+		if k != "pins" {
+			unknown = append(unknown, fmt.Sprintf("%q", k))
+		}
+	}
+	if len(unknown) > 0 {
+		sort.Strings(unknown)
+		return nil, fmt.Errorf("mailbox: %s carries key(s) %s alongside \"pins\"; only \"pins\" arms a sender "+
+			"allowlist, so those entries would be silently unenforced", path, strings.Join(unknown, ", "))
+	}
+	return pins, nil
 }
 
 // mailboxKeyPath is where mailbox.Open persists the long-term scalar.
