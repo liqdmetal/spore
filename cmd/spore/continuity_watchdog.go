@@ -29,8 +29,8 @@ func continuityWatchdog(args []string) {
 	if *logPath == "" || *statePath == "" || *outboxPath == "" || *webhookURL == "" {
 		check(errors.New("continuity watch-reaper requires -log -state -outbox and -webhook"))
 	}
-	if *node != "spore" && *node != "spore-peer" {
-		check(fmt.Errorf("continuity watch-reaper: -node must be spore or spore-peer, got %q", *node))
+	if *node != "spore" && *node != "spore-peer" && *node != "spore-channel" {
+		check(fmt.Errorf("continuity watch-reaper: -node must be spore, spore-peer or spore-channel, got %q", *node))
 	}
 	if *grace < 0 {
 		check(errors.New("continuity watch-reaper: -grace must be >= 0"))

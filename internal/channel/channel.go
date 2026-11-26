@@ -91,6 +91,15 @@ type Box struct {
 	// this box's caps. It is recorded rather than logged inside loadBox so
 	// the caller (and a test) can read the numbers instead of scraping log output.
 	loadReport LoadReport
+	// reap history, so a channel box in the same shape as the two serve
+	// daemons can be watched by the same continuity check. The count Reap
+	// already computed used to be thrown away by reaperLoop, which made a
+	// box whose composter died indistinguishable from a box with nothing to
+	// rot — the failure mode the watchdog was written for.
+	reapPasses      uint64
+	reapRemoved     uint64
+	lastReapPass    int64 // unix nanos; 0 = no pass has completed
+	lastReapRemoved int64
 }
 
 type room struct {
@@ -184,6 +193,8 @@ func (b *Box) reaperLoop() {
 	for {
 		select {
 		case <-t.C:
+			// Reap records the pass itself now, so the box can be asked what
+			// its composter has done instead of that number dying here.
 			b.Reap(time.Now())
 		case <-b.done:
 			return
@@ -205,6 +216,40 @@ func (b *Box) LoadReport() LoadReport {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.loadReport
+}
+
+// ReapStats is this box's compost history, deliberately in the same shape the
+// peerstore reaper reports so one watchdog reads all three daemons instead of
+// one rule per daemon.
+type ReapStats struct {
+	// Passes advances even when a pass removes nothing — a frozen value means
+	// the composter is not running, which is the whole point of reading it.
+	Passes      uint64
+	Removed     uint64
+	LastPass    time.Time // zero = no pass has completed yet
+	LastRemoved int64
+	Every       time.Duration
+}
+
+// ReapStats reports the compost loop's progress. A channel box that stops
+// reaping keeps every line past its TTL in memory and on disk, so "rooms
+// compost after linettl" becomes false with no other signal.
+func (b *Box) ReapStats() ReapStats {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	st := ReapStats{
+		Passes:      b.reapPasses,
+		Removed:     b.reapRemoved,
+		LastRemoved: b.lastReapRemoved,
+		Every:       b.cfg.ReapEvery,
+	}
+	// Only map the stored nanos when a pass has actually run, so a never-run
+	// reaper reports a genuinely zero LastPass and the heartbeat keys off
+	// IsZero instead of a 1970 timestamp.
+	if b.lastReapPass != 0 {
+		st.LastPass = time.Unix(0, b.lastReapPass)
+	}
+	return st
 }
 
 func (b *Box) Stop() {
@@ -395,6 +440,13 @@ func (b *Box) Reap(now time.Time) int {
 	if n > 0 {
 		b.saveLocked()
 	}
+	// Count the pass even when it removed nothing: a frozen pass count is the
+	// dead-reaper signal, and a pass that only ever counted removals would read
+	// as frozen on a quiet box.
+	b.reapPasses++
+	b.reapRemoved += uint64(n)
+	b.lastReapRemoved = int64(n)
+	b.lastReapPass = now.UnixNano()
 	return n
 }
 

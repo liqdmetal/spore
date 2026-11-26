@@ -17,11 +17,14 @@ import (
 // nothing), so the watch loop — the thing already scheduled to look at this
 // node — carries the check.
 //
-// Both daemons print identical heartbeat lines (the Rust port kept them
-// operator-identical on purpose):
+// Both serve daemons print identical heartbeat lines (the Rust port kept them
+// operator-identical on purpose), and the channel box prints the same shape
+// with its own prefix — it has a composter too, and a channel box whose
+// composter died keeps every line past its TTL with no other signal:
 //
 //	spore serve: reaper status: 14 passes, 3 bodies composted total, last pass removed 2 at 10:48:49 (cadence 2s)
 //	spore-peer serve: reaper status: 14 passes, no pass completed yet (cadence 10m0s)
+//	spore channel: reaper status: 14 passes, 3 lines composted total, last pass removed 2 at 10:48:49 (cadence 30s)
 //
 // The watchdog reads that log, takes the LAST reaper status line, and
 // compares its pass counter with the value remembered from the previous
@@ -43,10 +46,16 @@ import (
 type ReapStatus struct {
 	Passes  uint64
 	Removed uint64
+	// Unit is what one removed item is called on this daemon ("bodies" for the
+	// two serve daemons, "lines" for the channel box). It defaults to "bodies"
+	// because that was the only spelling before the channel box had a heartbeat,
+	// and a renderer that guessed would mislabel whichever daemon it did not
+	// guess.
+	Unit    string
 	Cadence string
-	// Source is which daemon prefix the line carried ("spore" or
-	// "spore-peer") — cross-checked by the caller so a watchdog pointed at
-	// the wrong log fails loudly instead of comparing nothing.
+	// Source is which daemon prefix the line carried ("spore", "spore-peer"
+	// or "spore-channel") — cross-checked by the caller so a watchdog
+	// pointed at the wrong log fails loudly instead of comparing nothing.
 	Source string
 }
 
@@ -61,6 +70,8 @@ func ParseReapStatusLine(line string) (ReapStatus, bool) {
 	switch {
 	case strings.HasPrefix(line, "spore-peer serve: reaper status: "):
 		source, rest = "spore-peer", strings.TrimPrefix(line, "spore-peer serve: reaper status: ")
+	case strings.HasPrefix(line, "spore channel: reaper status: "):
+		source, rest = "spore-channel", strings.TrimPrefix(line, "spore channel: reaper status: ")
 	case strings.HasPrefix(line, "spore serve: reaper status: "):
 		source, rest = "spore", strings.TrimPrefix(line, "spore serve: reaper status: ")
 	default:
@@ -70,9 +81,21 @@ func ParseReapStatusLine(line string) (ReapStatus, bool) {
 	if _, err := fmt.Sscanf(rest, "%d passes", &st.Passes); err != nil {
 		return ReapStatus{}, false
 	}
+	// Default the noun from the daemon, not from the parse: a channel box that
+	// has never completed a pass must not be described in bodies.
+	st.Unit = "bodies"
+	if source == "spore-channel" {
+		st.Unit = "lines"
+	}
 	if i := strings.Index(rest, ", "); i >= 0 {
 		// Advisory: the "no pass completed yet" variant carries no total.
-		_, _ = fmt.Sscanf(rest[i+len(", "):], "%d bodies composted total", &st.Removed)
+		tail := rest[i+len(", "):]
+		for _, unit := range []string{"bodies", "lines"} {
+			if _, err := fmt.Sscanf(tail, "%d "+unit+" composted total", &st.Removed); err == nil {
+				st.Unit = unit
+				break
+			}
+		}
 	}
 	if i := strings.LastIndex(rest, "(cadence "); i >= 0 && strings.HasSuffix(rest, ")") {
 		st.Cadence = rest[i+len("(cadence ") : len(rest)-1]
@@ -245,9 +268,18 @@ func CheckReaper(status *ReapStatus, mem *ReapMemory, grace int, now int64) Watc
 					status.Passes, status.Cadence, staleFor, next.Frozen, grace)}
 		}
 		return WatchdogResult{Outcome: WatchdogFrozenAlert, Memory: next, Status: status,
-			Detail: fmt.Sprintf("pass counter frozen at %d for %ds, past the configured cadence %s (last pass removed %d)",
-				status.Passes, staleFor, status.Cadence, status.Removed)}
+			Detail: fmt.Sprintf("pass counter frozen at %d for %ds, past the configured cadence %s (last pass removed %d %s)",
+				status.Passes, staleFor, status.Cadence, status.Removed, unitOf(status))}
 	}
+}
+
+// unitOf names one removed item for this daemon, defaulting to the only
+// spelling that existed before the channel box had a heartbeat.
+func unitOf(st *ReapStatus) string {
+	if st == nil || st.Unit == "" {
+		return "bodies"
+	}
+	return st.Unit
 }
 
 // cadenceOf parses the heartbeat's "(cadence …)" duration. An absent or

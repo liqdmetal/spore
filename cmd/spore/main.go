@@ -441,6 +441,26 @@ func send(args []string) {
 	fmt.Printf("burns at %s (unix %d)\n", time.Unix(int64(a.BurnDeadline), 0).UTC(), a.BurnDeadline)
 }
 
+// channelReapHeartbeat prints one line per interval so an operator tailing the
+// channel box's log can see the composter advancing. The pass count advances
+// even when a pass removes nothing, so a FROZEN count is the dead-reaper
+// signal. Same line shape as the two serve daemons on purpose: one watchdog
+// parser then covers all three daemons instead of one rule per daemon.
+func channelReapHeartbeat(b *channel.Box, every time.Duration) {
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for range t.C {
+		s := b.ReapStats()
+		if s.LastPass.IsZero() {
+			fmt.Printf("spore channel: reaper status: %d passes, no pass completed yet (cadence %s)\n",
+				s.Passes, s.Every)
+			continue
+		}
+		fmt.Printf("spore channel: reaper status: %d passes, %d lines composted total, last pass removed %d at %s (cadence %s)\n",
+			s.Passes, s.Removed, s.LastRemoved, s.LastPass.Format("15:04:05"), s.Every)
+	}
+}
+
 // channelserve runs an IRC-style channel box: a rendezvous point that relays
 // TTL-bounded lines and tracks presence. It never holds a channel key, so it
 // stores a private room's ciphertext without being able to read it.
@@ -487,6 +507,10 @@ func channelserve(args []string) {
 		os.Exit(2)
 	}
 	log.Printf("channel box on %s (lines rot after %s; presence %s)", *listen, *linettl, *presencettl)
+	// A count nobody displays is the same defect as a guard nobody calls: the
+	// box now records its compost passes, so publish them where the continuity
+	// watchdog already looks.
+	go channelReapHeartbeat(b, 30*time.Second)
 	log.Fatal(http.ListenAndServe(*listen, channel.NewServer(b)))
 }
 
