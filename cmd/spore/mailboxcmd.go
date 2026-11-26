@@ -483,6 +483,28 @@ func mailboxList(args []string) {
 		fmt.Printf("%-3d %-5s %-18s %-10d %-18s %6d  %s\n",
 			i, msg.Kind, receivedStamp(msg.ReceivedAt, "2006-01-02 15:04"), msg.TopoHeight, id, msg.Size, preview)
 	}
+	// A LIST OF SURVIVORS IS NOT A LIST OF THE LOG.
+	//
+	// readAll() skips every line it can neither decrypt nor parse, by
+	// design (a partial write must not brick the mailbox). The empty case
+	// above already says so. The NON-empty case said nothing, so a reader
+	// holding two readable messages and three unopenable ones saw a
+	// complete-looking inbox of two. MEASURED 2026-12-03 at 8f00a13 by
+	// driving this command over a mailbox whose log held 2 real messages
+	// plus 3 garbage lines: List() returned 2, CorruptLogLines() returned
+	// 3, and the output was the header plus two rows with no mention of
+	// the three skipped lines.
+	//
+	// The count is stated as NOT-THE-WHOLE-LOG rather than as a warning
+	// after the fact: the rows above are real mail, and the honest claim
+	// is about what they are not.
+	if n := m.CorruptLogLines(); n > 0 {
+		fmt.Printf("\n%d log line(s) could not be decrypted or parsed and "+
+			"were skipped; this list shows %d message(s), which is not the "+
+			"whole log\n", n, len(msgs))
+		fmt.Println("(the log is intact on disk; a wrong or rotated mailbox " +
+			"key produces this, and so does a partial write)")
+	}
 }
 
 func mailboxGet(args []string) {
