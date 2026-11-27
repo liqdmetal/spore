@@ -428,24 +428,49 @@ func matchesQuery(mm MessageMeta, q SearchQuery) bool {
 
 // Search runs a parsed query over the indexed messages, newest first.
 //
-// The inverted index serves as a candidate prefilter with EXACT semantics:
-// each query term must occur inside some whitespace-delimited snippet token,
-// so the union of positions of tokens containing any term is a superset of
-// every possible hit (any message that would match contains the term inside
-// one of its tokens). messages without index positions — snippets longer
-// than the index's 512-byte capture, or entries predating the rebuild-on-
-// open behavior — are always kept as candidates, so the prefilter can only
-// skip messages the exact matcher would reject. When no token term is
-// present (phrase-only or scope-only queries) it degrades to the full
-// linear scan. matchesQuery keeps the final say, so Phrase, Not, and the
-// peer/thread/txid scopes behave exactly as before.
+// The inverted index serves as a candidate prefilter. Its contract is that it
+// may only ever WIDEN the result: it exists to skip work, never to decide a
+// match, and matchesQuery keeps the final say for Phrase, Not, and the
+// peer/thread/txid scopes.
+//
+// THAT CONTRACT WAS VIOLATED for any term containing whitespace, and the
+// violation was silent in the worst direction — a search that answers "no such
+// message" about a message sitting in the store. The index is keyed by
+// whitespace-delimited tokens (tokenize = maximal non-space runs), so a term
+// like `hello world` can never be a substring of one token. Feed such a term to
+// PositionsContaining and the candidate set comes back EMPTY, which the loop
+// below reads as "the index proves no message matches", so the query returns
+// nothing without ever consulting matchesQuery — which would have accepted the
+// message, because it asks strings.Contains over the whole snippet.
+//
+// MEASURED 2026-12-06 on the shipped code at 8f147cc, one store, one body
+// ("the meeting is postponed until friday"):
+//
+//	query                                   Search()  matchesQuery()
+//	All=[meeting]                                  1               1
+//	All=[meeting is]   (a quoted phrase)           0               1
+//	All=[postponed until friday]                   0               1
+//	AnyOf=[alpha, beta gamma]                      0               1
+//	All=[""]           (empty term)                1               2
+//
+// So the fix is not a new rule, it is the prefilter honouring its own rule:
+// expand every term into the tokens the index is actually keyed by, and when a
+// term contains NO token at all (empty or whitespace-only) refuse to prefilter
+// instead of prefiltering to nothing — such a term matches every snippet the
+// exact matcher sees, so no candidate set can bound it.
+//
+// Why expansion is still a superset, in both directions: a message whose
+// snippet contains "hello world" literally contains the tokens "hello" and
+// "world", so it appears in the union; and a message containing those tokens
+// apart from each other is merely a wasted candidate that matchesQuery then
+// rejects. Nothing that used to be found stops being found.
 func (m *MailDB) Search(q SearchQuery) []MessageMeta {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	out := []MessageMeta{}
-	tokenTerms := append(append([]string{}, q.All...), q.AnyOf...)
+	tokenTerms, prefilterable := indexTerms(append(append([]string{}, q.All...), q.AnyOf...))
 	var candidates map[int]struct{}
-	if len(tokenTerms) > 0 {
+	if prefilterable && len(tokenTerms) > 0 {
 		candidates = m.idx.PositionsContaining(tokenTerms)
 	}
 	for i, mm := range m.messages {
@@ -460,6 +485,37 @@ func (m *MailDB) Search(q SearchQuery) []MessageMeta {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].At > out[j].At })
 	return out
+}
+
+// indexTerms expands query terms into the whitespace-delimited tokens the
+// inverted index is keyed by, and reports whether the prefilter can be used at
+// all.
+//
+// Two cases the caller must not paper over:
+//
+//   - A term with a space ("hello world", or a comma-separated -any value that
+//     contains one) is one term to matchesQuery and several tokens to the index.
+//     Passing it whole makes the index answer "no match" for a message that is
+//     right there.
+//   - A term with NO token ("" or "   ") is accepted by strings.Contains
+//     against every snippet, so it matches messages the index has no position
+//     for at all — a whitespace-only body, for instance. ok=false is the honest
+//     answer: this query cannot be bounded by the index, so scan it.
+//
+// Tokens are lowercased to match the index's own key space. That widens the
+// candidate set for a caller who passes an uppercase term, which is the safe
+// direction: the exact matcher still decides.
+func indexTerms(terms []string) (out []string, ok bool) {
+	for _, t := range terms {
+		sub := strings.Fields(t)
+		if len(sub) == 0 {
+			return nil, false
+		}
+		for _, s := range sub {
+			out = append(out, strings.ToLower(s))
+		}
+	}
+	return out, true
 }
 
 // SearchSimple is the one-shot convenience for "all these words": it parses
