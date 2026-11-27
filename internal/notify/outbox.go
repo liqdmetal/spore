@@ -169,6 +169,14 @@ func (o *Outbox) pruneLocked(now time.Time) error {
 	o.pending = kept
 	o.droppedAge += aged
 	o.droppedCap += capped
+	// PERSISTED, because the queue file holds only LIVE events. Without this a
+	// restart reads every counter back as zero, and "nothing was ever destroyed"
+	// becomes indistinguishable from "nothing was destroyed since the last
+	// restart" -- the absent-reads-as-zero mistake this file already refuses for
+	// `Received` and for `invalid`.
+	if err := writeRetentionCounts(o.path, o.droppedCap, o.droppedAge); err != nil {
+		return fmt.Errorf("notify outbox: retention counters: %w", err)
+	}
 	return nil
 }
 
@@ -199,9 +207,14 @@ func NewOutbox(path string, dispatch *Dispatcher, retry time.Duration) (*Outbox,
 	if err != nil {
 		return nil, err
 	}
+	droppedCap, droppedAge, err := readRetentionCounts(path)
+	if err != nil {
+		return nil, err
+	}
 	o := &Outbox{path: path, dispatch: dispatch, retry: retry,
 		pending: pending, wake: make(chan struct{}, 1), done: make(chan struct{}),
-		maxPending: DefaultMaxPending, maxAge: DefaultMaxAge}
+		maxPending: DefaultMaxPending, maxAge: DefaultMaxAge,
+		droppedCap: droppedCap, droppedAge: droppedAge}
 	// Applied at OPEN as well as on Enqueue: a queue written by an older build
 	// can already hold more than the bound, and waiting for the next arrival
 	// would leave the excess on disk forever for a mailbox nobody messages
@@ -392,6 +405,68 @@ func validateEvent(e Event) error {
 		return errors.New("notify outbox: metadata contains CR/LF")
 	}
 	return nil
+}
+
+// retentionPath names the sidecar that records what this queue DESTROYED.
+//
+// It exists because the queue file itself holds only live events: rewrite it and
+// the evidence of what left it goes with them. Measured 2026-12-05 by driving
+// the real Outbox past its bound and reopening it -- 15 alerts dropped on the
+// cap, then DroppedCap=0 after restart: a destroyed count republished as a
+// clean zero, which tells an operator the opposite of what happened.
+func retentionPath(path string) string { return path + ".retention.json" }
+
+// readRetentionCounts returns the counters a previous process persisted.
+//
+// A MISSING file is a genuine zero: this sidecar is written the first time
+// anything is dropped, so a queue that never dropped anything has no file. A
+// CORRUPT file is REFUSED rather than read as zero, because a counter that
+// cannot be parsed is unmeasured, not clean -- the same distinction this file
+// draws for an unstamped Event.
+func readRetentionCounts(path string) (int, int, error) {
+	raw, err := os.ReadFile(retentionPath(path))
+	if os.IsNotExist(err) {
+		return 0, 0, nil
+	}
+	if err != nil {
+		return 0, 0, fmt.Errorf("notify outbox: retention counters: %w", err)
+	}
+	var c struct {
+		DroppedCap int `json:"dropped_cap"`
+		DroppedAge int `json:"dropped_age"`
+	}
+	if err := json.Unmarshal(raw, &c); err != nil {
+		return 0, 0, fmt.Errorf("notify outbox: retention counters corrupt: %w", err)
+	}
+	if c.DroppedCap < 0 || c.DroppedAge < 0 {
+		return 0, 0, errors.New("notify outbox: retention counters negative")
+	}
+	return c.DroppedCap, c.DroppedAge, nil
+}
+
+// writeRetentionCounts persists the CUMULATIVE drop counters atomically, so a
+// reader never sees a half-written sidecar and a restart resumes from the real
+// total rather than from zero.
+func writeRetentionCounts(path string, droppedCap, droppedAge int) error {
+	raw, err := json.Marshal(map[string]int{
+		"dropped_cap": droppedCap,
+		"dropped_age": droppedAge,
+		// Stated so a reader knows these counts span process lifetimes and are
+		// not a window that resets.
+		"cumulative": 1,
+	})
+	if err != nil {
+		return err
+	}
+	tmp := retentionPath(path) + ".tmp"
+	if err := os.WriteFile(tmp, append(raw, byte(10)), 0o600); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmp, 0o600); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return os.Rename(tmp, retentionPath(path))
 }
 
 func readEvents(path string) ([]Event, error) {
