@@ -29,6 +29,12 @@ var ErrCorrupt = errors.New("mailbox: corrupt message log")
 // plus encryption closes that.
 const DefaultLogTTL = 30 * 24 * time.Hour
 
+// maxClockSkew is how far AHEAD of the trim clock a ReceivedAt may sit and
+// still be believed. NTP correction and a suspended VM both move a clock by
+// seconds to minutes; a stamp hours or years in the future is not a young
+// message, it is a clock that moved, and Trim re-stamps it (see Future).
+const maxClockSkew = 5 * time.Minute
+
 // MessageLog is the durable store of decrypted messages. Every line is
 // ENCRYPTED (XChaCha20-Poly1305, key derived from the mailbox's X25519 scalar
 // via HKDF, fresh random nonce per line) and base64-encoded — the on-disk log
@@ -61,6 +67,9 @@ type MessageLog struct {
 	// It is counted so a trim that ages out the whole log cannot report the
 	// same "kept 0" as a trim with nothing to do.
 	rotted int
+	// future counts records Trim re-stamped because their stamp was ahead of
+	// the trim clock (see TrimReport.Future).
+	future int
 }
 
 // cipherAEAD is the subset of cipher.AEAD used here (interface for tests).
@@ -242,6 +251,13 @@ type TrimReport struct {
 	Kept    int // messages still in the log
 	Rotted  int // dropped because their age exceeded the TTL
 	Undated int // dropped because their age could not be proven at all
+	// Future counts records whose stamp was AHEAD of the trim clock by more
+	// than maxClockSkew. Their age could not be proven either -- the age test
+	// can never fire on a future stamp, so they were retained for ever -- but
+	// they are REPAIRED rather than dropped: re-stamped to the trim time so
+	// retention applies from there. Counted so a silently rewritten timestamp
+	// cannot pass as a clean pass.
+	Future int
 	Corrupt int // skipped because they were neither decryptable nor valid JSON
 	// Unreadable counts, among those corrupt lines, the ones that are SHAPED
 	// like a sealed record -- standard base64 decoding to at least a nonce
@@ -257,11 +273,23 @@ type TrimReport struct {
 // daemon log line is answering.
 func (r TrimReport) Lost() bool { return r.Rotted > 0 || r.Undated > 0 || r.Corrupt > 0 }
 
+// Repaired reports whether this pass REWROTE a record instead of destroying it.
+// It is kept apart from Lost because "3 messages were destroyed" and "3
+// timestamps were not credible and were re-stamped" are different events, and a
+// single boolean would report the second as the first.
+func (r TrimReport) Repaired() bool { return r.Future > 0 }
+
 // String is the ONE rendering of a trim pass, so both daemon call sites state
 // the same facts in the same words. Every count appears even when zero.
 func (r TrimReport) String() string {
 	s := fmt.Sprintf("kept %d, rotted %d, undated %d, corrupt %d, unreadable %d",
 		r.Kept, r.Rotted, r.Undated, r.Corrupt, r.Unreadable)
+	if r.Future > 0 {
+		s += fmt.Sprintf(" (future: %d record(s) were stamped ahead of this "+
+			"machine's clock by more than %s, so no TTL could ever expire them; "+
+			"they were re-stamped to the trim time and retention now applies)",
+			r.Future, maxClockSkew)
+	}
 	if r.Undated > 0 {
 		s += " (undated: retention cannot be applied to a record whose age is unknown, so it is not retained)"
 	}
@@ -309,6 +337,7 @@ func (l *MessageLog) Trim(now time.Time, ttl time.Duration) (TrimReport, error) 
 	// the log exactly as it found it, in memory as well as on disk.
 	undated := 0
 	rotted := 0
+	future := 0
 	index := map[string]bool{}
 	for _, m := range all {
 		if ttl > 0 {
@@ -316,7 +345,24 @@ func (l *MessageLog) Trim(now time.Time, ttl time.Duration) (TrimReport, error) 
 				undated++
 				continue // age unprovable: a TTL that cannot be applied is not a TTL
 			}
-			if m.ReceivedAt < cut {
+			if m.ReceivedAt > now.Add(maxClockSkew).Unix() {
+				// A stamp AHEAD of this machine's clock is the same problem from the
+				// other side: the age test `ReceivedAt < cut` can never fire, so the
+				// record was retained for ever, whatever the TTL. MEASURED 2026-12-05
+				// at 670d01ee: a record stamped a century ahead survived a full YEAR
+				// of trims under a 30-day TTL while the fresh message beside it rotted
+				// -- unreachable retention, the exact bound P0-5 forbids.
+				//
+				// CLAMPED rather than dropped, and that is the deliberate difference
+				// from the undated case above. ReceivedAt is stamped by THIS process
+				// (mailbox.Deliver sets time.Now()), so an implausible stamp means the
+				// local clock moved, not that the message is illegitimate. Destroying
+				// live mail because the clock was wrong is worse than bounding it: the
+				// rewrite re-stamps the record to now, retention applies from here,
+				// and the count says how many were repaired instead of losing them.
+				future++
+				m.ReceivedAt = now.Unix()
+			} else if m.ReceivedAt < cut {
 				rotted++
 				continue // rotted
 			}
@@ -371,8 +417,9 @@ func (l *MessageLog) Trim(now time.Time, ttl time.Duration) (TrimReport, error) 
 	l.index = index
 	l.undated = undated
 	l.rotted = rotted
+	l.future = future
 	return TrimReport{Kept: len(kept), Rotted: rotted, Undated: undated,
-		Corrupt: l.corrupt, Unreadable: len(unreadable)}, nil
+		Future: future, Corrupt: l.corrupt, Unreadable: len(unreadable)}, nil
 }
 
 // sealLine encrypts one JSON line: base64(nonce(24) || XChaCha20 ct).
