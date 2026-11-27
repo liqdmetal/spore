@@ -243,6 +243,14 @@ type TrimReport struct {
 	Rotted  int // dropped because their age exceeded the TTL
 	Undated int // dropped because their age could not be proven at all
 	Corrupt int // skipped because they were neither decryptable nor valid JSON
+	// Unreadable counts, among those corrupt lines, the ones that are SHAPED
+	// like a sealed record -- standard base64 decoding to at least a nonce
+	// plus an AEAD tag -- and still would not open under the key in force.
+	// Trim PRESERVES those verbatim instead of dropping them, because that
+	// shape cannot distinguish a wrong or rotated log key (where every line
+	// fails at once and the bytes are still good) from a genuinely damaged
+	// record (where nothing can be recovered either way).
+	Unreadable int
 }
 
 // Lost reports whether this pass destroyed anything, which is the question a
@@ -252,10 +260,14 @@ func (r TrimReport) Lost() bool { return r.Rotted > 0 || r.Undated > 0 || r.Corr
 // String is the ONE rendering of a trim pass, so both daemon call sites state
 // the same facts in the same words. Every count appears even when zero.
 func (r TrimReport) String() string {
-	s := fmt.Sprintf("kept %d, rotted %d, undated %d, corrupt %d",
-		r.Kept, r.Rotted, r.Undated, r.Corrupt)
+	s := fmt.Sprintf("kept %d, rotted %d, undated %d, corrupt %d, unreadable %d",
+		r.Kept, r.Rotted, r.Undated, r.Corrupt, r.Unreadable)
 	if r.Undated > 0 {
 		s += " (undated: retention cannot be applied to a record whose age is unknown, so it is not retained)"
+	}
+	if r.Unreadable > 0 {
+		s += fmt.Sprintf(" (unreadable: %d of those lines are shaped like sealed records but would not open under the key in force, so they were PRESERVED rather than dropped -- a wrong or rotated log key looks exactly like this, and rewriting the file would have destroyed them)",
+			r.Unreadable)
 	}
 	return s
 }
@@ -281,7 +293,7 @@ func (r TrimReport) String() string {
 func (l *MessageLog) Trim(now time.Time, ttl time.Duration) (TrimReport, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	all, err := l.readAll()
+	all, unreadable, err := l.readAllSplit()
 	if err != nil {
 		return TrimReport{}, err
 	}
@@ -336,6 +348,17 @@ func (l *MessageLog) Trim(now time.Time, ttl time.Duration) (TrimReport, error) 
 			return TrimReport{}, werr
 		}
 	}
+	// Unreadable lines go back out VERBATIM. They are not messages (nothing
+	// could decode them, so they are absent from kept) and they are not
+	// garbage either (they have a sealed record's shape), so this trim must
+	// not be the thing that deletes them.
+	for _, raw := range unreadable {
+		if _, werr := f.Write(append(raw, '\n')); werr != nil {
+			f.Close()
+			os.Remove(tmp)
+			return TrimReport{}, werr
+		}
+	}
 	if err := f.Close(); err != nil {
 		os.Remove(tmp)
 		return TrimReport{}, err
@@ -348,7 +371,8 @@ func (l *MessageLog) Trim(now time.Time, ttl time.Duration) (TrimReport, error) 
 	l.index = index
 	l.undated = undated
 	l.rotted = rotted
-	return TrimReport{Kept: len(kept), Rotted: rotted, Undated: undated, Corrupt: l.corrupt}, nil
+	return TrimReport{Kept: len(kept), Rotted: rotted, Undated: undated,
+		Corrupt: l.corrupt, Unreadable: len(unreadable)}, nil
 }
 
 // sealLine encrypts one JSON line: base64(nonce(24) || XChaCha20 ct).
@@ -387,17 +411,40 @@ func (l *MessageLog) openLine(line []byte) (plain []byte, ok bool) {
 // plaintext JSON lines are accepted (migration); anything else corrupt is
 // skipped and counted — never fatal.
 func (l *MessageLog) readAll() ([]Message, error) {
+	msgs, _, err := l.readAllSplit()
+	return msgs, err
+}
+
+// readAllSplit is readAll plus the raw bytes of every line that is shaped
+// like a sealed record but would not open under the key in force.
+//
+// WHY A SEPARATE RETURN AND NOT JUST A COUNTER. openLine answers ok=false for
+// three different states that need three different responses: a legacy
+// plaintext line (accepted, re-encrypted); garbage that is neither base64 nor
+// JSON (corrupt, may be dropped); and a line that IS base64-shaped to the
+// minimum sealed length and still fails AEAD -- which is byte-for-byte what a
+// WRONG OR ROTATED LOG KEY looks like, on every line at once.
+//
+// Lumping the third into the second made a lost key fatal. Trim rebuilt
+// messages.log from readAll's output, so a trim run under the wrong key
+// rewrote the file from an empty read, reported the whole mailbox as merely
+// 'skipped' corruption, and destroyed it. MEASURED 2026-12-04 on a 5-message
+// log opened with a different 32-byte scalar: Trim returned NO error and
+// 'kept 0, rotted 0, undated 0, corrupt 5'; lines went 5 -> 0; and All()
+// under the RIGHT key then returned 0 messages.
+func (l *MessageLog) readAllSplit() ([]Message, [][]byte, error) {
 	f, err := os.Open(l.path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			l.index = map[string]bool{}
 			l.corrupt = 0
-			return nil, nil
+			return nil, nil, nil
 		}
-		return nil, err
+		return nil, nil, err
 	}
 	defer f.Close()
 	var out []Message
+	var unreadable [][]byte
 	l.index = map[string]bool{}
 	l.corrupt = 0
 	sc := bufio.NewScanner(f)
@@ -417,6 +464,13 @@ func (l *MessageLog) readAll() ([]Message, error) {
 				l.index[keyOf(legacy)] = true
 				continue
 			}
+			if sealedShaped(line, l.aead.NonceSize()) {
+				// Shaped like a record, and this key will not open it.
+				// PRESERVE the bytes: Trim rewrites this file.
+				unreadable = append(unreadable, append([]byte(nil), line...))
+				l.corrupt++
+				continue
+			}
 			l.corrupt++ // neither encrypted nor valid JSON: skip, don't fail
 			continue
 		}
@@ -428,7 +482,24 @@ func (l *MessageLog) readAll() ([]Message, error) {
 		out = append(out, m)
 		l.index[keyOf(m)] = true
 	}
-	return out, sc.Err()
+	return out, unreadable, sc.Err()
+}
+
+// sealedShaped reports whether line is SHAPED like a sealed record: standard
+// base64 that decodes to at least a nonce and an AEAD tag, which is the length
+// below which openLine answers ok=false without ever calling Open.
+//
+// It deliberately does NOT ask whether the record OPENS. That question has one
+// answer for the entire file when the key is wrong, and no answer at all for a
+// damaged line -- so a caller that used it to decide what to DELETE would
+// delete everything a wrong key touched.
+func sealedShaped(line []byte, nonceSize int) bool {
+	raw := make([]byte, base64.StdEncoding.DecodedLen(len(line)))
+	n, err := base64.StdEncoding.Decode(raw, line)
+	if err != nil {
+		return false
+	}
+	return n >= nonceSize+16
 }
 
 // randReader is indirected for tests.
