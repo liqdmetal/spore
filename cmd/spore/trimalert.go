@@ -25,7 +25,17 @@ import (
 // each goroutine -- is what makes the decision testable. A log call buried in a
 // reaper closure can only be verified by reading it.
 func trimAlertLine(prefix string, rep mailbox.TrimReport) string {
-	if !rep.Lost() {
+	// A pass that LOST nothing was silent, and that was the whole test -- but a
+	// pass that REWROTE a record also changed what the user can recover, and it
+	// said nothing. TrimReport.Repaired exists for exactly this question and had
+	// ZERO production callers, while this function is the only place a daemon can
+	// speak. MEASURED 2026-12-05 on the tree before this fix: a repair-only pass
+	// (Future=1, nothing destroyed) returned Lost()=false, Repaired()=true and this
+	// line came back "" -- so the one event that silently rewrites a message
+	// timestamp was the one event no daemon logged. A pass that destroyed AND
+	// repaired was loud only because of the loss, and its rendering already names
+	// the repair, so the two are distinguishable where it matters.
+	if !rep.Lost() && !rep.Repaired() {
 		return ""
 	}
 	return fmt.Sprintf("%s log trim %s", prefix, rep)
