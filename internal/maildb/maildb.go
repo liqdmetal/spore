@@ -26,6 +26,11 @@ import (
 var (
 	ErrNotFound = errors.New("maildb: not found")
 	ErrDup      = errors.New("maildb: already exists")
+	// ErrStoreFull is the refusal saveLocked returns when the store it would
+	// have to write is larger than the cap Open enforces on the way back in.
+	// It is a sentinel so a caller can distinguish "this message did not fit"
+	// from "the disk is broken", which are different operator actions.
+	ErrStoreFull = errors.New("maildb: store is full")
 )
 
 // Contact is one address-book entry. The chain address is the key; the
@@ -83,6 +88,31 @@ type MessageMeta struct {
 }
 
 // MailDB is a thread-safe, JSON-file-backed mail store with an optional tokenized inverted index.
+// StoreCap bounds the mail store on disk, in bytes: ONE number read by BOTH
+// sides of the round trip.
+//
+// WHY A SINGLE CONSTANT AND NOT A LITERAL AT EACH SITE. `Open` enforced a
+// 512 KiB cap through bounds.ReadBound while `saveLocked` enforced nothing at
+// all, so the store could be written to a size its own loader would refuse.
+// MEASURED 2026-12-05 against the shipped code at 97b2c13, driving the real
+// RecordMessage in a loop on a temp store:
+//
+//	after 2,126 messages   file on disk 614,603 B
+//	Open's read cap                        524,288 B
+//	reopen                "maildb: ... bounds: exceeds read limit"
+//
+// The write that crossed the cap returned NO error. The failure surfaced on the
+// NEXT PROCESS START, as a store that cannot be opened -- which is this repo's
+// standing defect class in its most expensive form, because the two functions
+// that disagreed were the two halves of the same save/load pair, and the one
+// that lost was the reader. Nothing had been deleted, but every message in the
+// file was now unreachable, and the only record of the mailbox was a file the
+// programme refuses to read.
+//
+// It is also bar 4 of ROADMAP-PRODUCTION.md: retention is neither bounded nor
+// explicit when the bound is invisible and the failure is silent.
+const StoreCap = 512 << 10
+
 type MailDB struct {
 	mu        sync.RWMutex
 	path      string
@@ -99,7 +129,7 @@ func Open(path string) (*MailDB, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return nil, err
 	}
-	raw, err := bounds.ReadBound(path, 512<<10) // 512 KiB cap on mailstore load
+	raw, err := bounds.ReadBound(path, StoreCap) // the SAME bound saveLocked refuses to cross
 	if err == nil {
 		var data struct {
 			Contacts map[string]Contact `json:"contacts"`
@@ -140,6 +170,18 @@ func (m *MailDB) saveLocked() error {
 	raw, err := json.MarshalIndent(data, "", "  ")
 	if err != nil {
 		return err
+	}
+	// REFUSE TO WRITE A STORE THIS PACKAGE CANNOT LOAD. The check is on the
+	// marshalled bytes, which is exactly what Open reads back, and it happens
+	// BEFORE the temp file is created, so a refusal leaves the previous store
+	// byte-identical on disk. A writer that is allowed to exceed its own
+	// reader's limit does not fail here; it fails at the next start, as an
+	// unopenable mailbox holding every message the user ever received.
+	if len(raw) > StoreCap {
+		return fmt.Errorf("%w: this store would be %d bytes, over the %d-byte "+
+			"limit its own loader enforces, so it was NOT written; free space "+
+			"with `spore mail purge -older-than <duration>` and retry",
+			ErrStoreFull, len(raw), StoreCap)
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(m.path), "maildb-*")
 	if err != nil {
@@ -268,6 +310,7 @@ func (m *MailDB) RecordMessage(sessionIDHex, peer, txid string, at time.Time, pl
 	defer m.mu.Unlock()
 	snippet := truncateUTF8(string(plaintext), 120)
 	t := m.threads[sessionIDHex]
+	prevThread, had := t, t.SessionID != ""
 	if t.SessionID == "" {
 		t = Thread{SessionID: sessionIDHex, Peer: peer}
 	}
@@ -281,7 +324,31 @@ func (m *MailDB) RecordMessage(sessionIDHex, peer, txid string, at time.Time, pl
 	if m.idx != nil {
 		m.idx.Add(txid, peer, at.Unix(), snippet)
 	}
-	return m.saveLocked()
+	if err := m.saveLocked(); err != nil {
+		// A REFUSED SAVE MUST LEAVE THE VIEW EXACTLY AS IT FOUND IT, in memory
+		// as well as on disk. The append above already mutated four things
+		// (messages, the thread's Count/LastAt, and the inverted index), and
+		// leaving them mutated after a refusal would make the process describe
+		// a message that no store holds -- so the next Search would return a
+		// txid that `mail list` on the same store could not find, and a later
+		// save of an unrelated contact would quietly persist it.
+		m.messages = m.messages[:len(m.messages)-1]
+		if had {
+			m.threads[sessionIDHex] = prevThread
+		} else {
+			delete(m.threads, sessionIDHex)
+		}
+		if m.idx != nil {
+			// The index is append-only and positional, so it cannot be
+			// truncated by one; rebuild it from the surviving messages.
+			m.idx = NewInvertedIndex(len(m.messages) + 1)
+			for _, mm := range m.messages {
+				m.idx.Add(mm.TxID, mm.Peer, mm.At, mm.Snippet)
+			}
+		}
+		return err
+	}
+	return nil
 }
 
 func (m *MailDB) Threads() []Thread {
