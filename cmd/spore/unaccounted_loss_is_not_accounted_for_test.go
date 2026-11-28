@@ -83,6 +83,12 @@ const (
 	preFixGapReportSHA = "5188ee8539912cbaebbe8aa94ba42beede2effd2"
 	// preFixLossSHA is internal/ratchetwire/loss.go before this fix.
 	preFixLossSHA = "3a8924a9a8d4d3a65a8aeb28dce7bc6a9974c9c3"
+	// preFixStatusSHA is cmd/spore/status.go before the message-gaps fix.
+	// It must be pinned ALONGSIDE gapreport.go: the fix routes the status
+	// branch through messageGapsCheck, so overlaying only the renderer
+	// leaves that call undefined and the control dies at COMPILE time
+	// instead of measuring the defect.
+	preFixStatusSHA = "3cf7a89823107d1c4ef44aeb446656986d7f1d15"
 
 	// preFixEmptySentinel is the three-field return, present only BEFORE.
 	preFixEmptySentinel = "return len(r.Pending) == 0 && len(r.Lost) == 0 && r.LostTotal == 0"
@@ -200,6 +206,13 @@ func TestLostOnlyStillReports(t *testing.T) {
 // The negative controls: pinned pre-fix source through `go test -overlay`.
 // ---------------------------------------------------------------------------
 
+// stubOnlyForOverlay lists test files that name symbols the fix ADDS. The
+// overlay controls replace each with an empty package before compiling against
+// a pinned pre-fix blob, so the pin fails BY VALUE rather than by build error.
+var stubOnlyForOverlay = []string{
+	"cmd/spore/message_gaps_status_names_every_condition_test.go",
+}
+
 // overlayRun writes the given pinned blobs into a temp tree and re-runs the
 // guard subprocess against them. Returns the combined output and whether it
 // passed.
@@ -228,6 +241,26 @@ func overlayRun(t *testing.T, blobs map[string]string) (string, bool) {
 			t.Fatalf("write pinned %s: %v", relPath, err)
 		}
 		replace[filepath.Join(root, filepath.FromSlash(relPath))] = replacement
+	}
+
+	// A TEST FILE ADDED AFTER THESE CONTROLS WERE WRITTEN CAN NAME A SYMBOL THE
+	// FIX ADDS, and then the pinned tree fails at COMPILE time instead of
+	// measuring -- the control proves nothing while reading as "the fix is not
+	// load-bearing". MEASURED 2026-12-07: `messageGapsCheck` is new in the fix,
+	// so a sibling guard naming it made BOTH controls below report
+	// "undefined: messageGapsCheck" against the pin.
+	//
+	// Neutralised here, in the one place both controls share, rather than in
+	// each call site: a stub replaces the file with an empty package so the
+	// pinned sources compile and the guard really runs. Any future guard file
+	// that names a post-fix symbol gets added to this list in the same commit,
+	// which is the rule this file's own note already records.
+	for _, relPath := range stubOnlyForOverlay {
+		stub := filepath.Join(work, strings.ReplaceAll(relPath, "/", "_")+"_stub")
+		if err := os.WriteFile(stub, []byte("package main\n"), 0o600); err != nil {
+			t.Fatalf("write overlay stub %s: %v", relPath, err)
+		}
+		replace[filepath.Join(root, filepath.FromSlash(relPath))] = stub
 	}
 
 	blob, err := json.Marshal(map[string]map[string]string{"Replace": replace})
@@ -308,6 +341,7 @@ func TestThePreFixRenderPrintsAZeroHeaderOverRealLoss(t *testing.T) {
 
 	text, passed := overlayRun(t, map[string]string{
 		"cmd/spore/gapreport.go": preFixGapReportSHA,
+		"cmd/spore/status.go":    preFixStatusSHA,
 	})
 	if passed {
 		t.Fatalf("the control PASSED against the pre-fix renderer, so this "+

@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/liqdmetal/spore/internal/ratchetwire"
@@ -55,6 +56,50 @@ func gapReportLines(r ratchetwire.GapReport) []string {
 		out = append(out, fmt.Sprintf("  (showing the first %d of %d lost)", len(r.Lost), r.LostTotal))
 	}
 	return out
+}
+
+// messageGapsCheck renders one GapReport as a status check.
+//
+// The status HUD and the receive loop read the SAME report, and they disagreed
+// about how many facts it carries. gapReportLines() emits a line for EVERY
+// applicable loss condition; the status path was an if/else chain, so it named
+// only the FIRST one that matched. MEASURED 2026-12-07 on a report holding both
+// expired-unswept keys and pending gaps: gapReportLines() printed both, while
+// status published "2 gap(s) exceeded their deadline..." and said nothing about
+// the recoverable gaps waiting behind it -- so an operator watching the HUD saw
+// expiry and not the recoverable messages, or with the branches swapped saw
+// recoverable gaps and not that confirmed loss was unpersisted.
+//
+// Severity is the worst condition present, not the first one tested: an
+// unpersisted loss makes every count a lower bound, so it outranks a warning
+// even though it is checked last here.
+func messageGapsCheck(gaps ratchetwire.GapReport) (status, detail, action string) {
+        if gaps.LossPersistenceError != "" {
+                return "error",
+                        fmt.Sprintf("Confirmed gaps could not be persisted: %s", gaps.LossPersistenceError),
+                        "Keep the active receiver output and repair the state-directory write failure before shutdown."
+        }
+        var parts []string
+        var actions []string
+        if gaps.ExpiredUnclassified > 0 {
+                parts = append(parts, fmt.Sprintf(
+                        "%d gap(s) exceeded their deadline while the receiver was stopped; they are not yet classified as confirmed loss.",
+                        gaps.ExpiredUnclassified))
+                actions = append(actions, "Start `spore msg recv-e2` to sweep expired skipped keys and record confirmed losses.")
+        }
+        if len(gaps.Pending) > 0 || gaps.LostTotal > 0 {
+                parts = append(parts, fmt.Sprintf(
+                        "%d recoverable gap(s), %d confirmed lost message(s).",
+                        len(gaps.Pending), gaps.LostTotal))
+                actions = append(actions, "Keep the receiver running until pending gaps arrive or expire; confirmed losses cannot be decrypted again.")
+        }
+        switch len(parts) {
+        case 0:
+                return "ok", "No recoverable or confirmed E2 message gaps recorded.", ""
+        case 1:
+                return "warning", parts[0], actions[0]
+        }
+        return "warning", strings.Join(parts, " "), strings.Join(actions, " ")
 }
 
 // gapDeadline renders a gap's deadline, making the never-expiring case explicit

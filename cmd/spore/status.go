@@ -205,16 +205,12 @@ func buildStatusJSONReportWithPool(probes []statusProbe, mailboxLine string, hom
 			if err != nil {
 				add("message-gaps", "error", fmt.Sprintf("Cannot inspect durable E2 gaps: %v", err), "Verify the E2 state key and preserve a backup before attempting recovery.")
 			} else if gaps.LossPersistenceError != "" {
-				add("message-gaps", "error", fmt.Sprintf("Confirmed gaps could not be persisted: %s", gaps.LossPersistenceError), "Keep the active receiver output and repair the state-directory write failure before shutdown.")
-			} else if gaps.ExpiredUnclassified > 0 {
-				add("message-gaps", "warning", fmt.Sprintf("%d gap(s) exceeded their deadline while the receiver was stopped; they are not yet classified as confirmed loss.", gaps.ExpiredUnclassified), "Start `spore msg recv-e2` to sweep expired skipped keys and record confirmed losses.")
-			} else if len(gaps.Pending) > 0 || gaps.LostTotal > 0 {
-				add("message-gaps", "warning", fmt.Sprintf("%d recoverable gap(s), %d confirmed lost message(s).", len(gaps.Pending), gaps.LostTotal), "Keep the receiver running until pending gaps arrive or expire; confirmed losses cannot be decrypted again.")
+			} else {
+				gapStatus, gapDetail, gapAction := messageGapsCheck(gaps)
+				add("message-gaps", gapStatus, gapDetail, gapAction)
 				if gaps.LostTruncated {
 					add("message-gaps-detail", "warning", fmt.Sprintf("The bounded loss ledger contains %d identities; count may be truncated.", len(gaps.Lost)), "Treat the count as a lower bound after the identity cap is reached.")
 				}
-			} else {
-				add("message-gaps", "ok", "No recoverable or confirmed E2 message gaps recorded.", "")
 			}
 		}
 	}
