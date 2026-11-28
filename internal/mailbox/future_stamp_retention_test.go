@@ -84,6 +84,13 @@ const (
 	// The sibling file that names the new TrimReport field. The control stubs
 	// it out on the pre-fix tree rather than letting it break the build.
 	futureCountedFileName = "future_stamp_repair_is_counted_test.go"
+
+	// legacyRewriteFileName names TrimReport.Reencrypted and calls
+	// TrimReport.Repaired(), neither of which exists at futurePrefixBlob. Added
+	// 2026-12-06, when that file started breaking this control: without the
+	// stub the pre-fix package will not COMPILE, and a control that dies at
+	// build time fails by absence rather than by value.
+	legacyRewriteFileName = "legacy_plaintext_rewrite_is_reported_test.go"
 )
 
 func futureLog(t *testing.T) *MessageLog {
@@ -284,8 +291,9 @@ func TestThePreFixTreeRetainsTheFutureRecordByValue(t *testing.T) {
 	pkgDir := filepath.Join(root, "internal", "mailbox")
 	overlay := map[string]map[string]string{
 		"Replace": {
-			filepath.Join(pkgDir, "log.go"):                       replacement,
-			filepath.Join(pkgDir, futureCountedFileName):          stub,
+			filepath.Join(pkgDir, "log.go"):              replacement,
+			filepath.Join(pkgDir, futureCountedFileName): stub,
+			filepath.Join(pkgDir, legacyRewriteFileName): stub,
 		},
 	}
 	blob, err := json.Marshal(overlay)

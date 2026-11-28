@@ -70,6 +70,12 @@ type MessageLog struct {
 	// future counts records Trim re-stamped because their stamp was ahead of
 	// the trim clock (see TrimReport.Future).
 	future int
+	// legacy counts lines the last full read accepted as PRE-ENCRYPTION
+	// plaintext JSON. Trim re-encrypts them, which changes what a user can
+	// recover from the file -- a text editor can read a plaintext line, and
+	// after the rewrite only the key can. Until this field existed that pass
+	// reported nothing at all. See TrimReport.Reencrypted.
+	legacy int
 }
 
 // cipherAEAD is the subset of cipher.AEAD used here (interface for tests).
@@ -257,7 +263,7 @@ type TrimReport struct {
 	// they are REPAIRED rather than dropped: re-stamped to the trim time so
 	// retention applies from there. Counted so a silently rewritten timestamp
 	// cannot pass as a clean pass.
-	Future int
+	Future  int
 	Corrupt int // skipped because they were neither decryptable nor valid JSON
 	// Unreadable counts, among those corrupt lines, the ones that are SHAPED
 	// like a sealed record -- standard base64 decoding to at least a nonce
@@ -267,6 +273,22 @@ type TrimReport struct {
 	// fails at once and the bytes are still good) from a genuinely damaged
 	// record (where nothing can be recovered either way).
 	Unreadable int
+	// Reencrypted counts lines that were LEGACY PLAINTEXT and are now sealed.
+	// It is a REWRITE, not a loss, so it sits on the Repaired side -- but it is
+	// counted apart from Future because the two rewrites are different events:
+	// a Future record kept its plaintext and had a stamp corrected, while a
+	// Reencrypted record had its PLAINTEXT REMOVED from the file. MEASURED
+	// 2026-12-06 before this field existed, driving the real Trim over a 3-line
+	// plaintext log with rot disabled (ttl 0, the user's explicit opt-out):
+	// messages.log went 255 -> 507 bytes, a grep for the plaintext matched
+	// before and not after, and the report read
+	//   "kept 3, rotted 0, undated 0, corrupt 0, unreadable 0"
+	// with Lost()=false and Repaired()=false -- BYTE-IDENTICAL to a pass over
+	// an already-sealed log that had no work to do. So the one event that
+	// removes recoverable plaintext from the disk was the one event no daemon
+	// logged, which is the exact shape TrimReport.Future was added to remove
+	// one version earlier.
+	Reencrypted int
 }
 
 // Lost reports whether this pass destroyed anything, which is the question a
@@ -277,7 +299,9 @@ func (r TrimReport) Lost() bool { return r.Rotted > 0 || r.Undated > 0 || r.Corr
 // It is kept apart from Lost because "3 messages were destroyed" and "3
 // timestamps were not credible and were re-stamped" are different events, and a
 // single boolean would report the second as the first.
-func (r TrimReport) Repaired() bool { return r.Future > 0 }
+func (r TrimReport) Repaired() bool {
+	return r.Future > 0 || r.Reencrypted > 0
+}
 
 // String is the ONE rendering of a trim pass, so both daemon call sites state
 // the same facts in the same words. Every count appears even when zero.
@@ -289,6 +313,12 @@ func (r TrimReport) String() string {
 			"machine's clock by more than %s, so no TTL could ever expire them; "+
 			"they were re-stamped to the trim time and retention now applies)",
 			r.Future, maxClockSkew)
+	}
+	if r.Reencrypted > 0 {
+		s += fmt.Sprintf(" (reencrypted: %d legacy plaintext line(s) were "+
+			"sealed -- they are intact and readable with the key, but a text "+
+			"editor can no longer recover them, which is what this pass changed)",
+			r.Reencrypted)
 	}
 	if r.Undated > 0 {
 		s += " (undated: retention cannot be applied to a record whose age is unknown, so it is not retained)"
@@ -325,6 +355,9 @@ func (l *MessageLog) Trim(now time.Time, ttl time.Duration) (TrimReport, error) 
 	if err != nil {
 		return TrimReport{}, err
 	}
+	// Read from the SAME pass that produced `all`, so the count describes the
+	// file this trim is about to rewrite and not a later re-read.
+	reencrypted := l.legacy
 	cut := now.Add(-ttl).Unix()
 	var kept []Message
 	// The loss counters and the delivery index are COMPUTED here and COMMITTED
@@ -419,7 +452,8 @@ func (l *MessageLog) Trim(now time.Time, ttl time.Duration) (TrimReport, error) 
 	l.rotted = rotted
 	l.future = future
 	return TrimReport{Kept: len(kept), Rotted: rotted, Undated: undated,
-		Future: future, Corrupt: l.corrupt, Unreadable: len(unreadable)}, nil
+		Future: future, Corrupt: l.corrupt, Unreadable: len(unreadable),
+		Reencrypted: reencrypted}, nil
 }
 
 // sealLine encrypts one JSON line: base64(nonce(24) || XChaCha20 ct).
@@ -485,6 +519,7 @@ func (l *MessageLog) readAllSplit() ([]Message, [][]byte, error) {
 		if os.IsNotExist(err) {
 			l.index = map[string]bool{}
 			l.corrupt = 0
+			l.legacy = 0
 			return nil, nil, nil
 		}
 		return nil, nil, err
@@ -494,6 +529,7 @@ func (l *MessageLog) readAllSplit() ([]Message, [][]byte, error) {
 	var unreadable [][]byte
 	l.index = map[string]bool{}
 	l.corrupt = 0
+	l.legacy = 0
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 0, 64*1024), 32*1024*1024)
 	for sc.Scan() {
@@ -509,6 +545,7 @@ func (l *MessageLog) readAllSplit() ([]Message, [][]byte, error) {
 			if json.Unmarshal(line, &legacy) == nil {
 				out = append(out, legacy)
 				l.index[keyOf(legacy)] = true
+				l.legacy++
 				continue
 			}
 			if sealedShaped(line, l.aead.NonceSize()) {
