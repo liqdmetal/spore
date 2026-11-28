@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -529,18 +530,94 @@ func (m *MailDB) SearchSimple(q string) []MessageMeta {
 // terms wrapped in the ASCII record separator pairs, so a caller can split
 // on \x1e and render with inverse-video/bold without a template library.
 // Returns the original snippet when no term matches.
+//
+// MATCHING IS CASE-INSENSITIVE, because SEARCH is. MEASURED 2026-12-06 on the
+// tree before this fix: `Search` folds both sides with `strings.ToLower`
+// (maildb.go:391/414) and `mail search` lowercases every bare token before
+// building the query, so
+//
+//     mail search meeting      ->  "Meeting notes for Tuesday"
+//
+// was FOUND and then rendered completely unmarked. The tool said "here is your
+// hit" and showed no hit. `-phrase` has the same shape from the other side:
+// its help text promises "exact case-insensitive phrase", the search honours
+// it, and the highlighter did not -- a query of `-phrase meeting` matched the
+// stored `Meeting` and marked nothing, while `-phrase Meeting` marked it. Two
+// spellings of one query produced two different pictures of the same mail.
+//
+// THREE MORE SHAPES, each measured the same run:
+//
+//  1. A repeated term marked the same span twice (`dock`, `dock` gave
+//     "\x1e\x1edock\x1f\x1f"), which breaks the one documented contract of
+//     this function: a caller splitting on \x1e gets an empty leading field.
+//     `mail search` reaches it whenever an AND token also appears as the
+//     phrase, since it appends `q.Phrase` to `q.All` unconditionally.
+//  2. Overlapping terms fragmented the wider one: with `meet` and `meeting`,
+//     whichever ran first won, so "Meeting" could be marked as "Meet"+ing.
+//  3. Replacement was done on the RAW snippet with a term the caller may have
+//     lowercased, so the marking depended on how the query was spelled rather
+//     than on what the stored text says.
+//
+// The fix matches on the ORIGINAL bytes with a case-folded pattern and splices
+// the original text back in, so a mark always reproduces the sender's own
+// spelling. Byte offsets come from the regexp engine against the unmodified
+// string, so a fold that changes byte length (U+0130 lowers to two runes) can
+// never misalign the splice -- the reason this is not done by replacing against
+// a lowercased copy.
 func (m *MailDB) Highlight(snippet string, terms []string) string {
-	s := snippet
-	for _, t := range terms {
+	type span struct{ lo, hi int }
+	var spans []span
+	// LONGEST FIRST: a wider term must claim its span before a shorter term
+	// that is merely a prefix of it fragments it.
+	ordered := append([]string(nil), terms...)
+	sort.SliceStable(ordered, func(i, j int) bool {
+		return len(ordered[i]) > len(ordered[j])
+	})
+	seen := make(map[string]bool, len(ordered))
+	for _, t := range ordered {
 		if t == "" {
 			continue
 		}
-		s = strings.ReplaceAll(s, t, "\x1e"+t+"\x1f")
+		key := strings.ToLower(t)
+		if seen[key] {
+			// A repeated term would mark its own span a second time.
+			continue
+		}
+		seen[key] = true
+		re, err := regexp.Compile("(?i)" + regexp.QuoteMeta(t))
+		if err != nil {
+			// An uncompilable term is not a reason to stop marking the rest.
+			continue
+		}
+		for _, loc := range re.FindAllStringIndex(snippet, -1) {
+			spans = append(spans, span{loc[0], loc[1]})
+		}
 	}
-	if s == snippet {
+	if len(spans) == 0 {
 		return snippet
 	}
-	return s
+	sort.Slice(spans, func(i, j int) bool {
+		if spans[i].lo != spans[j].lo {
+			return spans[i].lo < spans[j].lo
+		}
+		return spans[i].hi > spans[j].hi
+	})
+	var b strings.Builder
+	b.Grow(len(snippet) + 2*len(spans))
+	cursor := 0
+	for _, sp := range spans {
+		if sp.lo < cursor {
+			// Overlaps a span already emitted; the wider one keeps it.
+			continue
+		}
+		b.WriteString(snippet[cursor:sp.lo])
+		b.WriteByte('\x1e')
+		b.WriteString(snippet[sp.lo:sp.hi])
+		b.WriteByte('\x1f')
+		cursor = sp.hi
+	}
+	b.WriteString(snippet[cursor:])
+	return b.String()
 }
 
 // Messages returns all indexed messages, newest first.
