@@ -75,7 +75,27 @@ type MessageLog struct {
 	// recover from the file -- a text editor can read a plaintext line, and
 	// after the rewrite only the key can. Until this field existed that pass
 	// reported nothing at all. See TrimReport.Reencrypted.
+	//
+	// IT COUNTS LINES READ, NOT LINES SEALED, and conflating the two
+	// was itself a defect: Trim set `reencrypted := l.legacy` BEFORE the
+	// drop loop, so a legacy plaintext line that a TTL then destroyed was
+	// reported as one that had been "sealed ... intact and readable with
+	// the key". MEASURED 2026-12-07 over a 2-line plaintext log (one
+	// record stamped 1000, one stamped now) under a 30-day TTL:
+	//
+	//	kept 1, rotted 1, ... (reencrypted: 2 legacy plaintext line(s) were
+	//	sealed -- they are intact and readable with the key ...)
+	//
+	// Only ONE line survived to be sealed; the other was destroyed by the
+	// same pass. A repair count that includes a destruction is the trim
+	// report's own ABSENT-vs-ZERO failure pointed the other way, and it is
+	// worse than a missing count because the daemon logs it as good news.
 	legacy int
+	// legacyKeys names the legacy plaintext records read on the last full
+	// pass, so Trim can count how many of them it actually SEALED instead
+	// of assuming every line it read survived. Keyed by the delivery key
+	// (txid, else cid) because that is the identity Trim keeps in `index`.
+	legacyKeys map[string]bool
 }
 
 // cipherAEAD is the subset of cipher.AEAD used here (interface for tests).
@@ -315,7 +335,7 @@ func (r TrimReport) String() string {
 			r.Future, maxClockSkew)
 	}
 	if r.Reencrypted > 0 {
-		s += fmt.Sprintf(" (reencrypted: %d legacy plaintext line(s) were "+
+		s += fmt.Sprintf(" (reencrypted: %d of those kept message(s) were "+
 			"sealed -- they are intact and readable with the key, but a text "+
 			"editor can no longer recover them, which is what this pass changed)",
 			r.Reencrypted)
@@ -357,7 +377,10 @@ func (l *MessageLog) Trim(now time.Time, ttl time.Duration) (TrimReport, error) 
 	}
 	// Read from the SAME pass that produced `all`, so the count describes the
 	// file this trim is about to rewrite and not a later re-read.
-	reencrypted := l.legacy
+	// How many of the legacy plaintext lines were actually SEALED is
+	// computed from what SURVIVES, below -- never from how many were
+	// read. Reading it off `l.legacy` here is what let a rotted
+	// plaintext line be reported as a sealed one.
 	cut := now.Add(-ttl).Unix()
 	var kept []Message
 	// The loss counters and the delivery index are COMPUTED here and COMMITTED
@@ -402,6 +425,17 @@ func (l *MessageLog) Trim(now time.Time, ttl time.Duration) (TrimReport, error) 
 		}
 		kept = append(kept, m)
 		index[keyOf(m)] = true
+	}
+	// The sealed count is the INTERSECTION of "was legacy plaintext" and
+	// "survived this pass". A line this same trim dropped for age had
+	// its plaintext destroyed, not sealed, and it is already counted in
+	// Rotted/Undated -- reporting it here would describe one event as
+	// two opposite ones.
+	reencrypted := 0
+	for _, m := range kept {
+		if l.legacyKeys[keyOf(m)] {
+			reencrypted++
+		}
 	}
 	tmp := l.path + ".tmp"
 	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
@@ -520,6 +554,7 @@ func (l *MessageLog) readAllSplit() ([]Message, [][]byte, error) {
 			l.index = map[string]bool{}
 			l.corrupt = 0
 			l.legacy = 0
+			l.legacyKeys = map[string]bool{}
 			return nil, nil, nil
 		}
 		return nil, nil, err
@@ -530,6 +565,7 @@ func (l *MessageLog) readAllSplit() ([]Message, [][]byte, error) {
 	l.index = map[string]bool{}
 	l.corrupt = 0
 	l.legacy = 0
+	l.legacyKeys = map[string]bool{}
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 0, 64*1024), 32*1024*1024)
 	for sc.Scan() {
@@ -546,6 +582,7 @@ func (l *MessageLog) readAllSplit() ([]Message, [][]byte, error) {
 				out = append(out, legacy)
 				l.index[keyOf(legacy)] = true
 				l.legacy++
+				l.legacyKeys[keyOf(legacy)] = true
 				continue
 			}
 			if sealedShaped(line, l.aead.NonceSize()) {

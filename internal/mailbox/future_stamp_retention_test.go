@@ -91,6 +91,12 @@ const (
 	// stub the pre-fix package will not COMPILE, and a control that dies at
 	// build time fails by absence rather than by value.
 	legacyRewriteFileName = "legacy_plaintext_rewrite_is_reported_test.go"
+
+	// destroyedSealedFileName names TrimReport.Reencrypted and TrimReport.Repaired
+	// too, and exists only in the FIXED tree, so it must be stubbed for the same
+	// reason legacyRewriteFileName is: a control that dies at build time fails by
+	// absence and proves nothing. Added 2026-12-07 with that file.
+	destroyedSealedFileName = "destroyed_plaintext_is_not_reported_sealed_test.go"
 )
 
 func futureLog(t *testing.T) *MessageLog {
@@ -291,9 +297,10 @@ func TestThePreFixTreeRetainsTheFutureRecordByValue(t *testing.T) {
 	pkgDir := filepath.Join(root, "internal", "mailbox")
 	overlay := map[string]map[string]string{
 		"Replace": {
-			filepath.Join(pkgDir, "log.go"):              replacement,
-			filepath.Join(pkgDir, futureCountedFileName): stub,
-			filepath.Join(pkgDir, legacyRewriteFileName): stub,
+			filepath.Join(pkgDir, "log.go"):                replacement,
+			filepath.Join(pkgDir, futureCountedFileName):   stub,
+			filepath.Join(pkgDir, legacyRewriteFileName):   stub,
+			filepath.Join(pkgDir, destroyedSealedFileName): stub,
 		},
 	}
 	blob, err := json.Marshal(overlay)

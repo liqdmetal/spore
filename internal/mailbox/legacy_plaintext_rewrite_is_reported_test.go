@@ -276,9 +276,20 @@ func TestLegacyRewriteControlFailsOnThePrefixTree(t *testing.T) {
 	if err := os.WriteFile(prefix, src, 0o644); err != nil {
 		t.Fatalf("write pre-fix source: %v", err)
 	}
+	// The sibling control added 2026-12-07 names TrimReport.Reencrypted and
+	// TrimReport.Repaired, neither of which exists at legacyPrefixSHA. Stubbed
+	// rather than included, so the pre-fix package still COMPILES and this
+	// control keeps failing by VALUE rather than by absence.
+	stub := filepath.Join(dir, "stub_test.go")
+	if err := os.WriteFile(stub, []byte("package mailbox\n"), 0o644); err != nil {
+		t.Fatalf("write stub: %v", err)
+	}
 	overlayPath := filepath.Join(dir, "overlay.json")
 	overlay, err := json.Marshal(map[string]any{
-		"Replace": map[string]string{target: prefix},
+		"Replace": map[string]string{
+			target: prefix,
+			filepath.Join(filepath.Dir(target), "destroyed_plaintext_is_not_reported_sealed_test.go"): stub,
+		},
 	})
 	if err != nil {
 		t.Fatalf("marshal overlay: %v", err)
