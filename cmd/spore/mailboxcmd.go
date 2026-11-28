@@ -296,7 +296,31 @@ func armPins(sc *secure.Codec, pins []string, where string) {
 	if len(pins) > 0 {
 		log.Printf("%s: sender pinning ARMED — %d key(s); mail signed by any "+
 			"other key will not decode", where, len(pins))
+		return
 	}
+	// THE UNPINNED DEFAULT ANNOUNCES ITSELF TOO.
+	//
+	// An armed list logs ARMED; an empty one logged NOTHING, so a receiver running
+	// the documented default said not one word about sender authentication while
+	// still accepting any validly-signed envelope and displaying its signer.
+	// Attribution without enforcement is a real state, and it was the only state
+	// that never named itself: the operator who pinned got a line, the operator
+	// who did not got silence.
+	//
+	// MEASURED 2026-12-07 through secureRecvCodec, with a key and NO pin:
+	//   evm / xmr / solana -> log is the EMPTY STRING, and the word "pinning"
+	//   never appears. That is the ROADMAP-PRODUCTION.md bar-5 shape -- "an
+	//   ordinary user cannot configure it into an unsafe state by default" --
+	//   where the unsafe state is the DEFAULT and the product never says so.
+	//
+	// This is a log line, not a policy change: the codec still accepts any valid
+	// signature when nothing is pinned (the documented behaviour, and the reason
+	// an unpinned contact still arrives). Refusing to start would break every
+	// existing receiver; saying nothing is what leaves the operator unable to
+	// tell attribution apart from enforcement.
+	log.Printf("%s: sender pinning NOT ARMED — no -pin and no pins.json, so "+
+		"any validly-signed envelope decodes and its signer is only ATTRIBUTED; "+
+		"pin a contact's sig key to refuse mail signed by anyone else", where)
 }
 
 func mailboxRun(args []string) {
