@@ -98,9 +98,14 @@ func servecmd(args []string) {
 	}
 
 	st, err := peerstore.NewSporePeerStore(peerstore.SporePeerConfig{
-		Dir:       *dir,
-		Listen:    *listen,
-		ReapEvery: *reapEvery,
+		Dir:    *dir,
+		Listen: *listen,
+		// The consent the gate above already required, carried down to the
+		// primitive that opens the socket. Without it the identical bind is
+		// refused a second time one level lower -- which is the point: one
+		// policy, every door.
+		AllowRemote: *allowRemote,
+		ReapEvery:   *reapEvery,
 	})
 	if err != nil {
 		logFatal(fmt.Errorf("spore serve: %w", err))

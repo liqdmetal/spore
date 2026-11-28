@@ -56,14 +56,23 @@ var (
 // site of a primitive. Every entry must still be reachable, or this test fails
 // as stale -- removing the gate or the primitive forces an allowlist update
 // rather than silently passing.
-var ungatedListeners = map[string]string{
-	"internal/peerstore/sporepeer.go::serve": "raw listener primitive: it binds " +
-		"whatever Listen it is constructed with and has no policy of its own. Both " +
-		"production callers gate before constructing it -- cmd/spore/e2store.go " +
-		"(-store-serve) and cmd/spore/serve.go -- via CheckUnauthenticatedBind, " +
-		"because the spore-peer wire subset carries no credential field and so " +
-		"cannot enforce a bearer token.",
-}
+//
+// EMPTY, and that is the correct state. The last entry was
+// "internal/peerstore/sporepeer.go::serve", exempted on the PROSE claim that
+// both production callers gate before constructing the store. Nothing checked
+// that claim, and the exemption blamed the callers for a socket the primitive
+// opens itself: any third caller -- a harness, a new subcommand, a downstream
+// user of the package -- got an unauthenticated network listener. MEASURED
+// 2026-12-07 before the gate moved: NewSporePeerStore with Listen "0.0.0.0:0"
+// bound "[::]:57086" and ":0" bound "[::]:57097", both network-reachable, with
+// no error and no warning. The gate now lives in serve() itself, so this map
+// has nothing left to excuse.
+//
+// It stays a map rather than being deleted: TestTheAllowlistHasNoStaleEntries
+// walks it, and keeping the mechanism means a future primitive needs an argued
+// entry instead of an inline exception. An empty allowlist is the goal, not a
+// gap in the test.
+var ungatedListeners = map[string]string{}
 
 // classifySite decides which gate, if any, a function body carries.
 func classifySite(body string) (class, reason string) {
@@ -302,15 +311,81 @@ func TestTheCensusSeesEveryGateShape(t *testing.T) {
 	// the bad arm -- and the real tree would fail. If it collapsed to "gated",
 	// the real tree would pass while bounding nothing. So the real tree must
 	// show at least three DISTINCT classes.
+	//
+	// `allowlisted` is NOT required of the real tree any more, because the real
+	// tree no longer has an ungated listener -- that is the fix, not a gap.
+	// Demanding a hole exist so a class stays reachable would make the guard
+	// argue for the defect. The allowlist path is proven below, over a fixture,
+	// which is strictly stronger: it proves the mechanism still resolves a key
+	// to the entry's stated reason without requiring production code to be
+	// unguarded.
 	sites := censusListeners(t, repoRoot(t), []string{"cmd", "internal", "tools"})
 	classes := map[string]int{}
 	for _, s := range sites {
 		classes[s.Class]++
 	}
-	for _, want := range []string{"gated", "probe", "allowlisted"} {
+	for _, want := range []string{"gated", "probe"} {
 		if classes[want] == 0 {
 			t.Fatalf("no site classified %q; the classifier is not discriminating (saw %v)",
 				want, classes)
+		}
+	}
+	distinct := 0
+	for _, n := range classes {
+		if n > 0 {
+			distinct++
+		}
+	}
+	if distinct < 3 {
+		t.Fatalf("the real tree shows only %d distinct class(es) (%v); the classifier "+
+			"is not discriminating", distinct, classes)
+	}
+}
+
+func TestTheAllowlistPathStillResolvesAKeyToItsReason(t *testing.T) {
+	// GUARD for the mechanism the now-empty allowlist uses. Retiring the last
+	// entry must not quietly retire the path itself: a future primitive needs
+	// this to work, and an empty map makes every other arm here vacuous on that
+	// axis without saying so.
+	dir := t.TempDir()
+	full := filepath.Join(dir, "internal", "bare", "main.go")
+	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	body := `package bare
+
+import "net"
+
+func serve(addr string) error {
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return err
+	}
+	_ = ln
+	for {
+	}
+}
+`
+	if err := os.WriteFile(full, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	saved := ungatedListeners
+	ungatedListeners = map[string]string{
+		"internal/bare/main.go::serve": "an argued reason that must survive into the report",
+	}
+	defer func() { ungatedListeners = saved }()
+
+	sites := censusListeners(t, dir, []string{"internal"})
+	if len(sites) == 0 {
+		t.Fatal("the fixture produced no bind site; the walker is broken, not the tree")
+	}
+	for _, s := range sites {
+		if s.Class != "allowlisted" {
+			t.Fatalf("allowlisted site classified %q, want allowlisted", s.Class)
+		}
+		if s.Reason != "an argued reason that must survive into the report" {
+			t.Fatalf("the entry's reason did not reach the site: %q", s.Reason)
 		}
 	}
 }

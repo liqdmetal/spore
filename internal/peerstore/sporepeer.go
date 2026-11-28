@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/liqdmetal/spore/internal/safehttp"
 	"github.com/liqdmetal/spore/internal/store"
 )
 
@@ -65,8 +66,13 @@ type SporePeerConfig struct {
 	// allowed only for a pure-server endpoint that never fetches remotely.
 	Addr string
 	// Listen, when non-empty, runs a spore-peer JSON-subset server on that
-	// bind address (e.g. ":8099" or "127.0.0.1:8099"). Bodies in Dir are
-	// served by CID until their burn deadline.
+	// bind address. Bodies in Dir are served by CID until their burn deadline.
+	//
+	// This transport carries NO credential field, so a bind reachable from the
+	// network is REFUSED here unless AllowRemote is set. Note the spelling this
+	// comment used to teach -- ":8099" -- is an ALL-INTERFACES bind, not a
+	// loopback one, exactly like "0.0.0.0:8099"; loopback-only means a literal
+	// 127.0.0.1 / ::1 / localhost host.
 	Listen string
 	// ReapEvery, when > 0, runs a background ticker that reaps expired
 	// bodies from the hold on that interval — AUDIT-SPOREPEER recommendation
@@ -78,6 +84,16 @@ type SporePeerConfig struct {
 	// DiskStore.Get on every access — the ticker only affects when expired
 	// bytes leave the disk, never whether they are served.
 	ReapEvery time.Duration
+	// AllowRemote is the operator's explicit acknowledgement that Listen may
+	// bind somewhere the network can reach. Required before a non-loopback
+	// Listen is permitted; the default refuses.
+	//
+	// It exists HERE, on the primitive, and not only on the commands that call
+	// it, because a gate every caller must remember is a policy with a hole
+	// shaped like the next caller. The command layer keeps its own flag so the
+	// refusal names the flag the operator typed; this field is the same consent
+	// carried one level down, where the socket is actually opened.
+	AllowRemote bool
 }
 
 // SporePeerStore implements store.Store over the spore-peer transport: a
@@ -87,6 +103,10 @@ type SporePeerStore struct {
 	Addr   string // remote peer; "" = fetch falls back to local hold only
 	hold   *store.DiskStore
 	listen string
+
+	// allowRemote records the operator's consent to a network-reachable bind.
+	// Read by serve, which is the only place a socket is opened.
+	allowRemote bool
 
 	mu     sync.Mutex
 	ln     net.Listener
@@ -131,7 +151,9 @@ func NewSporePeerStore(cfg SporePeerConfig) (*SporePeerStore, error) {
 	if cfg.ReapEvery < 0 {
 		cfg.ReapEvery = 0
 	}
-	s := &SporePeerStore{Addr: cfg.Addr, hold: hold, listen: cfg.Listen, reapEvery: cfg.ReapEvery, stop: make(chan struct{})}
+	s := &SporePeerStore{Addr: cfg.Addr, hold: hold, listen: cfg.Listen,
+		allowRemote: cfg.AllowRemote, reapEvery: cfg.ReapEvery,
+		stop: make(chan struct{})}
 	if cfg.Listen != "" {
 		if err := s.serve(); err != nil {
 			return nil, err
@@ -318,6 +340,29 @@ func readServeFrame(conn net.Conn) ([]byte, error) {
 }
 
 func (s *SporePeerStore) serve() error {
+	// C1/C2 AT THE PRIMITIVE.
+	//
+	// Both production callers gate before constructing this store, and the
+	// listen census exempted this function on exactly that basis -- as PROSE.
+	// Nothing checked it, and this is the function that opens the socket, so a
+	// third caller (a test harness, a new subcommand, a downstream user of the
+	// package) got an unauthenticated network listener with no warning at all.
+	// MEASURED 2026-12-07 before this gate: NewSporePeerStore with
+	// Listen "0.0.0.0:0" bound "[::]:57086" and ":0" bound "[::]:57097", both
+	// reachable from the network, with no error and no warning line; the field
+	// doc comment taught ":8099", which is that same bind.
+	//
+	// The same helper the commands use, so one policy answers for every door
+	// into this room: loopback is free, anything wider needs the consent flag,
+	// and the refusal quotes what the exposure actually is.
+	if err := safehttp.CheckUnauthenticatedBind(
+		s.listen, s.allowRemote, "spore-peer listener",
+		"-allow-remote",
+		"the spore-peer JSON subset carries no credential field, so anyone who "+
+			"can reach the port can fetch the ciphertext bodies this node still "+
+			"holds, and can see fetch timing"); err != nil {
+		return err
+	}
 	ln, err := net.Listen("tcp", s.listen)
 	if err != nil {
 		return fmt.Errorf("peerstore: listen %s: %w", s.listen, err)

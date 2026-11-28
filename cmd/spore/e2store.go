@@ -183,10 +183,11 @@ func newE2BodyStore(opts e2StoreOptions) (ratchetwire.BodyStore, error) {
 			return nil, err
 		}
 		st, err := peerstore.NewSporePeerStore(peerstore.SporePeerConfig{
-			Dir:       opts.HoldDir,
-			Addr:      rest,
-			Listen:    opts.ServeAddr,
-			ReapEvery: opts.ReapEvery,
+			Dir:         opts.HoldDir,
+			Addr:        rest,
+			Listen:      opts.ServeAddr,
+			AllowRemote: opts.AllowRemote,
+			ReapEvery:   opts.ReapEvery,
 		})
 		if err != nil {
 			return nil, err
