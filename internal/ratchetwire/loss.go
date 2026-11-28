@@ -59,7 +59,17 @@ type GapReport struct {
 }
 
 // Empty reports whether nothing is missing.
-func (r GapReport) Empty() bool { return len(r.Pending) == 0 && len(r.Lost) == 0 && r.LostTotal == 0 }
+//
+// Every loss field decides this, not just the three that are easy to read.
+// A report whose confirmed losses could not be PERSISTED, or whose expired
+// keys have not been swept into confirmed loss yet, is not an accounted-for
+// conversation -- and Empty is the gate the receive loop uses to print
+// "every message accounted for", so a field this ignores is a field that
+// prints as good news over real loss.
+func (r GapReport) Empty() bool {
+	return len(r.Pending) == 0 && len(r.Lost) == 0 && r.LostTotal == 0 &&
+		r.ExpiredUnclassified == 0 && r.LossPersistenceError == ""
+}
 
 // toGaps converts ratchet-level records for one session.
 func toGaps(id [8]byte, recs []ratchet.LossRecord) []MessageGap {

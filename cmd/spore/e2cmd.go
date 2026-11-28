@@ -1011,7 +1011,11 @@ func msgRecvE2(args []string) {
 			}
 			return
 		}
-		note := fmt.Sprintf("%d/%d", len(r.Pending), r.LostTotal)
+		// The change-note covers all five loss facts, not two: a report that
+		// gained a persistence failure or newly-expired keys is a CHANGED picture
+		// and must re-announce rather than dedup away as "0/0".
+		note := fmt.Sprintf("%d/%d/%d/%t", len(r.Pending), r.LostTotal,
+			r.ExpiredUnclassified, r.LossPersistenceError != "")
 		if note == lastGapNote {
 			return
 		}
