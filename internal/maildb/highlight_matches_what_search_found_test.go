@@ -215,7 +215,7 @@ func TestControlThePrefixHighlighterMarksNothingForALowercasedHit(t *testing.T) 
 	// The pin must still carry the pre-fix idiom. If it does not, the pin has
 	// drifted to a fixed blob and the control would pass for the wrong reason.
 	if !strings.Contains(string(blob), `s = strings.ReplaceAll(s, t, "\x1e"+t+"\x1f")`) {
-		t.Fatalf("the pinned blob does not carry the pre-fix highlighter "+
+		t.Fatalf("the pinned blob does not carry the pre-fix highlighter " +
 			"(`strings.ReplaceAll(s, t, ...)`), so it cannot serve as a control")
 	}
 	if err := os.WriteFile(prefix, blob, 0o600); err != nil {

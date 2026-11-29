@@ -26,9 +26,9 @@ import (
 
 func TestTrimAlertLineIsSilentOnlyWhenNothingWasLost(t *testing.T) {
 	silent := []mailbox.TrimReport{
-		{},                          // empty pass
-		{Kept: 7},                   // kept everything, dropped nothing
-		{Kept: 0},                   // nothing to do
+		{},        // empty pass
+		{Kept: 7}, // kept everything, dropped nothing
+		{Kept: 0}, // nothing to do
 		{Kept: 3, Rotted: 0, Undated: 0, Corrupt: 0},
 	}
 	for _, rep := range silent {
@@ -38,9 +38,9 @@ func TestTrimAlertLineIsSilentOnlyWhenNothingWasLost(t *testing.T) {
 	}
 
 	loud := []mailbox.TrimReport{
-		{Kept: 0, Rotted: 12},  // the whole mailbox aged out
-		{Kept: 4, Undated: 1},  // age unprovable, therefore not retained
-		{Kept: 2, Corrupt: 3},  // undecryptable lines skipped
+		{Kept: 0, Rotted: 12}, // the whole mailbox aged out
+		{Kept: 4, Undated: 1}, // age unprovable, therefore not retained
+		{Kept: 2, Corrupt: 3}, // undecryptable lines skipped
 	}
 	for _, rep := range loud {
 		line := trimAlertLine("mailbox:", rep)

@@ -9,7 +9,7 @@
 //
 // The renderer used a length FLOOR instead of that shape:
 //
-//     if len(msg.SenderSigPub) >= 16 { signer = "signed by " + msg.SenderSigPub }
+//	if len(msg.SenderSigPub) >= 16 { signer = "signed by " + msg.SenderSigPub }
 //
 // so any 16-character string in the field rendered as proof of authorship.
 //
@@ -123,14 +123,14 @@ func TestControlValidSenderSigPubAcceptsOnlyTheProducerShape(t *testing.T) {
 		in   string
 		want bool
 	}{
-		{"", false},                          // no signer
-		{signedHex, true},                    // the producer's shape
-		{signedHex[:16], false},              // prefix
-		{strings.Repeat("z", 64), false},     // prose of the right length
-		{strings.Repeat("ab", 24), false},    // hex, wrong key length
-		{strings.ToUpper(signedHex), true},   // a real key, spelled uppercase
-		{signedHex + "00", false},            // 33 bytes
-		{" " + signedHex, false},             // leading space
+		{"", false},                        // no signer
+		{signedHex, true},                  // the producer's shape
+		{signedHex[:16], false},            // prefix
+		{strings.Repeat("z", 64), false},   // prose of the right length
+		{strings.Repeat("ab", 24), false},  // hex, wrong key length
+		{strings.ToUpper(signedHex), true}, // a real key, spelled uppercase
+		{signedHex + "00", false},          // 33 bytes
+		{" " + signedHex, false},           // leading space
 	}
 	for _, c := range cases {
 		if got := validSenderSigPub(c.in); got != c.want {
@@ -155,7 +155,7 @@ func TestTheStoredRecordCanCarryASignerNoCodecVerified(t *testing.T) {
 			forged.SenderSigPub)
 	}
 	if validSenderSigPub(forged.SenderSigPub) {
-		t.Fatal("a value that arrived off a plaintext log line was accepted as a "+
+		t.Fatal("a value that arrived off a plaintext log line was accepted as a " +
 			"verified signer; the renderer would call it signed")
 	}
 }

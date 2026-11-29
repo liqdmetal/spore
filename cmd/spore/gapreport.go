@@ -74,32 +74,32 @@ func gapReportLines(r ratchetwire.GapReport) []string {
 // unpersisted loss makes every count a lower bound, so it outranks a warning
 // even though it is checked last here.
 func messageGapsCheck(gaps ratchetwire.GapReport) (status, detail, action string) {
-        if gaps.LossPersistenceError != "" {
-                return "error",
-                        fmt.Sprintf("Confirmed gaps could not be persisted: %s", gaps.LossPersistenceError),
-                        "Keep the active receiver output and repair the state-directory write failure before shutdown."
-        }
-        var parts []string
-        var actions []string
-        if gaps.ExpiredUnclassified > 0 {
-                parts = append(parts, fmt.Sprintf(
-                        "%d gap(s) exceeded their deadline while the receiver was stopped; they are not yet classified as confirmed loss.",
-                        gaps.ExpiredUnclassified))
-                actions = append(actions, "Start `spore msg recv-e2` to sweep expired skipped keys and record confirmed losses.")
-        }
-        if len(gaps.Pending) > 0 || gaps.LostTotal > 0 {
-                parts = append(parts, fmt.Sprintf(
-                        "%d recoverable gap(s), %d confirmed lost message(s).",
-                        len(gaps.Pending), gaps.LostTotal))
-                actions = append(actions, "Keep the receiver running until pending gaps arrive or expire; confirmed losses cannot be decrypted again.")
-        }
-        switch len(parts) {
-        case 0:
-                return "ok", "No recoverable or confirmed E2 message gaps recorded.", ""
-        case 1:
-                return "warning", parts[0], actions[0]
-        }
-        return "warning", strings.Join(parts, " "), strings.Join(actions, " ")
+	if gaps.LossPersistenceError != "" {
+		return "error",
+			fmt.Sprintf("Confirmed gaps could not be persisted: %s", gaps.LossPersistenceError),
+			"Keep the active receiver output and repair the state-directory write failure before shutdown."
+	}
+	var parts []string
+	var actions []string
+	if gaps.ExpiredUnclassified > 0 {
+		parts = append(parts, fmt.Sprintf(
+			"%d gap(s) exceeded their deadline while the receiver was stopped; they are not yet classified as confirmed loss.",
+			gaps.ExpiredUnclassified))
+		actions = append(actions, "Start `spore msg recv-e2` to sweep expired skipped keys and record confirmed losses.")
+	}
+	if len(gaps.Pending) > 0 || gaps.LostTotal > 0 {
+		parts = append(parts, fmt.Sprintf(
+			"%d recoverable gap(s), %d confirmed lost message(s).",
+			len(gaps.Pending), gaps.LostTotal))
+		actions = append(actions, "Keep the receiver running until pending gaps arrive or expire; confirmed losses cannot be decrypted again.")
+	}
+	switch len(parts) {
+	case 0:
+		return "ok", "No recoverable or confirmed E2 message gaps recorded.", ""
+	case 1:
+		return "warning", parts[0], actions[0]
+	}
+	return "warning", strings.Join(parts, " "), strings.Join(actions, " ")
 }
 
 // gapDeadline renders a gap's deadline, making the never-expiring case explicit

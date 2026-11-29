@@ -155,7 +155,7 @@ func TestControlThePrefixModuleIsSilentForARepairOnlyPass(t *testing.T) {
 	// has drifted to a fixed blob and the control would pass for the wrong
 	// reason.
 	if !strings.Contains(string(blob), "if !rep.Lost() {") {
-		t.Fatalf("the pinned blob does not carry the pre-fix decision "+
+		t.Fatalf("the pinned blob does not carry the pre-fix decision " +
 			"(`if !rep.Lost()`), so it cannot serve as a control")
 	}
 

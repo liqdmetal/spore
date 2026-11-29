@@ -536,7 +536,7 @@ func (m *MailDB) SearchSimple(q string) []MessageMeta {
 // (maildb.go:391/414) and `mail search` lowercases every bare token before
 // building the query, so
 //
-//     mail search meeting      ->  "Meeting notes for Tuesday"
+//	mail search meeting      ->  "Meeting notes for Tuesday"
 //
 // was FOUND and then rendered completely unmarked. The tool said "here is your
 // hit" and showed no hit. `-phrase` has the same shape from the other side:
