@@ -372,3 +372,35 @@ These tests are **local evidence**, not a live RelayOS integration, funded-chain
 test, independent-recipient deployment, independent cryptographic review, or
 verification of result quality. The RelayOS checkout available for this work was
 a read-only snapshot and was not changed.
+
+## Portable acceptance and private delivery
+
+After the buyer accepts, the buyer can export a small Ed25519 attestation for
+an insurer or other authorized reader. Exporting requires the buyer's local
+identity and the intact provider-signed delivery and buyer-signed decision.
+The insurer receives the buyer key, objective ID and two hashes. Keep the
+expected buyer signing pin and commitments from the independently agreed order.
+
+```sh
+spore work-order handoff export -config buyer.json -id ID -artifact acceptance -out accepted.json
+spore work-order handoff verify-acceptance -in accepted.json -objective-id OBJECTIVE -buyer-pub BUYER_PIN -policy-hash POLICY_HASH -result-hash RESULT_HASH
+```
+
+The protocol is `spore.work-acceptance/v1`. The signed bytes are the UTF-8
+protocol name, objective ID, policy hash, result hash and buyer public key in
+that order, separated by one zero byte. There is no trailing separator. Hashes
+are prefixed with `sha256:`, and binary values are lowercase hex. Acceptance
+records the buyer's decision. It makes no assertion of payment, diagnosis or
+independently verified repair quality. Exported commitments can link disclosures
+about the same job.
+
+A buyer or shop that needs the provider's signed **private delivery** can
+export `-artifact delivery` to a different file. This **includes the deliverable
+bytes**, contact addresses, pins and registration metadata. Each party can run
+`verify-delivery` with the four flags above plus `-provider-pub PROVIDER_PIN`.
+The verifier checks the existing handoff signature, recalculates the content
+digest and checks both pins and the expected job terms. Verification of either
+artifact is offline and requires no identity, state directory or wallet.
+
+The paired test vectors in `internal/handoff/testdata/repair-*.json` use public
+fixture identities and illustrate the two disclosures.

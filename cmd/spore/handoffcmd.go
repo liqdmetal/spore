@@ -27,7 +27,9 @@ func handoffUsage(w io.Writer) {
        spore work-order handoff brief -registration F -to CONTACT -brief-file F -policy-file F [-expires 168h]
        spore work-order handoff deliver -id ID -result-file F
        spore work-order handoff decide -id ID -accept|-reject
-       spore work-order handoff export -id ID -artifact brief|policy|result -out NEW_FILE
+       spore work-order handoff export -id ID -artifact brief|policy|result|delivery|acceptance -out NEW_FILE
+       spore work-order handoff verify-acceptance -in FILE -objective-id ID -policy-hash HASH -result-hash HASH -buyer-pub HEX
+       spore work-order handoff verify-delivery -in FILE -objective-id ID -policy-hash HASH -result-hash HASH -buyer-pub HEX -provider-pub HEX
        spore work-order handoff list|show -id ID|status|flush|prune|recover
        spore work-order handoff recover [-discard-pending-cid EXACT_CID]
 
@@ -52,8 +54,11 @@ func handoffCommand(ctx context.Context, args []string, stdout, stderr io.Writer
 	op := args[0]
 	fs := flag.NewFlagSet("work-order handoff "+op, flag.ContinueOnError)
 	fs.SetOutput(stderr)
+	if op == "verify-acceptance" || op == "verify-delivery" {
+		return verifyHandoffArtifact(fs, op, args[1:], stdout)
+	}
 	id := fs.String("id", "", "handoff ID")
-	artifact := fs.String("artifact", "", "artifact to export: brief, policy, or result")
+	artifact := fs.String("artifact", "", "artifact to export: brief, policy, result, or signed acceptance")
 	output := fs.String("out", "", "new plaintext artifact output file (explicit export only)")
 	discardCID := fs.String("discard-pending-cid", "", "recover only: explicitly discard this exact pending CID after committing ratchet state; no receipt is issued")
 	briefFile := fs.String("brief-file", "", "private brief bytes, up to 16 KiB")
@@ -178,8 +183,27 @@ func handoffCommand(ctx context.Context, args []string, stdout, stderr io.Writer
 				return errors.New("handoff: no deliverable received")
 			}
 			data = r.Events[1].Message.Content
+		case "delivery":
+			if len(r.Events) < 2 {
+				return errors.New("handoff: no signed delivery")
+			}
+			data, err = json.MarshalIndent(r.Events[1], "", "  ")
+			if err != nil {
+				return err
+			}
+			data = append(data, '\n')
+		case "acceptance":
+			a, err := handoff.ExportAcceptance(r, identity)
+			if err != nil {
+				return err
+			}
+			data, err = json.MarshalIndent(a, "", "  ")
+			if err != nil {
+				return err
+			}
+			data = append(data, '\n')
 		default:
-			return errors.New("handoff export requires -artifact brief|policy|result")
+			return errors.New("handoff export requires -artifact brief|policy|result|delivery|acceptance")
 		}
 		if *output == "" || *output == "-" {
 			return errors.New("handoff export requires -out NEW_FILE, not stdout")

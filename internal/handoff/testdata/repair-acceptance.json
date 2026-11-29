@@ -1,0 +1,8 @@
+{
+  "protocol": "spore.work-acceptance/v1",
+  "objective_id": "repair:demo",
+  "policy_hash": "sha256:e8e8fbc551dd53b18756b6c264d772c27f5f7656262e2f5c1f1a0f87439467b5",
+  "result_hash": "sha256:054705fe87313a44674264ba63fedc5efba410622fc6c6456bb07124a142f505",
+  "buyer_pub": "d18cf6e92a14d7bc5edfd6be99ccb030a1e0daefb0d3330f47fbb629fc8ba224",
+  "signature": "2dfc2ecf64e6fe5af0a2c8a432f15e024603780799899045d425d27584d5d8610a8f4d6c6d6a1f094854ddcdf8e81fc73cd2302345945706bf719e9b8e67570d"
+}
