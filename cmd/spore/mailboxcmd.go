@@ -334,6 +334,7 @@ func mailboxRun(args []string) {
 	peerBin := fs.String("peer-bin", "spore-peer", "path to the spore-peer binary")
 	privacy := fs.Bool("privacy", false, "hosted/privacy mode: don't record the sender in the message log")
 	logTTL := fs.Duration("log-ttl", mailbox.DefaultLogTTL, "decrypted-message log retention (rot); 0 disables trimming")
+	reclaim := fs.Bool("reclaim-unreadable", false, "DESTRUCTIVE: during log rotation, drop lines that are shaped like sealed records but will not open under the current -log-key, instead of preserving them for ever. Default off, because a rotated key looks exactly like damage and reclaiming makes those bytes unrecoverable")
 	var pins repeatedPins
 	fs.Var(&pins, "pin", "pin a sender's Ed25519 signing key (hex; repeatable, comma-separated also accepted). "+
 		"Once any key is pinned, mail signed by any other key never decodes — sender authentication becomes "+
@@ -362,6 +363,13 @@ func mailboxRun(args []string) {
 	m, err := mailbox.Open(*dir, nil)
 	check(err)
 	m.SetLogTTL(*logTTL)
+	// Reclaim is opt-in and destructive, so it is wired here rather than defaulted
+	// on: the whole point of preserving unreadable lines is that a rotated key
+	// can still open them.
+	m.SetReclaimUnreadable(*reclaim)
+	if *reclaim {
+		log.Printf("mailbox: WARNING - reclaim-unreadable is ON; sealed-shaped lines that will not open under the current key will be DESTROYED at rotation, not preserved")
+	}
 	if *privacy {
 		m.SetNoSenderLog(true)
 		log.Printf("mailbox: privacy mode — sender not recorded in the message log")

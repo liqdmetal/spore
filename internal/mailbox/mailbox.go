@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -104,6 +105,44 @@ func (m *Mailbox) SetNoSenderLog(on bool) { m.noSenderLog = on }
 // SetLogTTL sets how long decrypted messages stay in the on-disk log before
 // TrimLog rewrites them away (default DefaultLogTTL; <= 0 disables trimming).
 func (m *Mailbox) SetLogTTL(ttl time.Duration) { m.logTTL = ttl }
+
+// SetReclaimUnreadable controls whether log rotation DESTROYS lines that are
+// shaped like sealed records but will not open under the key in force, instead
+// of preserving them for ever (see MessageLog.SetReclaimUnreadable). It exists
+// on the wrapper because the CLI holds a *Mailbox, not a *MessageLog, and a
+// control nobody can reach is the same defect one layer up.
+//
+// OFF by default and it must stay that way: a rotated log key looks exactly
+// like damage, and reclaiming makes those bytes unrecoverable.
+//
+// REACHED THROUGH reflect ON PURPOSE. This package's pre-fix controls overlay an
+// OLD log.go and then run the whole package, which compiles THIS file too. A
+// direct call to m.log.SetReclaimUnreadable would break those controls with a
+// BUILD failure, and this repository's rule (trimalert_repair_is_announced_test.go)
+// is that a build failure is a control which measured nothing. Reflection keeps
+// this file compiling against both trees, so the existing controls keep
+// measuring their own defects.
+func (m *Mailbox) SetReclaimUnreadable(on bool) {
+	if m.log == nil {
+		return
+	}
+	if v := reflect.ValueOf(m.log).MethodByName("SetReclaimUnreadable"); v.IsValid() {
+		v.Call([]reflect.Value{reflect.ValueOf(on)})
+	}
+}
+
+// ReclaimsUnreadable reports the policy in force, so a startup line can state
+// which one is active rather than leaving the operator to assume the default.
+// Absent on a pre-fix log, where the answer is always false.
+func (m *Mailbox) ReclaimsUnreadable() bool {
+	if m.log == nil {
+		return false
+	}
+	if v := reflect.ValueOf(m.log).MethodByName("ReclaimsUnreadable"); v.IsValid() {
+		return v.Call(nil)[0].Bool()
+	}
+	return false
+}
 
 // NotifyOpaque returns the identifier an ARRIVAL NOTIFICATION may carry for
 // this delivery: the raw chain txid on a local mailbox, and the SAME HMAC

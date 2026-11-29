@@ -73,6 +73,7 @@ func mailboxHost(args []string) {
 	key := fs.String("key", "", "TLS key PEM (serve HTTPS when set with -cert)")
 	privacy := fs.Bool("privacy", true, "don't record senders in any user's message log (hosted-service default: the operator should not learn who talks to whom)")
 	logTTL := fs.Duration("log-ttl", mailbox.DefaultLogTTL, "decrypted-message log retention per user")
+	reclaim := fs.Bool("reclaim-unreadable", false, "DESTRUCTIVE: during log rotation, drop lines that are shaped like sealed records but will not open under the current -log-key, instead of preserving them for ever. Default off, because a rotated key looks exactly like damage and reclaiming makes those bytes unrecoverable")
 	reap := fs.Duration("reap", 30*time.Second, "expired-body reaper interval (all users)")
 	interval := fs.Duration("interval", 3*time.Second, "SHARED chain poll interval (one watcher for all users)")
 	rate := fs.Uint("rate", 120, "per-IP request throttle per minute on the host mux (0 = unlimited)")
@@ -82,6 +83,9 @@ func mailboxHost(args []string) {
 	addChainFlags(fs)
 	_ = fs.Parse(args)
 	check(applyMailboxRPCLogin(fs, os.Stderr))
+	if *reclaim {
+		log.Printf("mailbox host: WARNING - reclaim-unreadable is ON for EVERY user; sealed-shaped lines that will not open under a user's key will be DESTROYED at rotation, not preserved")
+	}
 
 	if *usersDir == "" {
 		fmt.Fprintln(os.Stderr, "mailbox host: -users DIR is required (each subdirectory is one mailbox)")
@@ -153,6 +157,9 @@ func mailboxHost(args []string) {
 			log.Fatalf("mailbox host: open user %q: %v", n, err)
 		}
 		mb.SetLogTTL(*logTTL)
+		// Per-user, like -log-ttl: one operator decision, applied to every mailbox
+		// this host serves, with the loss reported in each user's trim report.
+		mb.SetReclaimUnreadable(*reclaim)
 		if *privacy {
 			mb.SetNoSenderLog(true)
 		}
