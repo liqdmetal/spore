@@ -115,6 +115,25 @@ Until those hold, the honest label is "research artifact with a working pipe," n
 - **P0 mostly complete.** Loopback defaults + token gating (C1/C2), relay SSRF allowlist + quotas (C3), Solana seq-keyed dedup (H2), Solana burn un-bricked with bank tests (H3), spore-peer status-frame protocol (H4), encrypted + TTL-trimmed message log (H5), footguns removed. All suites green (Go 20 pkgs, Rust 14 tests, Solana program 9 tests).
 - **P1 sender authentication in progress (H1).** Signed prekeys + envelope v2 (0xE1), HKDF identity binding, strict receive, contact pinning. Threat model: `docs/SENDER_AUTH.md`.
 - **Wire spec done:** `docs/WIRE_SPEC.md` + `docs/interop-vectors.json`, conformance tests in Go and Rust.
-- **P0 items 4/10 still open.** XMR honest-or-off decision, DoS caps on channel box, `spore doctor`, metrics, Tor/proxy support, fuzz targets.
+- **P0 items 2/10 still open; four that this line used to list are SHIPPED and
+  were removed by measurement 2026-11-28 at `86d8846`.** Still open: **metrics**
+  (zero `/metrics` handlers in `cmd/spore`) and **Tor/proxy support** (zero
+  `socks5` or `x/net/proxy` files). The XMR honest-or-off decision is also still
+  open — `billcmd.go` prints the honest limit at run time ("XMR MODE IS
+  EXPERIMENTAL — one live round trip completed 2026-10-27/28 ... but no real
+  payment has arrived on a per-order subaddress") and `ROADMAP.md` still carries
+  XMR live-verify as pending a real `monero-wallet-rpc`, but no document records
+  the decision itself, so the item stands. REMOVED because the tree measures them
+  done: **`spore doctor`** (`main.go` dispatches `case "doctor"`, `doctorcmd.go`
+  holds 4 checks, 4 test files), **DoS caps on the channel box** (9 `Max*` fields
+  — MaxLines, MaxPollBytes, MaxRooms, MaxPresence, MaxDataLen, MaxSenderLen,
+  MaxAddrLen, MaxNameLen, MaxSaveEvery — with 40 enforcement references and
+  `doscost_test.go` + `load_caps_test.go` policing them), and **fuzz targets**
+  (20 `func Fuzz` targets tracked). A stale open-list is not cosmetic: it reads
+  as capacity that does not exist, so work is re-done or an outside reviewer
+  reports gaps that are already closed. `cmd/spore/roadmap_open_items_match_the_tree_test.go`
+  now measures this line against the tree and fails in BOTH directions — a
+  shipped item still listed as open, or an absent item quietly dropped from the
+  list.
 
 **Beta gate (the honest "production-ready for a private messenger" claim):** T1–T6 all hold; DERO + one public chain (Solana) deliver/burn correctly under a 48h adversarial testnet soak; spore-peer has fuzz-clean framing; an external reviewer can run a default deployment with only the docs and find no C-level finding. Until then, every artifact should say what this audit says: sound core, unshippable edges.

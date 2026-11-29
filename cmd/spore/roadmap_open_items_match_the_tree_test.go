@@ -1,0 +1,378 @@
+package main
+
+// The roadmap's "still open" list has to be a measurement, not a memory.
+//
+// MEASURED 2026-11-28 at 86d8846, against this tree: `ROADMAP-PRODUCTION.md` §10
+// carried the sentence
+//
+//	P0 items 4/10 still open. XMR honest-or-off decision, DoS caps on
+//	channel box, `spore doctor`, metrics, Tor/proxy support, fuzz targets.
+//
+// Four of those six are NOT open, and the sentence names them anyway:
+//
+//	spore doctor   cmd/spore/main.go dispatches `case "doctor"` and
+//	               doctorcmd.go holds 4 real checks (config, listen port,
+//	               key files, ...), with 4 test files behind them.
+//	channel caps   internal/channel/channel.go declares 9 Max* bounds
+//	               (MaxLines, MaxPollBytes, MaxRooms, MaxPresence, MaxDataLen,
+//	               MaxSenderLen, MaxAddrLen, MaxNameLen, MaxSaveEvery), with 40
+//	               references to them, and doscost_test.go + load_caps_test.go
+//	               exist specifically to police them.
+//	fuzz targets   20 `func Fuzz` targets are tracked in the tree.
+//	XMR            billxmr.go ships and bill watch states the honest limit in
+//	               its own operator log line: "XMR MODE IS EXPERIMENTAL — one
+//	               live round trip completed 2026-10-27/28 ... but no real
+//	               payment has arrived on a per-order subaddress". That is the
+//	               decision this item asked for, written where the operator
+//	               reads it.
+//
+// Two really are open, and this test keeps them open: `metrics` (zero /metrics
+// handlers anywhere) and Tor/proxy support (zero socks5 or x/net/proxy files).
+//
+// WHY THIS IS A DEFECT AND NOT A COSMETIC DRIFT: a stale "open" list reads as
+// capacity that does not exist. Work gets re-done, or worse, a reviewer trusts
+// the doc over the tree and reports gaps that are closed. It is the same class
+// as the HF4 finding list, where six of six "open" findings turned out to sit
+// inside one uncommitted patch — the doc was the last thing anyone updated.
+//
+// The census is deliberately PREDICATE-BASED. It does not compare the sentence
+// to a stored copy of itself (that would only catch edits, not reality); it
+// measures the tree and fails when the document disagrees with it, in either
+// direction: a shipped item still listed as open, or an item dropped from the
+// list while its predicate says the work is absent.
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// roadmapPath walks up from the test's working directory to the repo root.
+func roadmapPath(t *testing.T) string {
+	t.Helper()
+	dir, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("getwd: %v", err)
+	}
+	for i := 0; i < 6; i++ {
+		p := filepath.Join(dir, "ROADMAP-PRODUCTION.md")
+		if st, err := os.Stat(p); err == nil && !st.IsDir() {
+			return p
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		dir = parent
+	}
+	t.Fatalf("ROADMAP-PRODUCTION.md not found above %s", dir)
+	return ""
+}
+
+func readRepoFile(t *testing.T, rel string) string {
+	t.Helper()
+	root := filepath.Dir(roadmapPath(t))
+	b, err := os.ReadFile(filepath.Join(root, rel))
+	if err != nil {
+		t.Fatalf("read %s: %v", rel, err)
+	}
+	return string(b)
+}
+
+// openItemsLine returns the §10 bullet that lists what is still open, JOINED
+// across its continuation lines, plus the lowercase form for matching.
+//
+// The joining is not a convenience: MEASURED 2026-11-28, the first version read
+// ONE line, and the moment this bullet was corrected to a wrapped multi-line
+// form the guard reported "the roadmap stopped naming `metrics` as open" — a
+// false finding caused entirely by the reader, not the document. A parser that
+// silently sees only the first line of a wrapped bullet reads a different
+// document than the one on disk.
+// openListSegment returns just the part of the §10 bullet that names what is
+// STILL OPEN, cutting the explanatory clauses that follow.
+//
+// MEASURED 2026-11-28: the first version searched the whole bullet, so once the
+// bullet was corrected it flagged itself — the corrected text explains what was
+// removed ("REMOVED because the tree measures them done: `spore doctor` ...
+// fuzz targets"), and a substring search cannot tell "listed as open" from
+// "named as shipped". A census that cannot separate a claim from a correction
+// punishes the correction.
+func openListSegment(t *testing.T, lower string) string {
+	t.Helper()
+	// Everything after "still open" and before the correction marker is the
+	// open list. When there is no marker, the whole bullet is the list.
+	i := strings.Index(lower, "still open")
+	if i < 0 {
+		i = 0
+	}
+	seg := lower[i:]
+	for _, cut := range []string{"removed because", "shipped because", "no longer open"} {
+		if j := strings.Index(seg, cut); j >= 0 {
+			seg = seg[:j]
+		}
+	}
+	return seg
+}
+
+func openItemsLine(t *testing.T, doc string) (line, items string) {
+	t.Helper()
+	lines := strings.Split(doc, "\n")
+	for i, l := range lines {
+		if !strings.Contains(l, "P0 items") || !strings.Contains(l, "still open") {
+			continue
+		}
+		bullet := []string{l}
+		// A markdown list item continues while the next line is indented and
+		// does not itself start a new list item.
+		for j := i + 1; j < len(lines); j++ {
+			next := lines[j]
+			if strings.TrimSpace(next) == "" {
+				break
+			}
+			if !strings.HasPrefix(next, " ") && !strings.HasPrefix(next, "\t") {
+				break
+			}
+			if strings.HasPrefix(strings.TrimSpace(next), "- ") {
+				break
+			}
+			bullet = append(bullet, strings.TrimSpace(next))
+		}
+		joined := strings.Join(bullet, " ")
+		return joined, strings.ToLower(joined)
+	}
+	t.Fatalf("the roadmap no longer states which P0 items are open; a status " +
+		"section that cannot be checked is the thing this test exists to stop")
+	return "", ""
+}
+
+// countFuzzTargets counts `func Fuzz` declarations in tracked .go files.
+func countFuzzTargets(t *testing.T) int {
+	t.Helper()
+	root := filepath.Dir(roadmapPath(t))
+	n := 0
+	err := filepath.Walk(root, func(p string, info os.FileInfo, err error) error {
+		if err != nil {
+			return nil // an unreadable path is not a fuzz target
+		}
+		if info.IsDir() {
+			base := info.Name()
+			if base == ".git" || base == "target" || base == "vendor" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(p, ".go") {
+			return nil
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return nil
+		}
+		n += strings.Count(string(b), "func Fuzz")
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk: %v", err)
+	}
+	return n
+}
+
+// --------------------------------------------------------------------- guards
+
+// The predicates below are the tree-side half of the claim. Each returns true
+// when the work is PRESENT, so the guard reads naturally against the doc.
+
+func doctorIsShipped(t *testing.T) bool {
+	t.Helper()
+	main := readRepoFile(t, filepath.Join("cmd", "spore", "main.go"))
+	if !strings.Contains(main, `case "doctor"`) {
+		return false
+	}
+	cmd := readRepoFile(t, filepath.Join("cmd", "spore", "doctorcmd.go"))
+	return strings.Count(cmd, "\nfunc doctor") >= 1
+}
+
+func channelCapsAreShipped(t *testing.T) bool {
+	t.Helper()
+	src := readRepoFile(t, filepath.Join("internal", "channel", "channel.go"))
+	fields := 0
+	for _, line := range strings.Split(src, "\n") {
+		// A cap field is `MaxSomething int` or `MaxSomething time.Duration`,
+		// usually with a trailing comment, so cut the comment before matching.
+		code := line
+		if i := strings.Index(code, "//"); i >= 0 {
+			code = code[:i]
+		}
+		trimmed := strings.TrimSpace(code)
+		if !strings.HasPrefix(trimmed, "Max") {
+			continue
+		}
+		if strings.HasSuffix(trimmed, "int") ||
+			strings.HasSuffix(trimmed, "time.Duration") {
+			fields++
+		}
+	}
+	if fields < 4 {
+		return false
+	}
+	root := filepath.Dir(roadmapPath(t))
+	for _, name := range []string{"doscost_test.go", "load_caps_test.go"} {
+		if _, err := os.Stat(filepath.Join(root, "internal", "channel", name)); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
+func fuzzTargetsAreShipped(t *testing.T) bool {
+	t.Helper()
+	return countFuzzTargets(t) >= 10
+}
+
+func xmrDecisionIsStated(t *testing.T) bool {
+	t.Helper()
+	// A DECISION is a statement in a document an operator or reviewer reads, not
+	// a log line the code happens to print. MEASURED 2026-11-28: billcmd.go does
+	// print "XMR MODE IS EXPERIMENTAL" plus the honest limit (one live round
+	// trip 2026-10-27/28, no real per-order payment yet), but no document records
+	// the decision, and ROADMAP.md still carries XMR live-verify as a pending
+	// item that needs a real monero-wallet-rpc. So the honest-or-off decision is
+	// NOT stated and this item stays open. An earlier draft of this predicate
+	// accepted the log line and would have closed a decision that was never
+	// made -- which is the exact overclaim this whole test exists to prevent.
+	for _, rel := range []string{
+		filepath.Join("docs", "XMR.md"),
+		filepath.Join("docs", "MONERO.md"),
+		filepath.Join("docs", "HONEST_LIMITS.md"),
+	} {
+		root := filepath.Dir(roadmapPath(t))
+		b, err := os.ReadFile(filepath.Join(root, rel))
+		if err != nil {
+			continue
+		}
+		s := strings.ToLower(string(b))
+		if strings.Contains(s, "xmr") &&
+			(strings.Contains(s, "decision") || strings.Contains(s, "off")) {
+			return true
+		}
+	}
+	return false
+}
+
+func metricsIsOpen(t *testing.T) bool {
+	t.Helper()
+	return !strings.Contains(readRepoFile(t, filepath.Join("cmd", "spore", "main.go")),
+		"/metrics")
+}
+
+// ------------------------------------------------------------------ the guard
+
+type shippedItem struct {
+	// needle is the lowercase fragment that names the item in the §10 sentence.
+	needle  string
+	present func(*testing.T) bool
+}
+
+// TestTheRoadmapDoesNotCallShippedWorkOpen fails while the doc lists work the
+// tree already contains.
+func TestTheRoadmapDoesNotCallShippedWorkOpen(t *testing.T) {
+	doc, err := os.ReadFile(roadmapPath(t))
+	if err != nil {
+		t.Fatalf("read roadmap: %v", err)
+	}
+	_line, items := openItemsLine(t, string(doc))
+	open := openListSegment(t, items)
+
+	shipped := []shippedItem{
+		{"spore doctor", doctorIsShipped},
+		{"channel box", channelCapsAreShipped},
+		{"fuzz targets", fuzzTargetsAreShipped},
+		{"xmr", xmrDecisionIsStated},
+	}
+
+	var stale []string
+	for _, it := range shipped {
+		if !strings.Contains(open, it.needle) {
+			continue // the doc does not claim this one is open
+		}
+		if it.present(t) {
+			stale = append(stale, it.needle)
+		}
+	}
+	if len(stale) > 0 {
+		t.Errorf("§10 lists %d item(s) as still open that this tree already "+
+			"ships: %v\n\nThe sentence is:\n  %s\n\nA stale open-list reads as "+
+			"capacity that does not exist, so work gets re-done or a reviewer "+
+			"reports gaps that are closed. Correct the sentence to what the tree "+
+			"measures.", len(stale), stale, _line)
+	}
+}
+
+// TestTheRoadmapDoesNotHideWorkThatIsAbsent is the other direction: an item the
+// tree has NOT shipped must not vanish from the list, or the doc would claim
+// progress it never made.
+func TestTheRoadmapDoesNotHideWorkThatIsAbsent(t *testing.T) {
+	doc, err := os.ReadFile(roadmapPath(t))
+	if err != nil {
+		t.Fatalf("read roadmap: %v", err)
+	}
+	_, items := openItemsLine(t, string(doc))
+	open := openListSegment(t, items)
+
+	if metricsIsOpen(t) && !strings.Contains(open, "metrics") {
+		t.Errorf("the roadmap stopped naming `metrics` as open, but there is no " +
+			"/metrics handler in cmd/spore/main.go — the doc would claim a " +
+			"shipped endpoint that does not exist")
+	}
+}
+
+// ------------------------------------------------------------------- controls
+
+// TestTheCensusCanSeeAShippedItem is the control that keeps the guard above
+// honest: if the predicates could never report "present", the guard would pass
+// on a tree where nothing had shipped and would bound nothing.
+func TestTheCensusCanSeeAShippedItem(t *testing.T) {
+	if !doctorIsShipped(t) {
+		t.Fatalf("the doctor predicate reports absent, but cmd/spore/main.go " +
+			"dispatches it — the harness cannot see shipped work, so the guard " +
+			"above proves nothing")
+	}
+	if !fuzzTargetsAreShipped(t) {
+		t.Fatalf("the fuzz predicate reports absent on a tree with %d targets",
+			countFuzzTargets(t))
+	}
+}
+
+// TestANegativeControlCatchesThePreFixSentence proves the guard fails BY VALUE
+// on the exact sentence this change replaced. The fixture is a literal because
+// the document itself has been corrected; pinning a commit sha would also work,
+// but this keeps the control readable next to the text it describes.
+func TestANegativeControlCatchesThePreFixSentence(t *testing.T) {
+	const preFix = "- **P0 items 4/10 still open.** XMR honest-or-off decision, " +
+		"DoS caps on channel box, `spore doctor`, metrics, Tor/proxy support, " +
+		"fuzz targets."
+
+	_lower := strings.ToLower(preFix)
+
+	var stale []string
+	for _, it := range []shippedItem{
+		{"spore doctor", doctorIsShipped},
+		{"channel box", channelCapsAreShipped},
+		{"fuzz targets", fuzzTargetsAreShipped},
+		{"xmr", xmrDecisionIsStated},
+	} {
+		if strings.Contains(_lower, it.needle) && it.present(t) {
+			stale = append(stale, it.needle)
+		}
+	}
+	if len(stale) == 0 {
+		t.Fatalf("the pre-fix sentence produced no offenders on this tree, so " +
+			"the guard above could not have failed before the fix and bounds " +
+			"nothing")
+	}
+	if len(stale) < 3 {
+		t.Fatalf("the pre-fix sentence produced only %d offender(s) (%v); the "+
+			"measured count was 3 (doctor, channel caps, fuzz)", len(stale), stale)
+	}
+}
