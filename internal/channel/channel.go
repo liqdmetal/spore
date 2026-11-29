@@ -60,7 +60,11 @@ type BoxConfig struct {
 	LineTTL     time.Duration // how long lines survive
 	PresenceTTL time.Duration // how long a member is "online" without heartbeat
 	ReapEvery   time.Duration // reaper cadence
-	MaxLines    int           // per-channel ring cap (0 = unbounded)
+	// 0 = the shipped default; NEGATIVE = unbounded, the same convention
+	// every other cap below uses. NewBox used to coerce any value <= 0 to
+	// 2000, so an operator asking for an unbounded room got a silent 2000-
+	// line cap and no surface said which cap was applied.
+	MaxLines int // per-channel ring cap (0 = default, negative = unbounded)
 	// MaxPollBytes caps what ONE poll RESPONSE may cost on the wire,
 	// independent of how much the box keeps.
 	// box keeps. MaxLines bounds the box's memory; without this a single
@@ -128,6 +132,7 @@ const (
 	DefaultMaxSenderLen = 128
 	DefaultMaxAddrLen   = 128
 	DefaultMaxNameLen   = 128
+	DefaultMaxLines     = 2000
 	DefaultMaxSaveEvery = 5 * time.Second
 	// DefaultMaxPollLines is the page size a poll returns in units of line
 	// payloads. The byte ceiling is this times MaxDataLen, so a page can never
@@ -146,8 +151,12 @@ func NewBox(cfg BoxConfig) *Box {
 	if cfg.ReapEvery <= 0 {
 		cfg.ReapEvery = 30 * time.Second
 	}
-	if cfg.MaxLines <= 0 {
-		cfg.MaxLines = 2000
+	// Only 0 means "use the default". A negative MaxLines is the documented
+	// way to ask for an unbounded room, and both enforcement sites already
+	// read `> 0` before capping, so coercing it here was the one place that
+	// erased the request.
+	if cfg.MaxLines == 0 {
+		cfg.MaxLines = DefaultMaxLines
 	}
 	// DoS cap defaults (0 = use default; negative = unlimited).
 	if cfg.MaxRooms == 0 {
