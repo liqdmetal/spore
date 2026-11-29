@@ -36,6 +36,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/liqdmetal/spore/internal/safehttp"
 )
 
 // roadmapProduction returns the repo root and the roadmap text.
@@ -128,6 +130,61 @@ func logRots(t *testing.T, root string) bool {
 	return callers >= 1 // wired on the reap cadence, not merely available
 }
 
+// bar5DefaultsAreSafe reports whether every DEFAULT in this package is a safe one:
+// every `"listen"` registration binds loopback, and every bool that is ON unless
+// the user says otherwise is one a human recorded as safety-positive.
+//
+// WHY BAR 5 NEEDED ITS OWN PREDICATE. The §1 parenthetical said the dangerous
+// surfaces were the defaults, while the tree measures the opposite. Two census
+// pins already establish those facts
+// (listen_defaults_census_test.go, bootdef_defaults_census_test.go), but neither
+// is consulted by the bar guard, so the document could go on describing a tree
+// that no longer exists. That is the same defect bar 3 had, in the one bar whose
+// bullet gates every socket -- §1's rule of thumb is "ship nothing that listens
+// on a socket until (1) and (5) hold".
+//
+// MEASURED at the time of writing: all ten production `"listen"` registrations
+// default to 127.0.0.1 (8099, 8555, 19191 x3, 19192 x2, 19292 x2, 19300, 20219)
+// and the three true-by-default bools are all justified safety-positive
+// (auto-burn x2 erases the on-chain copy; privacy keeps the operator from
+// learning who talks to whom).
+//
+// WHAT THIS DOES NOT CLAIM: that bar 5 is TRUE. It is not. A user can still pass
+// `-listen 0.0.0.0:19191` and on a bind with no token is warned rather than
+// refused on some paths, and sender pinning ships UNARMED by default so
+// authenticity is attribution only. The predicate answers the narrow question
+// the stale sentence answered wrongly -- is the DEFAULT posture dangerous? -- and
+// nothing wider. The residual lives in the §1 bullet, not here.
+//
+// WHY IT READS THE CENSUS HELPERS RATHER THAN ITS OWN REGEX: those helpers are
+// pure functions of the source text with their own controls, and a second
+// implementation here could disagree with them about what counts as a
+// registration. Same rule the repo applies to SHAPE_NOT_LANES -- read the
+// authority, do not copy it.
+func bar5DefaultsAreSafe(t *testing.T, _ string) bool {
+	t.Helper()
+	sites := censusListenDefaults(t)
+	if len(sites) == 0 {
+		// A census that finds nothing reports "no violations" forever, which is
+		// the failure the listen census exists to prevent.
+		return false
+	}
+	for _, s := range sites {
+		if !safehttp.HostIsLoopback(s.default_) {
+			return false
+		}
+	}
+	for _, b := range censusBoolDefaults(t) {
+		if !b.literal || !b.on {
+			continue // default-off is the safe direction; a non-literal is reported by its own control
+		}
+		if _, justified := justifiedTrueDefaults[b.name]; !justified {
+			return false
+		}
+	}
+	return true
+}
+
 // networkSurfaceIsGated reports whether a non-loopback bind is refused without an
 // explicit opt-in, and whether the shipped default is loopback.
 func networkSurfaceIsGated(t *testing.T, root string) bool {
@@ -205,6 +262,8 @@ func TestNoBarCallsShippedWorkFalse(t *testing.T) {
 			"solana receive broken past message #1"},
 		{"4", "messages.log falsified rot", logRots,
 			"currently falsified"},
+		{"5", "defaults are dangerous", bar5DefaultsAreSafe,
+			"every dangerous surface is the default"},
 	}
 
 	for _, c := range cases {
@@ -238,6 +297,46 @@ func TestTheCensusCanSeeAShippedBar(t *testing.T) {
 	if !logRots(t, root) {
 		t.Fatalf("the log-rot predicate reports absent on a tree whose log is " +
 			"AEAD-sealed and trimmed")
+	}
+	if !bar5DefaultsAreSafe(t, root) {
+		t.Fatalf("the bar-5 predicate reports the defaults unsafe on a tree whose " +
+			"ten listen registrations all bind loopback and whose true-defaults are " +
+			"all justified")
+	}
+}
+
+// TestBar5CannotPassByFindingNothing is bar 5's own non-vacuity control.
+//
+// bar5DefaultsAreSafe returns true when every site it FINDS is safe, so a census
+// that stopped finding sites would report a clean tree forever -- the failure the
+// listen census exists to prevent, reintroduced by the wrapper that reads it. Both
+// loops must therefore be shown to have something to iterate over, and the
+// underlying predicate must be shown able to say NO.
+func TestBar5CannotPassByFindingNothing(t *testing.T) {
+	if n := len(censusListenDefaults(t)); n == 0 {
+		t.Fatalf("the listen census found no registrations, so bar 5's first loop " +
+			"rounds zero times and the predicate can never report a bad default")
+	}
+	on := 0
+	for _, b := range censusBoolDefaults(t) {
+		if b.literal && b.on {
+			on++
+		}
+	}
+	if on == 0 {
+		t.Fatalf("the bool census found no true-by-default flags, so bar 5's second " +
+			"loop rounds zero times and an unjustified ON default could never be seen")
+	}
+	// And the predicate the wrapper delegates to must be able to refuse.
+	src := "package main\nfunc f(fs *flag.FlagSet) { listen := fs.String(\"listen\", " +
+		"\"0.0.0.0:19191\", \"x\"); _ = listen }\n"
+	sites, err := scanListenDefaults(src, "control.go")
+	if err != nil || len(sites) != 1 {
+		t.Fatalf("the control source did not parse to one site: %v %d", err, len(sites))
+	}
+	if safehttp.HostIsLoopback(sites[0].default_) {
+		t.Fatalf("HostIsLoopback accepts 0.0.0.0:19191, so bar 5 could never report a " +
+			"default that binds beyond loopback")
 	}
 }
 
