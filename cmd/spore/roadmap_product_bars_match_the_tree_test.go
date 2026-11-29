@@ -139,6 +139,50 @@ func networkSurfaceIsGated(t *testing.T, root string) bool {
 	return strings.Contains(serve, "CheckUnauthenticatedBind")
 }
 
+// deliveryWorksEveryChain reports whether bar 3's three named delivery bugs are
+// actually fixed in the tree.
+//
+// WHY BAR 3 NEEDED ITS OWN PREDICATE. The census above covers bars 1, 2 and 4.
+// Bar 3's §1 parenthetical said "Today: Solana receive broken past message #1;
+// burn bricked; spore-peer rejects ~1.6% of bodies" while §10 of the SAME
+// document recorded H2, H3 and H4 as shipped -- so the document contradicted
+// itself in two places and no arm could see it. This is the same defect the
+// other three bars were already guarded against, in the one bar nobody had
+// listed.
+//
+// Each clause is checked against a production file, not a comment:
+//
+//	seq-keyed receive  -- inboxToIncoming must key TxID by m.Seq, which is what
+//	                      makes message #2..N distinct from #1
+//	burn un-bricked    -- chain.Watch must act on opts.AutoBurn, and the burn
+//	                      bank tests must exist
+//	framing by status  -- sporepeer must write the 0x00 status byte, i.e. it
+//	                      frames by protocol rather than sniffing content
+func deliveryWorksEveryChain(t *testing.T, root string) bool {
+	t.Helper()
+	solana := readTree(t, root, "internal", "solana", "solana.go")
+	if !strings.Contains(solana, "sol-inbox-%d") {
+		return false // no seq-keyed TxID: every message collides on one key
+	}
+	solanaTest := readTree(t, root, "internal", "solana", "solana_test.go")
+	if !strings.Contains(solanaTest, "func TestWatchDeliversEverySolanaMessage(") {
+		return false // nothing proves delivery past message #1
+	}
+	chainGo := readTree(t, root, "internal", "chain", "chain.go")
+	if !strings.Contains(chainGo, "opts.AutoBurn") {
+		return false // burn is not wired into the receive path
+	}
+	burnTest := readTree(t, root, "internal", "chain", "burn_test.go")
+	if strings.Count(burnTest, "\nfunc Test") < 3 {
+		return false // no bank-level burn coverage
+	}
+	peer := readTree(t, root, "internal", "peerstore", "sporepeer.go")
+	if !strings.Contains(peer, "out = append(out, 0x00)") {
+		return false // no status byte: still framing by content sniffing
+	}
+	return true
+}
+
 // --------------------------------------------------------------------- guards
 
 // TestNoBarCallsShippedWorkFalse fails while a §1 parenthetical says a bar is
@@ -156,6 +200,9 @@ func TestNoBarCallsShippedWorkFalse(t *testing.T) {
 			"today: false"},
 		{"2", "no sender authentication", senderAuthShips,
 			"no sender authentication"},
+		{"3", "delivery broken on live chains", deliveryWorksEveryChain,
+
+			"solana receive broken past message #1"},
 		{"4", "messages.log falsified rot", logRots,
 			"currently falsified"},
 	}
