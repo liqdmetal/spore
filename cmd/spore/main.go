@@ -1021,10 +1021,10 @@ func whisperRecv(args []string) {
 				return
 			}
 			if !m.HasPointer {
-				fmt.Printf("whisper %s: %s\n", shortTx(m.TXID), m.Text)
+				fmt.Printf("whisper %s [%s]: %s\n", shortTx(m.TXID), signerTag(m.SenderSigPub), m.Text)
 				continue
 			}
-			fmt.Printf("whisper %s: long-message pointer (cid %s)\n", shortTx(m.TXID), hex.EncodeToString(m.BodyCID[:]))
+			fmt.Printf("whisper %s [%s]: long-message pointer (cid %s)\n", shortTx(m.TXID), signerTag(m.SenderSigPub), hex.EncodeToString(m.BodyCID[:]))
 			if *keyFile == "" {
 				fmt.Println("  (run with -key and -peer-addr to fetch + decrypt this body)")
 				continue
@@ -1051,6 +1051,29 @@ func whisperRecv(args []string) {
 			return
 		}
 	}
+}
+
+// signerTag renders the VERIFIED envelope signer for display, or a label that
+// admits there is none.
+//
+// WHY THIS EXISTS. internal/secure.Codec verifies the sender's Ed25519 signature
+// over a transcript binding our own key, and refuses unpinned senders once any
+// key is pinned -- so on a public chain the identity really is authenticated. But
+// RecvChain called only DecodeText/DecodePointer, so the verified key was computed
+// and then THROWN AWAY, and the CLI printed the message with no attribution at
+// all. A recipient could not tell a signed message from an unsigned one, which
+// makes the authentication unobservable exactly where a user looks for it.
+//
+// An unsigned payload is LABELLED, never left blank: silence would read as
+// "nothing to report" instead of "nobody vouched for this".
+func signerTag(sigPub []byte) string {
+	if len(sigPub) == 32 {
+		return "signed by " + hex.EncodeToString(sigPub[:8]) + "…"
+	}
+	if len(sigPub) == 0 {
+		return "UNSIGNED (no envelope signer; chain sender label unverified)"
+	}
+	return fmt.Sprintf("UNSIGNED (malformed signer of %d bytes)", len(sigPub))
 }
 
 func shortTx(txid string) string {
@@ -1247,9 +1270,9 @@ func msgRecv(args []string) {
 				return
 			}
 			if !m.HasPointer {
-				fmt.Printf("msg %s: %s\n", shortTx(m.TXID), m.Text)
+				fmt.Printf("msg %s [%s]: %s\n", shortTx(m.TXID), signerTag(m.SenderSigPub), m.Text)
 			} else {
-				fmt.Printf("msg %s: long-pointer (cid %x)\n", shortTx(m.TXID), m.BodyCID)
+				fmt.Printf("msg %s [%s]: long-pointer (cid %x)\n", shortTx(m.TXID), signerTag(m.SenderSigPub), m.BodyCID)
 			}
 		case err := <-errc:
 			log.Printf("recv error: %v", err)

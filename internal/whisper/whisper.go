@@ -404,6 +404,44 @@ func SendLongChain(ctx context.Context, c chain.Chain, codec Codec, recipientAdd
 	return res.TxID, nil
 }
 
+// SenderSignedCodec is implemented by a codec that can name WHO signed a payload.
+//
+// Codec exposes only DecodeText/DecodePointer, so a receiver built on that
+// interface alone can report only inc.Sender -- a chain-supplied string that no
+// signature vouches for -- and would be presenting a label as an identity.
+// internal/secure.Codec implements this interface, and its unwrapSender has
+// ALREADY verified the signature (and refused unpinned senders when any key is
+// pinned) before returning the key, so a value obtained here is authenticated
+// rather than asserted.
+//
+// A codec that does not implement it is not an error: the message is still
+// delivered and SenderSigPub stays empty, so a reader can tell an attributed
+// message from an unattributed one. Downgrading silently would be the defect;
+// saying so in the record is the fix.
+type SenderSignedCodec interface {
+	DecodeTextSender(p chain.Payload) (text string, senderSigPub []byte, ok bool)
+	DecodePointerSender(p chain.Payload) (ephPub, bodyCID [32]byte, senderSigPub []byte, ok bool)
+}
+
+// decodeTextSigned uses the sender-aware decode when the codec offers it, so the
+// verified signer is carried instead of discarded.
+func decodeTextSigned(codec Codec, p chain.Payload) (string, []byte, bool) {
+	if s, ok := codec.(SenderSignedCodec); ok {
+		return s.DecodeTextSender(p)
+	}
+	text, ok := codec.DecodeText(p)
+	return text, nil, ok
+}
+
+// decodePointerSigned mirrors decodeTextSigned for pointer-whispers.
+func decodePointerSigned(codec Codec, p chain.Payload) (ephPub, bodyCID [32]byte, sigPub []byte, ok bool) {
+	if s, ok := codec.(SenderSignedCodec); ok {
+		return s.DecodePointerSender(p)
+	}
+	eph, cid, ok := codec.DecodePointer(p)
+	return eph, cid, nil, ok
+}
+
 // RecvChain polls any chain.Chain for incoming whispers/pointers, decoding with
 // codec, and delivers each exactly once.
 func RecvChain(ctx context.Context, c chain.Chain, codec Codec, opts chain.WatchOpts) (<-chan Msg, <-chan error) {
@@ -419,17 +457,17 @@ func RecvChain(ctx context.Context, c chain.Chain, codec Codec, opts chain.Watch
 				if !ok {
 					return
 				}
-				if text, isText := codec.DecodeText(inc.Payload); isText {
+				if text, sigPub, isText := decodeTextSigned(codec, inc.Payload); isText {
 					select {
-					case ch <- Msg{TXID: inc.TxID, TopoHeight: inc.TopoHeight, Sender: inc.Sender, Text: text}:
+					case ch <- Msg{TXID: inc.TxID, TopoHeight: inc.TopoHeight, Sender: inc.Sender, SenderSigPub: sigPub, Text: text}:
 					case <-ctx.Done():
 						return
 					}
 					continue
 				}
-				if eph, cid, isPtr := codec.DecodePointer(inc.Payload); isPtr {
+				if eph, cid, sigPub, isPtr := decodePointerSigned(codec, inc.Payload); isPtr {
 					select {
-					case ch <- Msg{TXID: inc.TxID, TopoHeight: inc.TopoHeight, Sender: inc.Sender, HasPointer: true, EphPub: eph, BodyCID: cid}:
+					case ch <- Msg{TXID: inc.TxID, TopoHeight: inc.TopoHeight, Sender: inc.Sender, SenderSigPub: sigPub, HasPointer: true, EphPub: eph, BodyCID: cid}:
 					case <-ctx.Done():
 						return
 					}
@@ -569,6 +607,15 @@ type Msg struct {
 	HasPointer bool
 	EphPub     [32]byte // for pointer form: sender ephemeral pub
 	BodyCID    [32]byte // for pointer form: body to fetch
+	// SenderSigPub is the Ed25519 signing key the envelope was VERIFIED with, or
+	// nil when the payload carried no envelope signature.
+	//
+	// Sender is a chain-supplied string that NO signature vouches for. This field
+	// is the difference: it is set only when a codec verified a signature over a
+	// transcript binding our own key, so a reader can tell an authenticated
+	// message from an unattributed one instead of reading a chain label as an
+	// identity.
+	SenderSigPub []byte
 }
 
 // --- value coercion helpers ---
