@@ -116,8 +116,7 @@ func TestPeerStoreWritesUnsupported(t *testing.T) {
 }
 
 // TestFetchAgainstSporePeerServeCommand exercises the built CLI over loopback.
-// It is skipped when the command binary is not available; set SPORE_PEER_BIN to
-// the binary built from ./cmd/spore-peer to run it.
+// Set SPORE_PEER_BIN to the Go or Rust spore-peer binary to run it.
 func TestFetchAgainstSporePeerServeCommand(t *testing.T) {
 	exe := os.Getenv("SPORE_PEER_BIN")
 	if exe == "" {
@@ -138,7 +137,8 @@ func TestFetchAgainstSporePeerServeCommand(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd.Stderr = io.Discard
+	// The Go CLI announces its bound address on stdout, the Rust CLI on stderr.
+	cmd.Stderr = cmd.Stdout
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start spore-peer: %v", err)
 	}
@@ -152,27 +152,35 @@ func TestFetchAgainstSporePeerServeCommand(t *testing.T) {
 	ready := make(chan string, 1)
 	readErr := make(chan error, 1)
 	go func() {
-		line, err := bufio.NewReader(stdout).ReadString('\n')
-		if err != nil {
-			readErr <- err
-			return
+		scanner := bufio.NewScanner(stdout)
+		for scanner.Scan() {
+			line := strings.TrimSpace(scanner.Text())
+			if addr, ok := strings.CutPrefix(line, "LISTEN "); ok {
+				ready <- addr
+				return
+			}
+			if detail, ok := strings.CutPrefix(line, "spore-peer serve: listening on "); ok {
+				addr, _, _ := strings.Cut(detail, ",")
+				ready <- addr
+				return
+			}
 		}
-		ready <- strings.TrimSpace(line)
+		if err := scanner.Err(); err != nil {
+			readErr <- err
+		} else {
+			readErr <- io.EOF
+		}
 	}()
 	timer := time.NewTimer(10 * time.Second)
 	defer timer.Stop()
-	var line string
+	var addr string
 	select {
-	case line = <-ready:
+	case addr = <-ready:
 	case err := <-readErr:
 		t.Fatalf("spore-peer exited before announcing listener: %v", err)
 	case <-timer.C:
 		t.Fatal("spore-peer did not announce listener")
 	}
-	if !strings.HasPrefix(line, "LISTEN ") {
-		t.Fatalf("unexpected readiness line %q", line)
-	}
-	addr := strings.TrimPrefix(line, "LISTEN ")
 	got, err := Fetch(context.Background(), addr, cid)
 	if err != nil {
 		t.Fatalf("fetch from spore-peer: %v", err)
