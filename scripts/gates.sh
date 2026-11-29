@@ -458,6 +458,41 @@ if [ -n "$CSV_PATH" ] && [ -f "$CSV_PATH" ]; then
   PRE_ROWS=$(( $(wc -l < "$CSV_PATH") ))
 fi
 
+# The Rust gates call `cargo` directly, and a pre-push hook runs with a PATH that
+# does not necessarily include the user's toolchain. MEASURED 2026-11-28 on this
+# box: `cargo build` exited 127 while `cargo 1.98.0` was installed at
+# ~/.cargo/bin, because the hook's PATH carried no .cargo/bin entry. A 127 with
+# no named cause reads as "the gate is broken" and cost several push attempts,
+# so the tool is DISCOVERED the way find_c_toolchain discovers gcc, and a real
+# absence is reported BY NAME instead of by an exit code borrowed from the
+# shell. A missing cargo must not be skipped silently either: the peer gates are
+# what catch a broken serve path, so skipping them turns a red gate green.
+find_cargo() {
+  if command -v cargo >/dev/null 2>&1; then
+    CARGO_USED="$(command -v cargo)"
+    return 0
+  fi
+  local d
+  while IFS= read -r d; do
+    [ -n "$d" ] || continue
+    if [ -x "$d/cargo.exe" ] || [ -x "$d/cargo" ]; then
+      PATH="$d:$PATH"
+      export PATH
+      CARGO_USED="$d/cargo"
+      return 0
+    fi
+  done < <(_cargo_candidates)
+  return 1
+}
+
+_cargo_candidates() {
+  cat <<EOF
+${CARGO_HOME:-$HOME/.cargo}/bin
+${HOME}/.cargo/bin
+/usr/local/cargo/bin
+EOF
+}
+
 acquire_lock
 
 run_gate 'credential guard' check_cred_guard
@@ -486,6 +521,15 @@ elif [ -n "$PEER_DIR" ] && [ -d "$PEER_DIR" ]; then
   PEER_SHA="$(git rev-parse --short HEAD 2>/dev/null || echo -)"
   echo
   echo "== spore-peer gates ($PEER_DIR) =="
+
+  if ! find_cargo; then
+    echo "FAIL cargo (not on PATH, and not under \$CARGO_HOME or ~/.cargo/bin)" >&2
+    echo "  the spore-peer gates cannot run without the Rust toolchain, and" >&2
+    echo "  skipping them would turn a red gate green. Install it, or run" >&2
+    echo "  'scripts/gates.sh --quick' to skip the peer gates deliberately." >&2
+    exit 1
+  fi
+  echo "-- cargo: $CARGO_USED"
 
   run_gate 'cargo build' cargo build --locked
   run_gate 'cargo fmt --check' cargo fmt --check
