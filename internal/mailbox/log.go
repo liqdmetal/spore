@@ -96,7 +96,34 @@ type MessageLog struct {
 	// of assuming every line it read survived. Keyed by the delivery key
 	// (txid, else cid) because that is the identity Trim keeps in `index`.
 	legacyKeys map[string]bool
+	// reclaimUnreadable makes Trim DROP sealed-shaped lines that will not open
+	// under the key in force, instead of preserving them for ever. It is OFF by
+	// default on purpose: a wrong or rotated log key looks exactly like damage,
+	// and rewriting the file under a rotated key destroyed the only copy of the
+	// mailbox. But OFF is not the same as NO CONTROL -- P0-5 says anything this
+	// messenger persists about messages either has a retention policy the USER
+	// controls or the "compostable" claim is false, and a log that keeps every
+	// unreadable line for ever is not compostable.
+	//
+	// MEASURED before this field existed: 3 sealed-shaped corrupt lines survived
+	// 4 trim passes spanning 3 simulated years, and messages.log held at 279
+	// bytes throughout. Nothing could reclaim them and no surface offered a way
+	// to try.
+	//
+	// Reachability stated, not implied: nothing turns this on by default, so no
+	// existing log loses a byte because of it.
+	reclaimUnreadable bool
 }
+
+// SetReclaimUnreadable controls whether Trim destroys unreadable lines or
+// preserves them. A caller must tell the user which it chose, because this is
+// the difference between keeping mail that a rotated key can still open and
+// deleting it for ever.
+func (l *MessageLog) SetReclaimUnreadable(v bool) { l.reclaimUnreadable = v }
+
+// ReclaimsUnreadable reports the policy in force, so a report can state which
+// one produced it rather than leaving the reader to guess.
+func (l *MessageLog) ReclaimsUnreadable() bool { return l.reclaimUnreadable }
 
 // cipherAEAD is the subset of cipher.AEAD used here (interface for tests).
 type cipherAEAD interface {
@@ -293,6 +320,13 @@ type TrimReport struct {
 	// fails at once and the bytes are still good) from a genuinely damaged
 	// record (where nothing can be recovered either way).
 	Unreadable int
+	// Reclaimed counts unreadable lines this pass DESTROYED because the operator
+	// asked for it (SetReclaimUnreadable). It is a LOSS and therefore sits on the
+	// Lost side: the same bytes Unreadable reports as preserved are gone, so a
+	// pass that reclaims must never render like a pass that preserved. Counted
+	// apart because "0 unreadable" means "there were none" while "3 reclaimed"
+	// means "there were 3 and you asked for them to go".
+	Reclaimed int
 	// Reencrypted counts lines that were LEGACY PLAINTEXT and are now sealed.
 	// It is a REWRITE, not a loss, so it sits on the Repaired side -- but it is
 	// counted apart from Future because the two rewrites are different events:
@@ -313,7 +347,9 @@ type TrimReport struct {
 
 // Lost reports whether this pass destroyed anything, which is the question a
 // daemon log line is answering.
-func (r TrimReport) Lost() bool { return r.Rotted > 0 || r.Undated > 0 || r.Corrupt > 0 }
+func (r TrimReport) Lost() bool {
+	return r.Rotted > 0 || r.Undated > 0 || r.Corrupt > 0 || r.Reclaimed > 0
+}
 
 // Repaired reports whether this pass REWROTE a record instead of destroying it.
 // It is kept apart from Lost because "3 messages were destroyed" and "3
@@ -346,6 +382,10 @@ func (r TrimReport) String() string {
 	if r.Unreadable > 0 {
 		s += fmt.Sprintf(" (unreadable: %d of those lines are shaped like sealed records but would not open under the key in force, so they were PRESERVED rather than dropped -- a wrong or rotated log key looks exactly like this, and rewriting the file would have destroyed them)",
 			r.Unreadable)
+	}
+	if r.Reclaimed > 0 {
+		s += fmt.Sprintf(" (reclaimed: %d sealed-shaped line(s) would not open under the key in force and were DESTROYED because reclaim-unreadable is on -- if that key was merely rotated, those bytes are now unrecoverable)",
+			r.Reclaimed)
 	}
 	return s
 }
@@ -461,15 +501,23 @@ func (l *MessageLog) Trim(now time.Time, ttl time.Duration) (TrimReport, error) 
 			return TrimReport{}, werr
 		}
 	}
-	// Unreadable lines go back out VERBATIM. They are not messages (nothing
-	// could decode them, so they are absent from kept) and they are not
-	// garbage either (they have a sealed record's shape), so this trim must
-	// not be the thing that deletes them.
-	for _, raw := range unreadable {
-		if _, werr := f.Write(append(raw, '\n')); werr != nil {
-			f.Close()
-			os.Remove(tmp)
-			return TrimReport{}, werr
+	// Unreadable lines go back out VERBATIM unless the operator asked for them
+	// to be reclaimed. They are not messages (nothing could decode them, so they
+	// are absent from kept) and they are not garbage either (they have a sealed
+	// record's shape), so a DEFAULT trim must not be the thing that deletes
+	// them. When reclaimUnreadable is set they are dropped and COUNTED, because
+	// a log that keeps every unreadable line for ever is not compostable and
+	// P0-5 requires the user to hold the control.
+	reclaimed := 0
+	if l.reclaimUnreadable {
+		reclaimed = len(unreadable)
+	} else {
+		for _, raw := range unreadable {
+			if _, werr := f.Write(append(raw, '\n')); werr != nil {
+				f.Close()
+				os.Remove(tmp)
+				return TrimReport{}, werr
+			}
 		}
 	}
 	if err := f.Close(); err != nil {
@@ -487,7 +535,7 @@ func (l *MessageLog) Trim(now time.Time, ttl time.Duration) (TrimReport, error) 
 	l.future = future
 	return TrimReport{Kept: len(kept), Rotted: rotted, Undated: undated,
 		Future: future, Corrupt: l.corrupt, Unreadable: len(unreadable),
-		Reencrypted: reencrypted}, nil
+		Reclaimed: reclaimed, Reencrypted: reencrypted}, nil
 }
 
 // sealLine encrypts one JSON line: base64(nonce(24) || XChaCha20 ct).
