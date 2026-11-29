@@ -23,8 +23,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/coder/websocket"
 	"github.com/liqdmetal/spore/internal/relay"
-	"github.com/liqdmetal/spore/internal/transport"
+	"github.com/quic-go/quic-go"
 )
 
 // netProbeOpts configures runNetDoctorChecks. Every network input arrives
@@ -208,12 +209,15 @@ func checkQUIC(o netProbeOpts, addr string) doctorCheck {
 	ctx, cancel := context.WithTimeout(context.Background(), o.Timeout)
 	defer cancel()
 	start := o.now()
-	conn, err := transport.NewQUICDialer(nil).Dial(ctx, addr)
+	// This probe measures the peer ALPN handshake; it sends no application
+	// bytes and makes no claim about a peer's identity.
+	conn, err := quic.DialAddr(ctx, addr, &tls.Config{NextProtos: []string{"spore-peer/1"},
+		InsecureSkipVerify: true}, &quic.Config{HandshakeIdleTimeout: o.Timeout})
 	if err != nil {
 		return doctorCheck{Name: "quic", OK: false, Note: fmt.Sprintf("QUIC handshake to %s failed: %v", redactHost(mustHost(addr)), err)}
 	}
 	ms := o.now().Sub(start).Milliseconds()
-	_ = conn.Close()
+	_ = conn.CloseWithError(0, "probe complete")
 	return doctorCheck{Name: "quic", OK: true, Note: fmt.Sprintf("QUIC connected to %s in %dms", redactHost(mustHost(addr)), ms)}
 }
 
@@ -411,4 +415,34 @@ func redactHost(h string) string {
 		return "<none>"
 	}
 	return h
+}
+
+// Perform the three diagnostic handshakes in fallback order. No message or
+// application body is posted; the first reachable transport is preferred.
+func checkDoctorPeer(addr string) doctorCheck {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", addr)
+	cancel()
+	tcpOK := err == nil
+	if tcpOK {
+		_ = conn.Close()
+	}
+	quicOK := checkQUIC(netProbeOpts{Timeout: 3 * time.Second, now: time.Now}, addr).OK
+	ctx, cancel = context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	ws, _, err := websocket.Dial(ctx, (&url.URL{Scheme: "ws", Host: addr, Path: "/peer"}).String(), nil)
+	wsOK := err == nil
+	if wsOK {
+		_ = ws.CloseNow()
+	}
+	winner := "none"
+	switch {
+	case tcpOK:
+		winner = "tcp"
+	case quicOK:
+		winner = "quic"
+	case wsOK:
+		winner = "websocket"
+	}
+	return doctorCheck{Name: "transport-peer", OK: winner != "none", Note: fmt.Sprintf("preferred reachable transport %s (tcp:%t, quic:%t, websocket:%t)", winner, tcpOK, quicOK, wsOK)}
 }

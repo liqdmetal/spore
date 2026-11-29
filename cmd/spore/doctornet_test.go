@@ -3,8 +3,10 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -17,7 +19,6 @@ import (
 	"time"
 
 	"github.com/liqdmetal/spore/internal/relay"
-	"github.com/liqdmetal/spore/internal/store"
 )
 
 // fakeNow advances time on each call (clock-skew determinism).
@@ -174,11 +175,23 @@ func TestCheckScorecardAgainstRelay(t *testing.T) {
 	for i := range seed {
 		seed[i] = 0xAB
 	}
-	r := relay.New(store.NewMemStore())
-	if err := r.SetScorecardSeed(seed); err != nil {
+	key := ed25519.NewKeyFromSeed(seed)
+	pub := hex.EncodeToString(key.Public().(ed25519.PublicKey))
+	payload, err := json.Marshal(relay.Scorecard{Schema: relay.ScorecardSchema, Pubkey: pub})
+	if err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(r.Handler())
+	raw, err := json.Marshal(map[string]any{"payload": json.RawMessage(payload), "sig": hex.EncodeToString(ed25519.Sign(key, payload))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/relay/scorecard" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write(raw)
+	}))
 	defer srv.Close()
 
 	o := netProbeOpts{now: fakeNow(), Timeout: 5 * time.Second, RelayBase: srv.URL}
@@ -187,10 +200,6 @@ func TestCheckScorecardAgainstRelay(t *testing.T) {
 		t.Fatalf("scorecard want ok (self-attested): %+v", c)
 	}
 	// Pin from the signed payload itself must verify through the checker.
-	raw, err := r.BuildScorecard()
-	if err != nil {
-		t.Fatal(err)
-	}
 	signed, err := relay.VerifyScorecard(raw)
 	if err != nil {
 		t.Fatal(err)

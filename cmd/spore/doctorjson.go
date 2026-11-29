@@ -15,7 +15,6 @@ import (
 	"github.com/liqdmetal/spore/internal/safehttp"
 	"github.com/liqdmetal/spore/internal/secure"
 	"github.com/liqdmetal/spore/internal/session"
-	"github.com/liqdmetal/spore/internal/transport"
 )
 
 const doctorJSONSchema = "spore/doctor/v1"
@@ -224,10 +223,8 @@ func buildDoctorJSONReport(o doctorJSONOptions) doctorJSONReport {
 	add("storage-integrity", "skipped", "Body hash verification was not run in read-only JSON mode.", "Run `spore doctor -live -dir <store-dir>` to hash-verify stored bodies.")
 	add("lora-bridge", "skipped", "No LoRa bridge status was queried in read-only JSON mode.", "Run `spore doctor -live -chain lora -rpc <bridge-url>` to probe the modem bridge airtime/duty-cycle status.")
 	add("relay-scorecard", "skipped", "No relay scorecard was fetched in read-only JSON mode.", "Run `spore doctor -live -relay <base> [-relay-pin <hex>]` to verify the signed scorecard.")
-	add("transport", "skipped",
-		fmt.Sprintf("Peer transports in this binary: auto races %s with Happy Eyeballs staggering (TCP baseline first). The winning path is printed by `spore-peer fetch`/`put` as 'via <transport> <addr>' and probed against a peer with -live -peer host:port.",
-			strings.Join(transport.DefaultChain(), ", ")),
-		"Run `spore doctor -live -peer <host:port>` to see which transport wins against a peer.")
+	add("transport", "skipped", "Offline diagnostics do not connect to a peer.",
+		"Use spore doctor -live with a configured peer to measure connectivity.")
 
 	r.finish()
 	return r
