@@ -63,7 +63,7 @@ const listenCensusPinnedSites = 10
 
 // listenSite is one registration found by the census.
 type listenSite struct {
-	pos     string // file:line
+	pos      string // file:line
 	default_ string
 }
 
@@ -239,7 +239,7 @@ func f(fs *flag.FlagSet) { listen := fs.String("listen", "0.0.0.0:19191", "x"); 
 			"second argument", got)
 	}
 	if safehttp.HostIsLoopback(sites[0].default_) {
-		t.Fatalf("HostIsLoopback accepts 0.0.0.0:19191, so the predicate the "+
+		t.Fatalf("HostIsLoopback accepts 0.0.0.0:19191, so the predicate the " +
 			"guard rests on is wrong and every green above is meaningless")
 	}
 }
