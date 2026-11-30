@@ -692,8 +692,33 @@ func printMessage(prefix string, msg mailbox.Message) {
 	if validSenderSigPub(msg.SenderSigPub) {
 		signer = "signed by " + msg.SenderSigPub
 	} else if msg.SignerWithheld {
-		signer = "signed, signer withheld by this mailbox (the signature was "
-		signer += "verified at delivery; the hosted policy does not retain WHO)"
+		// A WITHHELD SIGNER AND A RETAINED SIGNATURE CANNOT BOTH BE TRUE.
+		//
+		// sanitize() sets this flag and then blanks the key, in that order:
+		//
+		//     if msg.SenderSigPub != "" { msg.SignerWithheld = true }
+		//     msg.SenderSigPub = ""
+		//
+		// so an honest producer can only ever emit an EMPTY SenderSigPub beside
+		// a true SignerWithheld. A record carrying BOTH is internally
+		// inconsistent, and MEASURED 2026-12-08 the old code rendered such a
+		// record with the sentence "the signature was verified at delivery" --
+		// a claim about an event the renderer cannot witness even in principle.
+		//
+		// The reachable producer is MessageLog.readAll's legacy plaintext path
+		// (log.go), which accepts any JSON line into a Message without ever
+		// verifying a signature, so `{"sender_sig_pub":"zz","signer_withheld":
+		// true}` reached this branch and asserted a verification that never
+		// happened.
+		//
+		// This does NOT touch the honest case: the withheld sentence below is
+		// still emitted for the shape sanitize() actually produces.
+		if msg.SenderSigPub != "" {
+			signer = "malformed: signer withheld AND a signature value was retained"
+		} else {
+			signer = "signed, signer withheld by this mailbox (the signature was "
+			signer += "verified at delivery; the hosted policy does not retain WHO)"
+		}
 	}
 	sep := ""
 	if prefix != "" {
