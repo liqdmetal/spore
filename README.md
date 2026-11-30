@@ -139,6 +139,10 @@ This is private coordination, **not** automatic execution, independent outcome
 verification, or payment. The registration export is a local observation, not a
 server-signed receipt. The RelayOS adapter still implements registration only.
 
+## SapTournament reminders
+
+The [private tournament inbox](docs/TOURNAMENT_INBOX.md) can deliver a refund reminder over Spore E2 and verify it against the receiving device's SapTable.
+
 ## Private DAO gatekeeper review
 
 `spore dao-review` sends private proposal evidence to an explicit pinned reviewer
