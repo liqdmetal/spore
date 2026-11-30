@@ -266,7 +266,7 @@ func mailboxCodec(fs *flag.FlagSet, m *mailbox.Mailbox) whisper.Codec {
 	// the body. Plaintext (unwrapped) canonical pointers still pass through.
 	sc, err := secure.NewRecvCodec(base, m.Key())
 	check(err)
-	armPins(sc, pins, "mailbox")
+	armPins(sc, pins, "mailbox", mailboxPinsFile)
 	return sc
 }
 
@@ -287,7 +287,7 @@ func mailboxCodec(fs *flag.FlagSet, m *mailbox.Mailbox) whisper.Codec {
 // documented unpinned mode while the operator believes they pinned a contact —
 // every "from X" display then honest-looking and unenforced. Refusing to start
 // is the only safe reading, which is what the codec's own comment asks for.
-func armPins(sc *secure.Codec, pins []string, where string) {
+func armPins(sc *secure.Codec, pins []string, where, pinFile string) {
 	for _, pin := range pins {
 		if err := sc.Pin([]byte(pin)); err != nil {
 			check(fmt.Errorf("%s: -pin %q is not a usable sender key: %w", where, pin, err))
@@ -298,7 +298,8 @@ func armPins(sc *secure.Codec, pins []string, where string) {
 			"other key will not decode", where, len(pins))
 		return
 	}
-	// THE UNPINNED DEFAULT ANNOUNCES ITSELF TOO.
+	// THE UNPINNED DEFAULT ANNOUNCES ITSELF, AND NAMES ONLY THE SOURCE THIS
+	// PATH ACTUALLY READS.
 	//
 	// An armed list logs ARMED; an empty one logged NOTHING, so a receiver running
 	// the documented default said not one word about sender authentication while
@@ -318,9 +319,28 @@ func armPins(sc *secure.Codec, pins []string, where string) {
 	// an unpinned contact still arrives). Refusing to start would break every
 	// existing receiver; saying nothing is what leaves the operator unable to
 	// tell attribution apart from enforcement.
-	log.Printf("%s: sender pinning NOT ARMED — no -pin and no pins.json, so "+
+	//
+	// ONE SENTENCE FOR TWO CALLERS NAMED A SOURCE HALF OF THEM CANNOT READ.
+	//
+	// The two callers do not share a pin source: `mailbox` really does read
+	// pins.json beside its data dir, and `msg recv` reads flags only -- it has no
+	// pins file on any run, present or not (0 occurrences in cmd/spore/main.go).
+	// Before this argument, both logged the identical sentence naming pins.json,
+	// so the `msg recv` operator was told their silence was BECAUSE A FILE WAS
+	// ABSENT -- a file that command never opens. The remedy in the sentence was
+	// right; the cause offered for it was false for that path, and an operator
+	// who took it literally would create a pins.json, run again, see the same
+	// warning, and have no way to learn the file is not read here at all.
+	//
+	// "Your file is missing" and "this command takes no file" have opposite
+	// remedies, so they must not be one sentence.
+	cause := "no -pin and no " + pinFile
+	if pinFile == "" {
+		cause = "no -pin, and this path reads no pins file"
+	}
+	log.Printf("%s: sender pinning NOT ARMED — %s, so "+
 		"any validly-signed envelope decodes and its signer is only ATTRIBUTED; "+
-		"pin a contact's sig key to refuse mail signed by anyone else", where)
+		"pin a contact's sig key to refuse mail signed by anyone else", where, cause)
 }
 
 func mailboxRun(args []string) {
