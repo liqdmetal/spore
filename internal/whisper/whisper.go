@@ -558,7 +558,7 @@ func Recv(ctx context.Context, client *dero.Client, minHeight uint64, interval t
 					case ch <- Msg{TXID: e.TXID, TopoHeight: e.TopoHeight, Sender: e.Sender, Text: text}:
 						seen[id] = true
 						if state != nil {
-							state.addSeen(id)
+							state.addSeen(id, e.Height)
 						}
 					case <-ctx.Done():
 						return // cursor NOT committed — the batch is re-polled on restart
@@ -572,7 +572,7 @@ func Recv(ctx context.Context, client *dero.Client, minHeight uint64, interval t
 						HasPointer: true, EphPub: eph, BodyCID: cid}:
 						seen[id] = true
 						if state != nil {
-							state.addSeen(id)
+							state.addSeen(id, e.Height)
 						}
 					case <-ctx.Done():
 						return // cursor NOT committed — the batch is re-polled on restart
@@ -583,6 +583,25 @@ func Recv(ctx context.Context, client *dero.Client, minHeight uint64, interval t
 			cursor = batchMax
 			if state != nil {
 				state.Cursor = cursor
+				// BOUND THE STATE FILE. Seen only ever grew before this: the
+				// set records a digest per delivered message and nothing could
+				// prove an entry dead, so a long-lived mailbox accumulated a
+				// digest per message forever while SaveRecvState rewrote the
+				// whole file after every batch. MEASURED 2026-12-08: 1,000,000
+				// messages marshalled to a 65,429.7 KB state file.
+				//
+				// The threshold is what keeps this from changing behaviour for
+				// ordinary inboxes: below it nothing is pruned and the file is
+				// what it always was. Above it, entries strictly below the
+				// cursor are dropped -- the cursor has passed those heights and
+				// R153 get_transfers filters on MinHeight, so they can never be
+				// re-polled and their digests can never be needed again. The
+				// boundary height is deliberately NOT pruned: the next poll asks
+				// for MinHeight=cursor INCLUSIVE, and that digest is the only
+				// thing stopping a re-delivery.
+				if len(state.Seen) > recvSeenPruneThreshold {
+					state.pruneBelow(cursor)
+				}
 				if err := SaveRecvState(statePath, state); err != nil {
 					errc <- err
 					return
