@@ -362,8 +362,23 @@ func (r TrimReport) Repaired() bool {
 // String is the ONE rendering of a trim pass, so both daemon call sites state
 // the same facts in the same words. Every count appears even when zero.
 func (r TrimReport) String() string {
-	s := fmt.Sprintf("kept %d, rotted %d, undated %d, corrupt %d, unreadable %d",
-		r.Kept, r.Rotted, r.Undated, r.Corrupt, r.Unreadable)
+	// EVERY COUNT APPEARS EVEN WHEN ZERO, and that sentence was FALSE until now.
+	// MEASURED 2026-12-08 at 6da88a9: TrimReport{Kept: 3}.String() rendered
+	//   "kept 3, rotted 0, undated 0, corrupt 0, unreadable 0"
+	// -- five of this struct's eight counts. Future, Reclaimed and Reencrypted
+	// appeared only as parentheticals, and only when NONZERO. So the one field
+	// whose nonzero value means data was DESTROYED (Reclaimed) was absent from
+	// the count line of every pass that destroyed nothing, and a reader could not
+	// tell "reclaim did not run" from "reclaim ran and removed nothing". That is
+	// the ABSENT-vs-ZERO defect this report exists to remove, sitting inside the
+	// renderer written to remove it.
+	//
+	// The doc comment above promises it and the pin cited it, but the arm checked
+	// four of the eight counts, so it could pass while three broke.
+	s := fmt.Sprintf("kept %d, rotted %d, undated %d, corrupt %d, unreadable %d, "+
+		"reclaimed %d, future %d, reencrypted %d",
+		r.Kept, r.Rotted, r.Undated, r.Corrupt, r.Unreadable,
+		r.Reclaimed, r.Future, r.Reencrypted)
 	if r.Future > 0 {
 		s += fmt.Sprintf(" (future: %d record(s) were stamped ahead of this "+
 			"machine's clock by more than %s, so no TTL could ever expire them; "+

@@ -204,8 +204,25 @@ func TestAnAlreadySealedLogStaysSilent(t *testing.T) {
 	if rep.Lost() {
 		t.Fatalf("a fully sealed, in-date log reported a loss: %s", rep)
 	}
-	if strings.Contains(rep.String(), "reencrypted") {
-		t.Fatalf("a log with no plaintext line reported a re-encryption: %q", rep.String())
+	// ASSERT THE STATED COUNT, NOT THE ABSENCE OF A WORD. This arm used to
+	// require that "reencrypted" never appear in the rendering, which held only
+	// while the count line omitted zero counts. TrimReport.String now states
+	// every count including zeros (which its own doc comment always promised), so
+	// the word is always present and its absence could no longer mean anything.
+	// "reencrypted 0" is the sharper claim: it distinguishes "nothing was
+	// re-encrypted" from "the field was never rendered".
+	//
+	// IT READS THE RENDERING, NOT THE STRUCT FIELD, on purpose. This arm is one
+	// of the guards re-run against the PINNED PRE-FIX source by
+	// TestLegacyRewriteControlFailsOnThePrefixTree, which fails the control when
+	// the arms do not compile there. `rep.Reencrypted` does not exist on the
+	// pre-fix tree, so reaching for it made the control fail BY ABSENCE instead
+	// of by value. String() exists on both trees, and it still fails by value on
+	// the old one, because the old renderer never emitted an "reencrypted 0".
+	if !strings.Contains(rep.String(), "reencrypted 0") {
+		t.Fatalf("the rendering does not state reencrypted 0, so a reader cannot "+
+			"tell zero from unmeasured, and a spurious re-encryption would be "+
+			"indistinguishable from none: %q", rep.String())
 	}
 }
 

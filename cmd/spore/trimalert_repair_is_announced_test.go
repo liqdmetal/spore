@@ -102,7 +102,32 @@ func TestTrimAlertLineKeepsLossAndRepairDistinct(t *testing.T) {
 		t.Fatalf("a destroying pass and a repairing pass render the same line: %q",
 			lostOnly)
 	}
-	if strings.Contains(lostOnly, "future") {
+	// ASSERT THE STATED COUNT, NOT THE ABSENCE OF A WORD. This arm used to
+	// require that "future" never appear in a destroying pass's line, which held
+	// only while TrimReport.String omitted zero counts. It now states every count
+	// including zeros (which its own doc comment always promised), so the word is
+	// always present and its absence could no longer mean anything. "future 0" is
+	// the sharper claim: it distinguishes "nothing was re-stamped" from "the
+	// field was never rendered".
+	//
+	// IT READS THE RENDERING, NOT THE STRUCT FIELD, on purpose: the negative
+	// control re-runs these arms against the pinned pre-fix source via -overlay
+	// and fails when they do not compile there. String() exists on both trees,
+	// and still fails by value on the old one, which never emitted "future 0".
+	//
+	// THE FIXTURE IS `lostOnly`, NOT `repairOnly()`. This arm first read
+	// `if keep := repairOnly(); keep.Future == 0 && ...`, and repairOnly()
+	// returns Future: 1 -- so the left operand was FALSE on every run, Go
+	// short-circuited, and the guard could never fire. MEASURED: with the
+	// renderer fix stashed, internal/mailbox failed and cmd/spore reported ok,
+	// which is what a vacuous arm looks like from the outside. The field under
+	// test is the DESTROYING pass's, because that is the render a reader sees
+	// when nothing was repaired and needs to be able to tell zero from unrendered.
+	if !strings.Contains(lostOnly, "future 0") {
+		t.Fatalf("the destroying pass does not state future 0, so a repair cannot "+
+			"be told from none: %q", lostOnly)
+	}
+	if strings.Contains(lostOnly, "future: ") {
 		t.Fatalf("a pass that repaired nothing claims a repair: %q", lostOnly)
 	}
 }
