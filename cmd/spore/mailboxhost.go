@@ -71,6 +71,12 @@ func mailboxHost(args []string) {
 	totpFile := fs.String("totp", "", "optional JSON file {\"alice\":\"BASE32SECRET\",...} mapping user -> TOTP secret; a user listed here must present a live code (X-Spore-Totp header) in addition to the bearer token")
 	cert := fs.String("cert", "", "TLS cert PEM (serve HTTPS when set with -key)")
 	key := fs.String("key", "", "TLS key PEM (serve HTTPS when set with -cert)")
+	allowPlaintext := fs.Bool("allow-plaintext", false,
+		"DESTRUCTIVE TO CONFIDENTIALITY: serve cleartext HTTP on a NON-loopback bind. "+
+			"By default such a bind is REFUSED without -cert/-key, because every user body "+
+			"AND every per-user bearer token would cross the wire readable. Pass this only "+
+			"when TLS terminates in front of this process (a proxy, or a trusted "+
+			"VPN/tunnel) and you accept that exposure deliberately.")
 	privacy := fs.Bool("privacy", true, "don't record senders in any user's message log (hosted-service default: the operator should not learn who talks to whom)")
 	logTTL := fs.Duration("log-ttl", mailbox.DefaultLogTTL, "decrypted-message log retention per user")
 	reclaim := fs.Bool("reclaim-unreadable", false, "DESTRUCTIVE: during log rotation, drop lines that are shaped like sealed records but will not open under the current -log-key, instead of preserving them for ever. Default off, because a rotated key looks exactly like damage and reclaiming makes those bytes unrecoverable")
@@ -97,8 +103,16 @@ func mailboxHost(args []string) {
 	}
 	// Per-user auth is enforced below (each user must have a token unless the
 	// bind is loopback). There is no single host-wide token to pre-check here.
-	if *cert == "" && !safehttp.HostIsLoopback(*listen) {
-		log.Printf("mailbox host: WARNING — serving on a non-loopback bind without TLS; set -cert/-key so user bodies and tokens are not sent in the clear")
+	// BAR 5'S LAST OPEN HALF, the multi-user surface. This used to log a warning
+	// and serve anyway. A cleartext bearer token here belongs to a NAMED user, so
+	// the exposure is per-user rather than host-wide, and a warning is not a
+	// control: the listener opens and the traffic including every token is
+	// readable. MEASURED 2026-12-08 at a8830e0: eight CheckBind /
+	// CheckUnauthenticatedBind surfaces REFUSED while this one and `mailbox run`
+	// only warned.
+	if err := safehttp.CheckPlaintextBind(*listen, *cert != "" && *key != "",
+		*allowPlaintext, "mailbox host", "-allow-plaintext"); err != nil {
+		log.Fatalf("mailbox host: %v", err)
 	}
 
 	tokens, err := loadHostTokens(*tokensFile)

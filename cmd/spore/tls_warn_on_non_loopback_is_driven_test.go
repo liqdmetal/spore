@@ -60,8 +60,14 @@ const tlsWarnChildDirEnv = "SPORE_TLSWARN_DIR"
 // the CONDITION (non-loopback) or the REMEDY (-cert/-key) fails the arm: a warn
 // that says only "WARNING" tells an operator nothing actionable.
 const (
-	runWarnPhrase  = "serving decrypted messages over plain HTTP on a non-loopback bind"
-	hostWarnPhrase = "serving on a non-loopback bind without TLS"
+	// The REFUSAL each site now emits. These were WARN phrases until bar 5's TLS
+	// half was closed; the arms below were written to fail on a fix and did, which
+	// is the point -- both carried the instruction "if the behaviour improves,
+	// repoint the arm rather than delete it".
+	refusalPhrase = "refusing to serve cleartext HTTP on"
+	// ackFlag names the deliberate-consent escape hatch. A refusal that names no
+	// remedy is the same defect as a warning that names no remedy.
+	ackFlag = "-allow-plaintext"
 )
 
 // TestTlsWarnChild is the child body. It does nothing unless the env var is set.
@@ -104,90 +110,121 @@ func runTlsWarnChild(t *testing.T, mode string) string {
 	return string(out)
 }
 
-// TestANonLoopbackMailboxWithoutCertWarnsAboutTls is the guard for the run site.
-func TestANonLoopbackMailboxWithoutCertWarnsAboutTls(t *testing.T) {
+// TestANonLoopbackMailboxWithoutCertRefusesCleartext is the guard for the run
+// site. THIS ARM ONCE PINNED A WARNING and it failed when the warning became a
+// refusal -- which is what it was written to do. A guard that pins a defect must
+// move when the defect is fixed, or it pins the defect for ever.
+func TestANonLoopbackMailboxWithoutCertRefusesCleartext(t *testing.T) {
 	out := runTlsWarnChild(t, "run-remote")
-	if !strings.Contains(out, runWarnPhrase) {
-		t.Fatalf("`mailbox run -listen 0.0.0.0:...` with no -cert printed no TLS "+
-			"warning.\nOutput was:\n%s\n"+
-			"A non-loopback bind with no certificate serves decrypted messages "+
-			"over plain HTTP, and every bearer token is sent in the clear on "+
-			"each request. Bar 5's residual names this warn as the open half; if "+
-			"the warn is gone the bar is describing a tree that no longer exists.",
-			out)
+	if !strings.Contains(out, refusalPhrase) {
+		t.Fatalf("`mailbox run -listen 0.0.0.0:...` with no -cert was NOT refused."+
+			"\nOutput was:\n%s\n"+
+			"A non-loopback bind with no certificate serves decrypted messages over "+
+			"plain HTTP, and every bearer token is sent in the clear on each "+
+			"request. Bar 5's TLS half is closed only while this refuses; if it "+
+			"warns and serves, the exposure is back.", out)
 	}
-	// The warn must name the REMEDY, not merely that something is wrong.
+	// A refusal must name the REMEDY, not merely that something is wrong.
 	if !strings.Contains(out, "-cert") || !strings.Contains(out, "-key") {
-		t.Fatalf("the TLS warning does not name -cert/-key, so an operator is "+
-			"told of an exposure with no stated remedy.\nOutput was:\n%s", out)
+		t.Fatalf("the cleartext refusal does not name -cert/-key, so an operator "+
+			"is told of an exposure with no stated remedy.\nOutput was:\n%s", out)
+	}
+	// ...and the deliberate-consent flag, or the refusal is a dead end.
+	if !strings.Contains(out, ackFlag) {
+		t.Fatalf("the cleartext refusal does not name %s, so the documented "+
+			"deployment behind a TLS-terminating proxy has no way through.\n"+
+			"Output was:\n%s", ackFlag, out)
 	}
 }
 
-// TestAMailboxOnLoopbackDoesNotWarnAboutTls is the control for the run site.
-func TestAMailboxOnLoopbackDoesNotWarnAboutTls(t *testing.T) {
+// TestAMailboxOnLoopbackIsNotRefused is the control for the run site.
+func TestAMailboxOnLoopbackIsNotRefused(t *testing.T) {
 	out := runTlsWarnChild(t, "run-loopback")
-	if strings.Contains(out, runWarnPhrase) {
-		t.Fatalf("`mailbox run -listen 127.0.0.1:...` warned about plain HTTP on a "+
-			"non-loopback bind.\nOutput was:\n%s\n"+
-			"A warning printed unconditionally would satisfy the guard above "+
-			"while training every operator to ignore it.", out)
+	if strings.Contains(out, refusalPhrase) {
+		t.Fatalf("`mailbox run -listen 127.0.0.1:...` was refused as cleartext."+
+			"\nOutput was:\n%s\n"+
+			"A refusal that fires on loopback too would satisfy the guard above "+
+			"while making the default deployment impossible -- and an operator who "+
+			"hits it on the SAFE path learns to pass %s always, which is how an "+
+			"acknowledgement flag becomes noise.", out, ackFlag)
 	}
 }
 
-// TestANonLoopbackMailboxHostWithoutCertWarnsAboutTls covers the second site.
-func TestANonLoopbackMailboxHostWithoutCertWarnsAboutTls(t *testing.T) {
+// TestANonLoopbackMailboxHostWithoutCertRefusesCleartext covers the second site.
+func TestANonLoopbackMailboxHostWithoutCertRefusesCleartext(t *testing.T) {
 	out := runTlsWarnChild(t, "host-remote")
-	if !strings.Contains(out, hostWarnPhrase) {
-		t.Fatalf("`mailbox host -listen 0.0.0.0:...` with no -cert printed no TLS "+
-			"warning.\nOutput was:\n%s\n"+
-			"This is the multi-user surface, where a cleartext bearer token "+
-			"belongs to a NAMED user, so the exposure is per-user rather than "+
-			"host-wide.", out)
+	if !strings.Contains(out, refusalPhrase) {
+		t.Fatalf("`mailbox host -listen 0.0.0.0:...` with no -cert was NOT refused."+
+			"\nOutput was:\n%s\n"+
+			"This is the multi-user surface, where a cleartext bearer token belongs "+
+			"to a NAMED user, so the exposure is per-user rather than host-wide.", out)
 	}
 	if !strings.Contains(out, "-cert") || !strings.Contains(out, "-key") {
-		t.Fatalf("the mailbox host TLS warning does not name -cert/-key.\n"+
+		t.Fatalf("the mailbox host cleartext refusal does not name -cert/-key.\n"+
 			"Output was:\n%s", out)
 	}
+	if !strings.Contains(out, ackFlag) {
+		t.Fatalf("the mailbox host refusal does not name %s.\nOutput was:\n%s",
+			ackFlag, out)
+	}
 }
 
-// TestControlTheRunWarnWasAddedNotMerelyPresent is the SOURCE-LEVEL negative
-// control: the pre-warn blob must lack the text the arm above requires.
+// TestControlTheRefusalReplacedAWarning is the SOURCE-LEVEL negative control.
 //
-// It cannot catch a warn that compiles and never fires -- the behavioural arms
-// above do that. What it proves is the narrower thing worth proving: this
-// sentence was ADDED in a commit, so the guard is aimed at a change rather than
-// at something that was always there.
-func TestControlTheRunWarnWasAddedNotMerelyPresent(t *testing.T) {
-	// The parent of 79fb246 ("fix: P0 hardening + sender authentication"), the
-	// commit that introduced the warning. A LITERAL sha, never HEAD~n: the
-	// history between here and there is not this test's business.
-	const preWarnBlob = "8e42819b49d772f9a87e8bee44397f2c1bd2f61a"
+// It pins the CHANGE, not merely a fact: the blob that shipped immediately before
+// this commit carried the WARNING and no refusal, and the shipping source carries
+// the refusal and no warning. That is what makes the arms above load-bearing --
+// they are aimed at a change that happened, not at something always true.
+//
+// It cannot catch a refusal that compiles and never fires; the behavioural arms
+// above do that by driving both commands in a child process.
+func TestControlTheRefusalReplacedAWarning(t *testing.T) {
+	// A LITERAL sha, never HEAD~n: history between here and there is not this
+	// test's business.
+	const preRefusalBlob = "ae06cf0510732e82f15ee1cd105d4cf0c3c0ab9c"
+	const warnPhrase = "serving decrypted messages over plain HTTP on a non-loopback bind"
 
-	out, err := exec.Command("git", "-C", repoRoot(t), "cat-file", "blob",
-		preWarnBlob).Output()
+	before, err := exec.Command("git", "-C", repoRoot(t), "cat-file", "blob",
+		preRefusalBlob).Output()
 	if err != nil {
-		t.Fatalf("read the pinned pre-warn blob %s: %v", preWarnBlob, err)
+		t.Fatalf("read the pinned pre-refusal blob %s: %v", preRefusalBlob, err)
 	}
-	if strings.Contains(string(out), runWarnPhrase) {
-		t.Fatalf("the pinned pre-warn source ALREADY carries the TLS warning, so " +
-			"it is not the tree this guard was written about and the arms above " +
-			"measure something that was always there")
+	if !strings.Contains(string(before), warnPhrase) {
+		t.Fatalf("the pinned pre-refusal source does NOT carry the warning, so it " +
+			"is not the tree this change was made against and the arms above are " +
+			"measuring something else")
+	}
+	if strings.Contains(string(before), refusalPhrase) {
+		t.Fatalf("the pinned pre-refusal source ALREADY refuses, so the refusal " +
+			"was always there and this commit changed nothing")
 	}
 
-	now, err := os.ReadFile(repoRoot(t) + "/cmd/spore/mailboxcmd.go")
+	// THE PHRASE LIVES IN THE GATE, NOT THE CALL SITE. My first version read
+	// mailboxcmd.go and failed with "the SHIPPING source has no cleartext
+	// refusal" -- because the refusal string is emitted by
+	// safehttp.CheckPlaintextBind and the call site only passes arguments. That
+	// was my control reading the wrong file, not the fix being absent.
+	now, err := os.ReadFile(repoRoot(t) + "/internal/safehttp/safehttp.go")
 	if err != nil {
 		t.Fatalf("read mailboxcmd.go: %v", err)
 	}
-	if !strings.Contains(string(now), runWarnPhrase) {
-		t.Fatalf("the SHIPPING source has no TLS warning; the guard above is " +
-			"asserting a warn that is not there")
+	if !strings.Contains(string(now), refusalPhrase) {
+		t.Fatalf("the SHIPPING source has no cleartext refusal; the guard above is " +
+			"asserting a refusal that is not there")
+	}
+	callSite, err := os.ReadFile(repoRoot(t) + "/cmd/spore/mailboxcmd.go")
+	if err != nil {
+		t.Fatalf("read mailboxcmd.go: %v", err)
+	}
+	if strings.Contains(string(callSite), warnPhrase) {
+		t.Fatalf("the SHIPPING source still carries the old warning, so the " +
+			"refusal may not be reached")
 	}
 
-	// RECORDED, NOT ASSERTED: mailboxhost.go was created in 12711e6 carrying its
-	// warn, so there is no pre-warn version of that file and no negative control
-	// is possible for the second site. Say so where the next reader will look,
-	// rather than let the asymmetry look like an oversight.
-	t.Logf("mailboxhost.go has no pre-warn version: it was created by 12711e6 with " +
-		"the warning already present, so only the run site above has a negative " +
-		"control. The behavioural arms cover both sites.")
+	// RECORDED, NOT ASSERTED: mailboxhost.go was created carrying its warning, so
+	// its pre-refusal blob is read the same way; the asymmetry the older control
+	// recorded no longer applies because both files now REFUSE and both had a
+	// warning before.
+	t.Logf("both mailbox surfaces moved from WARN to REFUSE in this commit; the " +
+		"behavioural arms cover both, and this control covers the run site by value.")
 }

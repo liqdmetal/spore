@@ -341,6 +341,12 @@ func mailboxRun(args []string) {
 		"enforcement instead of attribution. A malformed pin is fatal rather than silently unenforced.")
 	cert := fs.String("cert", "", "TLS cert PEM path (serve HTTPS when set with -key)")
 	key := fs.String("key", "", "TLS key PEM path (serve HTTPS when set with -cert)")
+	allowPlaintext := fs.Bool("allow-plaintext", false,
+		"DESTRUCTIVE TO CONFIDENTIALITY: serve cleartext HTTP on a NON-loopback bind. "+
+			"By default such a bind is REFUSED without -cert/-key, because every request "+
+			"— including the bearer token that authorizes it — crosses the wire readable. "+
+			"Pass this only when TLS terminates in front of this process (a proxy, or a "+
+			"trusted VPN/tunnel) and you accept that exposure deliberately.")
 	token := fs.String("token", "", "shared secret; require `Authorization: Bearer <token>` on every HTTP route")
 	addChainFlags(fs)
 	_ = fs.Parse(args)
@@ -357,8 +363,15 @@ func mailboxRun(args []string) {
 		fmt.Fprintln(os.Stderr, "mailbox run:", err)
 		os.Exit(2)
 	}
-	if *cert == "" && !safehttp.HostIsLoopback(*listen) {
-		log.Printf("mailbox: WARNING — serving decrypted messages over plain HTTP on a non-loopback bind; set -cert/-key for TLS")
+	// BAR 5'S LAST OPEN HALF. This used to log a warning and serve anyway, while
+	// every other non-loopback bind guard in this tree refuses. A warning is not a
+	// control: the listener opens and the traffic is readable. MEASURED 2026-12-08
+	// at a8830e0, the two mailbox surfaces warned while eight CheckBind /
+	// CheckUnauthenticatedBind surfaces refused.
+	if err := safehttp.CheckPlaintextBind(*listen, *cert != "" && *key != "",
+		*allowPlaintext, "mailbox run", "-allow-plaintext"); err != nil {
+		fmt.Fprintln(os.Stderr, "mailbox run:", err)
+		os.Exit(2)
 	}
 	m, err := mailbox.Open(*dir, nil)
 	check(err)

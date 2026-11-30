@@ -80,7 +80,16 @@ const boolCensusPinnedTrueDefaults = 3
 // missed it silently and, worse, would keep missing the next one -- so this
 // census matches ANY `<expr>.Bool(...)` call and lets the name check decide.
 // The count is therefore 56 `fs.Bool` + 1 `flg.Bool`.
-const boolCensusPinnedSites = 57
+// MEASURED 2026-12-08 at a8830e0: 59, up from 57 by TWO. Both additions are the
+// same flag on the same two surfaces, `-allow-plaintext`, and both default to
+// FALSE -- so boolCensusPinnedTrueDefaults is unchanged at 3 and the default-on
+// population is untouched. They are registered because bar 5's TLS half was
+// closed: a non-loopback bind with no -cert is now REFUSED rather than warned
+// about, and a refusal with no stated way through would outlaw the documented
+// "TLS terminates in front of this process" deployment. The flag is that way
+// through, and its own help text calls itself destructive to confidentiality so
+// an operator meets the cost at the moment they are asked.
+const boolCensusPinnedSites = 59
 
 // justifiedTrueDefaults names every bool that is ON unless the user says
 // otherwise, with the reason its ON state is the safe one.
@@ -97,8 +106,8 @@ var justifiedTrueDefaults = map[string]string{
 type boolSite struct {
 	pos     string // file:line
 	name    string
-	on      bool   // the literal default, when it is a literal
-	literal bool   // false when the default is an expression
+	on      bool // the literal default, when it is a literal
+	literal bool // false when the default is an expression
 }
 
 // scanBoolDefaults returns every `fs.Bool("<name>", <default>, ...)` in src, in

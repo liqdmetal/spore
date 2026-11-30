@@ -151,6 +151,60 @@ func CheckUnauthenticatedBind(addr string, acknowledged bool, surface, ackFlag, 
 	)
 }
 
+// CheckPlaintextBind refuses to serve cleartext HTTP on a non-loopback bind
+// unless the operator acknowledges it explicitly.
+//
+// BAR 5'S LAST OPEN HALF. MEASURED 2026-12-08: every non-loopback bind guard in
+// this tree REFUSES on an unsafe condition -- CheckBind demands a token,
+// CheckUnauthenticatedBind demands an acknowledgement flag -- but the two
+// mailbox surfaces that can serve user bodies emitted a WARNING and then served
+// anyway. A warning is not a control: the process starts, the listener opens,
+// and every request crosses the wire readable.
+//
+// That matters PRECISELY BECAUSE the token gate works. A bearer token is sent on
+// every request; over plaintext HTTP it is sent in the clear, so an on-path
+// observer reads the credential and then every message it protects. The two
+// halves of bar 5 are not independent: closing the token gate on a plaintext
+// transport moves the exposure rather than removing it.
+//
+// WHY AN ACKNOWLEDGEMENT FLAG AND NOT AN OUTRIGHT REFUSAL. A non-loopback bind
+// behind a TLS-terminating proxy or a trusted VPN/tunnel is a legitimate
+// deployment, and both PEER_SETUP and CARRIER_MATRIX document one. Per this
+// repo's rule an argued restriction that outlaws a documented workflow is not an
+// improvement. So the gate is explicit consent plus a stated limit, matching
+// CheckUnauthenticatedBind: refuse by default, name the flag and what is being
+// accepted at the moment the operator is asked.
+//
+// `tlsConfigured` is passed rather than derived so a caller that sets only one of
+// -cert/-key is not silently treated as "TLS on"; those call sites already make a
+// half-configured pair fatal, and this function must not paper over a bug there.
+func CheckPlaintextBind(addr string, tlsConfigured, acknowledged bool,
+	surface, ackFlag string) error {
+	// An empty address is not a bind: the caller is saying "do not start this
+	// listener". Same distinction CheckUnauthenticatedBind draws, for the same
+	// reason -- `:0` and `0.0.0.0:0` DO bind and are refused below.
+	if strings.TrimSpace(addr) == "" {
+		return nil
+	}
+	if HostIsLoopback(addr) {
+		return nil
+	}
+	if tlsConfigured {
+		return nil
+	}
+	if acknowledged {
+		return nil
+	}
+	return fmt.Errorf(
+		"%s: refusing to serve cleartext HTTP on %s — this bind is reachable by "+
+			"anyone on that network and every request, including the bearer token "+
+			"that authorizes it, crosses the wire readable. Pass -cert/-key to serve "+
+			"TLS, keep the bind on 127.0.0.1 and reach it over a trusted VPN/tunnel, "+
+			"or pass %s to accept that exposure deliberately",
+		surface, addr, ackFlag,
+	)
+}
+
 // RequireBearer wraps h so every request must present the shared secret as
 // `Authorization: Bearer <token>`. CheckBind decides whether a token is
 // REQUIRED; this decides what happens once one is configured, so a surface that
