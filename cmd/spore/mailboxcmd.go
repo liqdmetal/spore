@@ -605,6 +605,22 @@ func mailboxList(args []string) {
 	// armed?" is a question about this directory that survives restarts and
 	// is exactly what the operator came here to check.
 	reportArmState(*dir)
+	// REFUSALS ARE STATED BEFORE THE INBOX, AND BEFORE THE CORRUPTION
+	// BRANCH IN PARTICULAR.
+	//
+	// MEASURED 2026-12-09: a mailbox dir holding a durable refusals.json of
+	// {"sender_not_pinned":3} AND two unopenable log lines printed only
+	//   "no readable messages, but 2 log line(s) could not be decrypted or
+	//    parsed and were skipped"
+	// and said nothing about the three dropped payloads. The corrupt branch
+	// returned before this call, so a mailbox that had refused mail AND could
+	// not read its log reported only the second fact. Both are true and their
+	// remedies are opposite: a refusal is ENFORCEMENT (pin that signer if you
+	// trust it, or ignore it -- it was never yours), while a corrupt line is a
+	// key or partial-write problem. Letting the louder one swallow the other is
+	// the same ABSENT != ZERO collapse one layer down, and this file already
+	// states that rule for each fact on its own.
+	reportRefusals(m)
 	if len(msgs) == 0 {
 		// AN EMPTY INBOX IS NOT THE SAME FACT AS A LOG WE COULD NOT READ.
 		// `List()` tolerates corruption by SKIPPING every undecryptable line
@@ -623,11 +639,9 @@ func mailboxList(args []string) {
 				"mailbox key produces this, and so does a partial write)")
 			return
 		}
-		reportRefusals(m)
 		fmt.Println("no messages")
 		return
 	}
-	reportRefusals(m)
 	fmt.Printf("%-3s %-5s %-18s %-10s %-18s %6s  %s\n", "#", "kind", "received(utc)", "topo", "cid/txid", "bytes", "preview")
 	for i, msg := range msgs {
 		id := msg.CID
