@@ -1430,7 +1430,7 @@ func secureRecvCodec(fs *flag.FlagSet, chainType string) whisper.Codec {
 	// reader stays the SAME shape as mailboxCodec's: one reader for the flag,
 	// one place that decides what a malformed pin means (fatal, never a shrug,
 	// because an unarmed list still accepts any valid signature).
-	armPins(sc, pinsFromFlags(fs), "msg recv", "")
+	armPins(sc, pinsFromFlags(fs), "msg recv", pinSourcesFor(fs, ""))
 	return sc
 }
 

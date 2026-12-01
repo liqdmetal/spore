@@ -97,7 +97,7 @@ func (r pinRig) decodes(t *testing.T, register func(*flag.FlagSet)) bool {
 	fs := flag.NewFlagSet("mailbox run", flag.ContinueOnError)
 	fs.String("chain", "evm", "chain backend")
 	register(fs)
-	codec := mailboxCodec(fs, r.mailbox)
+	codec := mailboxCodec(fs, r.mailbox, "mailbox")
 	sc, ok := codec.(*secure.Codec)
 	if !ok {
 		t.Fatalf("mailboxCodec returned %T, want *secure.Codec on a public chain", codec)
@@ -150,7 +150,7 @@ func TestMailboxWarnsThatAPinCannotBeEnforcedOnDero(t *testing.T) {
 	if err := fs.Set("pin", r.hexOther); err != nil {
 		t.Fatal(err)
 	}
-	_ = mailboxCodec(fs, r.mailbox)
+	_ = mailboxCodec(fs, r.mailbox, "mailbox")
 
 	out := buf.String()
 	if !strings.Contains(out, "IGNORED") {

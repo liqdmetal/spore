@@ -122,7 +122,7 @@ func TestHostedMailboxMalformedPinFileIsFatal(t *testing.T) {
 		}
 		fs := flag.NewFlagSet("mailbox host", flag.ContinueOnError)
 		fs.String("chain", "evm", "chain backend")
-		_ = mailboxCodec(fs, m)
+		_ = mailboxCodec(fs, m, "mailbox")
 		os.Exit(0) // reached only if the malformed allowlist was silently ignored
 	}
 

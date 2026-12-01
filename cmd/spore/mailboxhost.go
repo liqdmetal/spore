@@ -229,7 +229,7 @@ func mailboxHost(args []string) {
 	}()
 	for _, b := range boxes {
 		b := b
-		codec := mailboxCodec(fs, b.mb)
+		codec := mailboxCodec(fs, b.mb, "mailbox host")
 		fetch := b.mb.LocalFetch
 		errc := make(chan error, 64)
 		hub.Subscribe(ctx, b.mb, codec, fetch, func(msg mailbox.Message) {

@@ -31,6 +31,7 @@ package main
 
 import (
 	"bytes"
+	"flag"
 	"log"
 	"strings"
 	"testing"
@@ -46,7 +47,7 @@ import (
 // panics before any assertion can run. That panic happened on the first run of
 // this pin and is exactly why the helper exists rather than each arm building
 // its own.
-func armPinsLog(t *testing.T, pins []string, where, pinFile string) string {
+func armPinsLog(t *testing.T, pins []string, where string, src pinSources) string {
 	t.Helper()
 	sc, err := secure.NewRecvCodec(whisper.CanonicalCodec{}, bytes.Repeat([]byte{0x11}, 32))
 	if err != nil {
@@ -56,8 +57,43 @@ func armPinsLog(t *testing.T, pins []string, where, pinFile string) string {
 	prev := log.Writer()
 	log.SetOutput(&buf)
 	t.Cleanup(func() { log.SetOutput(prev) })
-	armPins(sc, pins, where, pinFile)
+	armPins(sc, pins, where, src)
 	return buf.String()
+}
+
+// pinFlagSet builds a FlagSet that registers -pin, which is what `mailbox run`
+// and `msg recv` both actually do. The descriptor is then DERIVED from the
+// FlagSet by the shipping pinSourcesFor, so "does this path take -pin" is read
+// from the code rather than asserted by the test.
+func pinFlagSet(t *testing.T) *flag.FlagSet {
+	t.Helper()
+	fs := flag.NewFlagSet("probe-with-pin", flag.ContinueOnError)
+	var pins repeatedPins
+	fs.Var(&pins, "pin", "pin a sender key")
+	return fs
+}
+
+// pinFlagSetNoPin builds the FlagSet `mailbox host` really has: MEASURED by
+// driving the built binary, `spore mailbox host -pin 00ff` exits with "flag
+// provided but not defined: -pin" and prints a flag list with no -pin in it.
+func pinFlagSetNoPin(t *testing.T) *flag.FlagSet {
+	t.Helper()
+	return flag.NewFlagSet("probe-host-no-pin", flag.ContinueOnError)
+}
+
+// preFixCause is the SHIPPING cause computation as it stood at 69b8bd5, copied
+// BY VALUE so this control cannot be satisfied by the fixed tree.
+//
+// It exists because the fixed code cannot be stashed to run as a control: the
+// armPins signature itself changed, so reverting the source makes this file
+// fail to COMPILE rather than fail an assertion, and a non-compiling control
+// proves nothing.
+func preFixCause(pinFile string) string {
+	cause := "no -pin and no " + pinFile
+	if pinFile == "" {
+		cause = "no -pin, and this path reads no pins file"
+	}
+	return cause
 }
 
 // TestTheUnpinnedWarningNamesOnlyTheSourceItReads is the guard. It FAILS on the
@@ -65,7 +101,7 @@ func armPinsLog(t *testing.T, pins []string, where, pinFile string) string {
 func TestTheUnpinnedWarningNamesOnlyTheSourceItReads(t *testing.T) {
 	// ARM 1: the mailbox path really does read pins.json, so naming it is
 	// correct and must survive.
-	mailboxLog := armPinsLog(t, nil, "mailbox", mailboxPinsFile)
+	mailboxLog := armPinsLog(t, nil, "mailbox", pinSourcesFor(pinFlagSet(t), mailboxPinsFile))
 	if !strings.Contains(mailboxLog, "NOT ARMED") {
 		t.Fatalf("mailbox: the unpinned default no longer names itself: %q", mailboxLog)
 	}
@@ -77,7 +113,7 @@ func TestTheUnpinnedWarningNamesOnlyTheSourceItReads(t *testing.T) {
 
 	// ARM 2: the msg recv path reads no pins file, so naming one is a false
 	// statement about the code — and the one the operator would act on.
-	recvLog := armPinsLog(t, nil, "msg recv", "")
+	recvLog := armPinsLog(t, nil, "msg recv", pinSourcesFor(pinFlagSet(t), ""))
 	if !strings.Contains(recvLog, "NOT ARMED") {
 		t.Fatalf("msg recv: the unpinned default no longer names itself: %q", recvLog)
 	}
@@ -89,6 +125,42 @@ func TestTheUnpinnedWarningNamesOnlyTheSourceItReads(t *testing.T) {
 	if !strings.Contains(recvLog, "no -pin") {
 		t.Errorf("msg recv: dropping the file name dropped the one cause that IS "+
 			"true here; the warning must still name -pin. log=%q", recvLog)
+	}
+
+	// ARM 2b: `mailbox host` registers NO -pin flag, yet it shares armPins
+	// with `run`, so before this fix it told the operator "no -pin and no
+	// pins.json" and offered a flag that command REFUSES to parse. MEASURED
+	// 2026-12-01 by driving the built binary: `mailbox host -pin 00ff` exits
+	// with "flag provided but not defined: -pin".
+	hostLog := armPinsLog(t, nil, "mailbox host", pinSourcesFor(pinFlagSetNoPin(t), mailboxPinsFile))
+	if !strings.Contains(hostLog, "NOT ARMED") {
+		t.Fatalf("mailbox host: the unpinned default no longer names itself: %q", hostLog)
+	}
+	if strings.Contains(hostLog, "no -pin and no") {
+		t.Errorf("mailbox host: the warning offers -pin as a missing source, but this "+
+			"command registers no -pin flag at all (measured: `mailbox host -pin 00ff` "+
+			"exits `flag provided but not defined: -pin`), so the named remedy cannot be "+
+			"carried out. log=%q", hostLog)
+	}
+	if !strings.Contains(hostLog, mailboxPinsFile) {
+		t.Errorf("mailbox host: dropping the flag name must not drop the file this path "+
+			"DOES read (%s), or the operator has no remaining way to arm pinning. log=%q",
+			mailboxPinsFile, hostLog)
+	}
+	if !strings.Contains(hostLog, "registers no -pin flag") {
+		t.Errorf("mailbox host: the warning must say the flag is absent rather than merely "+
+			"omit it, or the operator reads the gap as their own oversight. log=%q", hostLog)
+	}
+
+	// ARM 2c: BY-VALUE CONTROL. The pre-fix cause(), copied from 69b8bd5,
+	// must reproduce exactly the sentence this arm now rejects. If it does
+	// not, the arm above is not measuring the defect it names.
+	if preFix := preFixCause(mailboxPinsFile); !strings.Contains(preFix, "no -pin and no") {
+		t.Fatalf("control: the pre-fix cause no longer produces the rejected sentence "+
+			"(%q), so arm 2b is not measuring the defect it names", preFix)
+	}
+	if strings.Contains(hostLog, preFixCause(mailboxPinsFile)) {
+		t.Errorf("mailbox host still emits the pre-fix sentence verbatim: %q", hostLog)
 	}
 
 	// ARM 3: the two call sites must not be able to print the same sentence.
@@ -120,7 +192,7 @@ func TestArmPinsArmedPathsAreUnchanged(t *testing.T) {
 		{"mailbox", mailboxPinsFile},
 		{"msg recv", ""},
 	} {
-		out := armPinsLog(t, []string{pin}, c.name, c.pinFile)
+		out := armPinsLog(t, []string{pin}, c.name, pinSourcesFor(pinFlagSet(t), c.pinFile))
 		if !strings.Contains(out, "ARMED") || strings.Contains(out, "NOT ARMED") {
 			t.Errorf("%s: an armed pin must announce ARMED and only ARMED. log=%q",
 				c.name, out)

@@ -241,13 +241,14 @@ func parsePinFile(path string, raw []byte) ([]string, error) {
 }
 
 // mailboxKeyPath is where mailbox.Open persists the long-term scalar.
-func mailboxCodec(fs *flag.FlagSet, m *mailbox.Mailbox) whisper.Codec {
+func mailboxCodec(fs *flag.FlagSet, m *mailbox.Mailbox, where string) whisper.Codec {
 	base := whisper.Codec(whisper.CanonicalCodec{})
 	chainType := fs.Lookup("chain").Value.String()
 	// One allowlist, two sources: the operator's -pin flags and the
 	// mailbox's own pins.json. Both feed the SAME slice so the dero
 	// warning below covers whichever armed it.
 	pins := append(pinsFromFlags(fs), pinsFromFile(m.Dir())...)
+	src := pinSourcesFor(fs, mailboxPinsFile)
 	if strings.EqualFold(chainType, "dero") {
 		// DERO encrypts the whisper payload to the wallet natively, so there is
 		// no envelope and therefore no sender SIGNATURE to pin against. Saying
@@ -255,9 +256,9 @@ func mailboxCodec(fs *flag.FlagSet, m *mailbox.Mailbox) whisper.Codec {
 		// operator believing a trust anchor was armed when nothing can enforce
 		// it, which is the same defect as an unread halt flag.
 		if len(pins) > 0 {
-			log.Printf("mailbox: WARNING — %d -pin value(s) IGNORED on chain dero: "+
+			log.Printf("%s: WARNING — %d pinned key(s) IGNORED on chain dero (from %s): "+
 				"DERO whisper payloads carry no envelope signer, so no pinned key can "+
-				"be enforced on this chain", len(pins))
+				"be enforced on this chain", where, len(pins), src.sourceName())
 		}
 		return whisper.DeroCodec{}
 	}
@@ -266,7 +267,7 @@ func mailboxCodec(fs *flag.FlagSet, m *mailbox.Mailbox) whisper.Codec {
 	// the body. Plaintext (unwrapped) canonical pointers still pass through.
 	sc, err := secure.NewRecvCodec(base, m.Key())
 	check(err)
-	armPins(sc, pins, "mailbox", mailboxPinsFile)
+	armPins(sc, pins, where, pinSourcesFor(fs, mailboxPinsFile))
 	return sc
 }
 
@@ -287,7 +288,71 @@ func mailboxCodec(fs *flag.FlagSet, m *mailbox.Mailbox) whisper.Codec {
 // documented unpinned mode while the operator believes they pinned a contact —
 // every "from X" display then honest-looking and unenforced. Refusing to start
 // is the only safe reading, which is what the codec's own comment asks for.
-func armPins(sc *secure.Codec, pins []string, where, pinFile string) {
+// pinSources names the allowlists a call site can ACTUALLY read.
+//
+// WHY TWO FIELDS AND NOT ONE STRING. There are two independent sources -- the
+// operator's -pin flags and a per-mailbox pins.json -- and the three call sites
+// do not share them:
+//
+//	mailbox run   -pin flag YES, pins.json YES
+//	mailbox host  -pin flag NO,  pins.json YES
+//	msg recv      -pin flag YES, pins.json NO
+//
+// The host case became reachable once host started arming from pins.json, and a
+// single pinFile argument cannot express "no flag". MEASURED 2026-12-01 by
+// driving the built binary: `mailbox host -pin 00ff` exits with "flag provided
+// but not defined: -pin" and prints the full host flag list, which registers no
+// -pin at all. So the host's disarmed sentence told the operator "no -pin and no
+// pins.json" and offered a flag that command rejects -- the same
+// one-sentence-two-causes defect the pinFile argument was added to fix for
+// msg recv, arriving from the other side.
+//
+// flags is derived from the FlagSet at the call site rather than passed as a
+// literal, so it measures the tree: register -pin on host later and the sentence
+// corrects itself without an edit here.
+type pinSources struct {
+	flags bool   // this path registers a -pin flag it reads
+	file  string // pins file this path reads, "" for none
+}
+
+// pinSourcesFor derives the descriptor from the FlagSet the command actually
+// parsed, so "does this path take -pin" is read from the code, never asserted.
+func pinSourcesFor(fs *flag.FlagSet, pinFile string) pinSources {
+	return pinSources{flags: fs != nil && fs.Lookup("pin") != nil, file: pinFile}
+}
+
+// sourceName says where this path's keys come from, so a message about keys it
+// cannot supply is never written for a command that has no way to supply them.
+func (s pinSources) sourceName() string {
+	switch {
+	case s.flags && s.file != "":
+		return "-pin and " + s.file
+	case s.flags:
+		return "-pin"
+	case s.file != "":
+		return s.file + " (this command registers no -pin flag)"
+	default:
+		return "none"
+	}
+}
+
+// cause names only what this path can read, and names the remedy for THAT gap.
+func (s pinSources) cause() string {
+	switch {
+	case s.flags && s.file != "":
+		return "no -pin and no " + s.file
+	case s.flags:
+		return "no -pin, and this path reads no pins file"
+	case s.file != "":
+		// Naming -pin here would name a flag this command refuses to parse.
+		return "no keys in " + s.file +
+			", and this command registers no -pin flag at all"
+	default:
+		return "no pin source on this path"
+	}
+}
+
+func armPins(sc *secure.Codec, pins []string, where string, src pinSources) {
 	for _, pin := range pins {
 		if err := sc.Pin([]byte(pin)); err != nil {
 			check(fmt.Errorf("%s: -pin %q is not a usable sender key: %w", where, pin, err))
@@ -334,10 +399,7 @@ func armPins(sc *secure.Codec, pins []string, where, pinFile string) {
 	//
 	// "Your file is missing" and "this command takes no file" have opposite
 	// remedies, so they must not be one sentence.
-	cause := "no -pin and no " + pinFile
-	if pinFile == "" {
-		cause = "no -pin, and this path reads no pins file"
-	}
+	cause := src.cause()
 	log.Printf("%s: sender pinning NOT ARMED — %s, so "+
 		"any validly-signed envelope decodes and its signer is only ATTRIBUTED; "+
 		"pin a contact's sig key to refuse mail signed by anyone else", where, cause)
@@ -410,7 +472,7 @@ func mailboxRun(args []string) {
 	log.Printf("mailbox: message log is ENCRYPTED; retention %s", mailbox.RetentionText(*logTTL))
 
 	c := msgBackend(fs) // build the named chain.Chain backend
-	codec := mailboxCodec(fs, m)
+	codec := mailboxCodec(fs, m, "mailbox")
 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
