@@ -104,6 +104,26 @@ type repeatedPins []string
 func (p *repeatedPins) String() string { return strings.Join(*p, ",") }
 
 func (p *repeatedPins) Set(v string) error {
+	// A RAW 32-BYTE KEY IS BINARY, NOT TEXT, AND MUST NOT BE TRIMMED.
+	//
+	// This is the rule canonicalPin states one layer down, and it has to hold
+	// here too because this runs FIRST. canonicalPin's raw-byte check can only
+	// protect a key that still has all 32 bytes when it arrives; bytes.TrimSpace
+	// strips leading and trailing whitespace BYTE VALUES, and an Ed25519 public
+	// key is 32 arbitrary bytes. A key whose first or last byte is 0x09-0x0d,
+	// 0x20, or (as UTF-8) 0x85/0xa0 was therefore shortened to 30 or 31 bytes
+	// and then refused -- and armPins treats that refusal as FATAL, so the
+	// operator who pasted a real key was told it was "not a usable sender key"
+	// with nothing naming the trimmer. That is the same defect canonicalPin
+	// records, on the same bytes, one layer earlier.
+	//
+	// Length is checked BEFORE any trimming, exactly as canonicalPin does. A
+	// 32-byte value cannot be a hex pin (hex is 64 characters), so treating it
+	// as one opaque key never reinterprets a legitimate text argument.
+	if len(v) == senderSigPubBytes {
+		*p = append(*p, v)
+		return nil
+	}
 	for _, part := range strings.Split(v, ",") {
 		if part = strings.TrimSpace(part); part != "" {
 			*p = append(*p, part)
@@ -123,7 +143,15 @@ func pinsFromFlags(fs *flag.FlagSet) []string {
 	if f == nil || f.Value == nil {
 		return nil
 	}
-	raw := strings.TrimSpace(f.Value.String())
+	raw := f.Value.String()
+	// THE SAME RAW-KEY RULE AS repeatedPins.Set, because this reader runs on a
+	// value that may never have passed through that Set: a plain string flag
+	// under the same name, or a Set that stored the key verbatim. Trimming here
+	// would re-damage the key after Set had preserved it.
+	if len(raw) == senderSigPubBytes {
+		return []string{raw}
+	}
+	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return nil
 	}
