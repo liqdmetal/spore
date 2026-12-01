@@ -260,10 +260,119 @@ func xmrDecisionIsStated(t *testing.T) bool {
 	return false
 }
 
+// metricsHandlersInSpore lists the non-test .go files in cmd/spore that register
+// a `/metrics` handler.
+//
+// SCOPE IS THE WHOLE POINT. The roadmap's claim is PACKAGE-scoped — "zero
+// `/metrics` handlers in `cmd/spore`" — so the predicate must read the package.
+// MEASURED 2026-12-08 at 55809e4: the predicate read main.go ALONE, and a real
+// `mux.HandleFunc("/metrics", ...)` in a new cmd/spore/metrics.go built clean
+// (rc=0) while every arm of this census still passed. A handler in a second
+// file is exactly how the endpoint would ship, so a main.go-only read bounds a
+// narrower claim than the sentence makes and cannot see the work it exists to
+// notice.
+func metricsHandlersInSpore(t *testing.T, root string) []string {
+	t.Helper()
+	dir := filepath.Join(root, "cmd", "spore")
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("read %s: %v", dir, err)
+	}
+	var hits []string
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".go") ||
+			strings.HasSuffix(e.Name(), "_test.go") {
+			continue
+		}
+		b, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		if err != nil {
+			continue
+		}
+		if strings.Contains(string(b), `"/metrics"`) {
+			hits = append(hits, e.Name())
+		}
+	}
+	return hits
+}
+
+func metricsAreShipped(t *testing.T) bool {
+	t.Helper()
+	return len(metricsHandlersInSpore(t, filepath.Dir(roadmapPath(t)))) > 0
+}
+
 func metricsIsOpen(t *testing.T) bool {
 	t.Helper()
-	return !strings.Contains(readRepoFile(t, filepath.Join("cmd", "spore", "main.go")),
-		"/metrics")
+	return !metricsAreShipped(t)
+}
+
+// proxyFilesWithSupport lists the non-test .go files carrying Tor/proxy client
+// support. The roadmap's claim is REPO-scoped — "zero `socks5` or `x/net/proxy`
+// files" — so this walks the repo, not one package.
+func proxyFilesWithSupport(t *testing.T, root string) []string {
+	t.Helper()
+	var hits []string
+	err := filepath.Walk(root, func(p string, info os.FileInfo, err error) error {
+		if err != nil {
+			return nil
+		}
+		if info.IsDir() {
+			switch info.Name() {
+			case ".git", "target", "vendor", "node_modules":
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") {
+			return nil
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return nil
+		}
+		s := string(b)
+		if !strings.Contains(s, "socks5") && !strings.Contains(s, "x/net/proxy") {
+			return nil
+		}
+		rel, rerr := filepath.Rel(root, p)
+		if rerr != nil {
+			rel = p
+		}
+		hits = append(hits, rel)
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk: %v", err)
+	}
+	return hits
+}
+
+func torProxyIsShipped(t *testing.T) bool {
+	t.Helper()
+	return len(proxyFilesWithSupport(t, filepath.Dir(roadmapPath(t)))) > 0
+}
+
+// droppedButAbsent names the §10 open items the sentence does NOT mention even
+// though this tree has not shipped them. Empty means the doc is honest about
+// what is missing.
+//
+// MEASURED 2026-12-08 at 55809e4: this covered `metrics` only. The sentence
+// names a SECOND open item, `Tor/proxy support`, and it had NO predicate
+// anywhere (grep for torProxy/TorProxy outside comments: 0 hits), so deleting
+// it from the open list left every test green. A list that can lose an entry
+// silently is not a measurement of the tree — which is the whole claim this
+// file makes for itself in the comment above.
+func droppedButAbsent(t *testing.T, doc string) []string {
+	t.Helper()
+	_, items := openItemsLine(t, doc)
+	open := openListSegment(t, items)
+	var missing []string
+	if metricsIsOpen(t) && !strings.Contains(open, "metrics") {
+		missing = append(missing, "metrics")
+	}
+	if !torProxyIsShipped(t) && !strings.Contains(open, "tor/proxy") {
+		missing = append(missing, "tor/proxy")
+	}
+	return missing
 }
 
 // ------------------------------------------------------------------ the guard
@@ -289,6 +398,8 @@ func TestTheRoadmapDoesNotCallShippedWorkOpen(t *testing.T) {
 		{"channel box", channelCapsAreShipped},
 		{"fuzz targets", fuzzTargetsAreShipped},
 		{"xmr", xmrDecisionIsStated},
+		{"tor/proxy", torProxyIsShipped},
+		{"metrics", metricsAreShipped},
 	}
 
 	var stale []string
@@ -317,13 +428,11 @@ func TestTheRoadmapDoesNotHideWorkThatIsAbsent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read roadmap: %v", err)
 	}
-	_, items := openItemsLine(t, string(doc))
-	open := openListSegment(t, items)
-
-	if metricsIsOpen(t) && !strings.Contains(open, "metrics") {
-		t.Errorf("the roadmap stopped naming `metrics` as open, but there is no " +
-			"/metrics handler in cmd/spore/main.go — the doc would claim a " +
-			"shipped endpoint that does not exist")
+	if missing := droppedButAbsent(t, string(doc)); len(missing) > 0 {
+		t.Errorf("§10 stopped naming %d open item(s) this tree has NOT shipped: %v\n\n"+
+			"The doc would then read as progress it never made. Each item needs a "+
+			"tree-side predicate (see droppedButAbsent) so the list cannot lose an "+
+			"entry silently.", len(missing), missing)
 	}
 }
 
