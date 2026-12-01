@@ -591,9 +591,11 @@ func mailboxList(args []string) {
 				"mailbox key produces this, and so does a partial write)")
 			return
 		}
+		reportRefusals(m)
 		fmt.Println("no messages")
 		return
 	}
+	reportRefusals(m)
 	fmt.Printf("%-3s %-5s %-18s %-10s %-18s %6s  %s\n", "#", "kind", "received(utc)", "topo", "cid/txid", "bytes", "preview")
 	for i, msg := range msgs {
 		id := msg.CID
@@ -826,4 +828,45 @@ func printMessage(prefix string, msg mailbox.Message) {
 	}
 	fmt.Printf("    %s\n", signer)
 	fmt.Println(msg.Text)
+}
+
+// reportRefusals states WHY payloads were dropped, so an operator who armed
+// sender pinning can tell enforcement firing from an inbox nobody wrote to.
+//
+// MEASURED at b619ae5: recordRefusal() counted the cause in the SCANNER's
+// memory, and this command opens its OWN Mailbox in a DIFFERENT process. So an
+// armed mailbox that had refused an unpinned signer reported
+// {sender_not_pinned: 1} in the process that scanned it, while `mailbox list
+// -dir <same dir>` printed "no messages" and said nothing about the refusal.
+// After any restart the counter is {} again, which reads identically to "none
+// were refused". The counts are now durable (refusals.json), so this surface
+// can report them; the column is stated with the cause NAME because the
+// remedies differ (pin that signer versus ignore it -- it was never yours).
+//
+// An unreadable record is stated as such and never as "nothing refused".
+func reportRefusals(m *mailbox.Mailbox) {
+	if err := m.RefusalRecordError(); err != nil {
+		fmt.Printf("refusals: UNKNOWN — the durable refusal record could not be read: %v\n", err)
+		return
+	}
+	counts := m.RefusalCounts()
+	if len(counts) == 0 {
+		return
+	}
+	causes := make([]string, 0, len(counts))
+	for c := range counts {
+		causes = append(causes, string(c))
+	}
+	sort.Strings(causes)
+	total := 0
+	parts := make([]string, 0, len(causes))
+	for _, c := range causes {
+		total += counts[whisper.RefusalCause(c)]
+		parts = append(parts, fmt.Sprintf("%s=%d", c, counts[whisper.RefusalCause(c)]))
+	}
+	fmt.Printf("%d payload(s) were dropped and never reached this inbox: %s\n",
+		total, strings.Join(parts, " "))
+	fmt.Println("(a refusal is enforcement, not an outage: sender_not_pinned means " +
+		"the signer is not in your -pin list, and the remedy is to pin it if you " +
+		"trust it — not to ignore the payload)")
 }

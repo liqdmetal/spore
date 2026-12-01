@@ -88,6 +88,12 @@ type Mailbox struct {
 	// of which had happened -- and those two have opposite remedies.
 	refusalMu sync.Mutex
 	refusals  map[whisper.RefusalCause]int
+
+	// refusalErr records why the DURABLE refusal record could not be read, so
+	// an empty map is never read as "nothing was refused". The counts live in
+	// refusals.json because the surface an operator checks ("mailbox list")
+	// runs in a different PROCESS from the scanner that records them.
+	refusalErr error
 }
 
 // CorruptLogLines reports how many undecryptable log lines were skipped on the
@@ -312,9 +318,13 @@ func Open(dir string, priv []byte) (*Mailbox, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Mailbox{dir: dir, st: st, ep: ep, log: ml, logTTL: DefaultLogTTL,
+	m := &Mailbox{dir: dir, st: st, ep: ep, log: ml, logTTL: DefaultLogTTL,
 		prekey: prekey, batch: batch, prekeyLimiter: newPrekeyLimiter(),
-		deliverySalt: salt}, nil
+		deliverySalt: salt}
+	// A durable record that exists but cannot be read is NOT an absence of
+	// refusals: refusalErr is kept so callers can tell the two apart.
+	m.refusalErr = m.loadRefusals()
+	return m, nil
 }
 
 // Dir returns the mailbox's data directory.
@@ -571,11 +581,28 @@ func (m *Mailbox) recordRefusal(cause whisper.RefusalCause) {
 		return
 	}
 	m.refusalMu.Lock()
-	defer m.refusalMu.Unlock()
 	if m.refusals == nil {
 		m.refusals = map[whisper.RefusalCause]int{}
 	}
 	m.refusals[cause]++
+	counts := make(map[whisper.RefusalCause]int, len(m.refusals))
+	for k, v := range m.refusals {
+		counts[k] = v
+	}
+	m.refusalMu.Unlock()
+
+	// Persist so the count survives this process and is readable by
+	// "mailbox list", which opens its own Mailbox in another process.
+	//
+	// A FAILED WRITE is recorded rather than dropped: a count that exists only
+	// in memory is exactly the defect this file exists to fix, so a mailbox
+	// that cannot persist must say its durable record is unknown instead of
+	// reporting the in-memory figure as the durable one.
+	if err := m.writeRefusals(counts); err != nil {
+		m.refusalMu.Lock()
+		m.refusalErr = fmt.Errorf("persist %s: %w", refusalsFile, err)
+		m.refusalMu.Unlock()
+	}
 }
 
 // RefusalCounts reports how many payloads were dropped for each cause since this
