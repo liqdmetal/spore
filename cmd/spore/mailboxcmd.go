@@ -573,6 +573,10 @@ func mailboxList(args []string) {
 	check(err)
 	msgs, err := m.List()
 	check(err)
+	// ARM STATE IS REPORTED BEFORE THE INBOX, because "is my trust anchor
+	// armed?" is a question about this directory that survives restarts and
+	// is exactly what the operator came here to check.
+	reportArmState(*dir)
 	if len(msgs) == 0 {
 		// AN EMPTY INBOX IS NOT THE SAME FACT AS A LOG WE COULD NOT READ.
 		// `List()` tolerates corruption by SKIPPING every undecryptable line
@@ -844,6 +848,70 @@ func printMessage(prefix string, msg mailbox.Message) {
 // remedies differ (pin that signer versus ignore it -- it was never yours).
 //
 // An unreadable record is stated as such and never as "nothing refused".
+// reportArmState states whether this mailbox's sender allowlist is ARMED.
+//
+// MEASURED at ae5cb5c, driving the built binary: a mailbox whose directory
+// carried {"pins":["<one key>"]} and a mailbox with no pins.json at all both
+// printed exactly "no messages" and nothing else. So the surface an operator
+// checks to confirm their trust anchor was identical in the armed and unarmed
+// states, and bar 5's residual -- "pinning ships UNARMED by default" -- had no
+// way to be answered from this command at all.
+//
+// An armed list is a CLAIM that needs verifying: every message read here is
+// authenticated only if the list is really armed, so printing the count beside
+// the mailbox is the difference between "attribution" and "enforcement".
+//
+// ABSENCE OF THE FILE STAYS SILENT, deliberately. It is the documented default
+// (secure.Codec.Pin's own contract: an unarmed list accepts any valid
+// signature), `mailbox run`/`host` already announce NOT ARMED at start-up, and
+// two existing controls pin an unarmed empty mailbox to the byte-exact line
+// "no messages". A file that EXISTS, however, has to say what it means -- that
+// is the shape that leaves an operator believing a trust anchor is armed while
+// nothing is enforced, and it is the same rule parsePinFile already applies.
+//
+// THIS IS A FACT ABOUT THE FILE, NOT A CLAIM OF ENFORCEMENT. Whether those keys
+// can be enforced depends on the chain: DERO whisper payloads carry no envelope
+// signer, so both receive paths ignore pins there. Saying "ARMED" without that
+// caveat would tell a DERO operator their mail is authenticated when it cannot
+// be, which is the defect the DERO warning exists to prevent.
+func reportArmState(dir string) {
+	if dir == "" {
+		return
+	}
+	p := filepath.Join(dir, mailboxPinsFile)
+	raw, err := os.ReadFile(p)
+	if err != nil {
+		if os.IsNotExist(err) {
+			// The documented un-pinned default: announced at run time, not here.
+			return
+		}
+		// UNREADABLE IS NOT UNARMED. Falling through to silence would report a
+		// trust anchor the operator has, but that this command cannot read, as
+		// one they never had.
+		fmt.Printf("sender pin list: UNKNOWN -- %s exists but could not be read: %v\n", mailboxPinsFile, err)
+		fmt.Println("(messages below are only ATTRIBUTED to their signer, not authenticated)")
+		return
+	}
+	pins, err := parsePinFile(p, raw)
+	if err != nil {
+		// parsePinFile names what it actually found. A malformed file arms
+		// NOTHING, so the mailbox runs in the documented un-pinned mode.
+		fmt.Printf("sender pin list: NOT ARMED -- %v\n", err)
+		fmt.Println("(messages below are only ATTRIBUTED to their signer, not authenticated)")
+		return
+	}
+	if len(pins) == 0 {
+		// A stated allowlist of zero is a decision, not a failed attempt.
+		fmt.Printf("sender pin list: stated EMPTY in %s -- no sender is pinned, so any "+
+			"validly-signed envelope decodes and its signer is only ATTRIBUTED\n", mailboxPinsFile)
+		return
+	}
+	fmt.Printf("sender pin list: ARMED -- %d key(s) from %s; mail signed by any other "+
+		"key will not decode on evm/xmr/solana\n", len(pins), mailboxPinsFile)
+	fmt.Println("(IGNORED on dero: its whisper payloads carry no envelope signer, so this " +
+		"list cannot be enforced there -- see the `mailbox run` warning)")
+}
+
 func reportRefusals(m *mailbox.Mailbox) {
 	if err := m.RefusalRecordError(); err != nil {
 		fmt.Printf("refusals: UNKNOWN — the durable refusal record could not be read: %v\n", err)
