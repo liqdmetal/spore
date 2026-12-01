@@ -238,6 +238,37 @@ func (c *Codec) DecodeTextSender(p chain.Payload) (text string, senderSigPub []b
 	return text, sigPub, tok
 }
 
+// DecodeTextSenderCause is DecodeTextSender plus the reason on refusal, in ONE
+// pass over the payload.
+//
+// The single pass is the point. A caller that decoded and then asked
+// TextRefusalCause why a refusal happened would run Open() twice, doubling the
+// X25519+AEAD work on exactly the payloads an attacker controls the volume of.
+func (c *Codec) DecodeTextSenderCause(p chain.Payload) (text string, senderSigPub []byte, cause whisper.RefusalCause) {
+	plain, sigPub, cause := c.unwrapSenderCause(p)
+	if cause != whisper.RefusalNone {
+		return "", nil, cause
+	}
+	text, ok := c.inner.DecodeText(plain)
+	if !ok {
+		return "", nil, whisper.RefusalInner
+	}
+	return text, sigPub, whisper.RefusalNone
+}
+
+// DecodePointerSenderCause mirrors DecodeTextSenderCause for body pointers.
+func (c *Codec) DecodePointerSenderCause(p chain.Payload) (ephPub, bodyCID [32]byte, senderSigPub []byte, cause whisper.RefusalCause) {
+	plain, sigPub, cause := c.unwrapSenderCause(p)
+	if cause != whisper.RefusalNone {
+		return [32]byte{}, [32]byte{}, nil, cause
+	}
+	eph, cid, ok := c.inner.DecodePointer(plain)
+	if !ok {
+		return [32]byte{}, [32]byte{}, nil, whisper.RefusalInner
+	}
+	return eph, cid, sigPub, whisper.RefusalNone
+}
+
 // DecodePointer implements whisper.Codec.
 func (c *Codec) DecodePointer(p chain.Payload) ([32]byte, [32]byte, bool) {
 	plain, ok := c.unwrap(p)
@@ -267,42 +298,66 @@ func (c *Codec) unwrap(p chain.Payload) ([]byte, bool) {
 // unwrapSender decrypts p and returns the sender's signing key when the
 // payload is a signed envelope, enforcing the strictness policy.
 func (c *Codec) unwrapSender(p chain.Payload) (plain, senderSigPub []byte, ok bool) {
+	plain, senderSigPub, cause := c.unwrapSenderCause(p)
+	return plain, senderSigPub, cause == whisper.RefusalNone
+}
+
+// RefusalCause reports WHY DecodeText would refuse p, so a caller can tell a
+// pin refusal apart from a payload that was never ours.
+//
+// MEASURED before this existed (probe at ded8ec7): an armed codec answered
+// ("", nil, false) for BOTH a validly-signed envelope from an unpinned sender
+// and a payload addressed to somebody else. An operator who armed a contact
+// list therefore could not distinguish "enforcement is working and refusing an
+// impostor" from "nobody wrote to me" -- the two have opposite remedies, which
+// is exactly the class this package already refuses to collapse elsewhere.
+func (c *Codec) TextRefusalCause(p chain.Payload) whisper.RefusalCause {
+	_, _, cause := c.unwrapSenderCause(p)
+	return cause
+}
+
+// unwrapSenderCause is the single place that decides whether a payload decodes,
+// and names the reason when it does not.
+func (c *Codec) unwrapSenderCause(p chain.Payload) (plain, senderSigPub []byte, cause whisper.RefusalCause) {
 	if !HasEnvelopeKind(p) {
 		// Not an envelope (e.g. DERO native plaintext whisper, or an SC msg).
 		// STRICT mode refuses it outright; legacy mode passes it through so
 		// the inner codec can try.
 		if c.strict {
-			return nil, nil, false
+			return nil, nil, whisper.RefusalNotEnvelope
 		}
-		return p, nil, true
+		return p, nil, whisper.RefusalNone
 	}
 	if c.senderKey == nil {
-		return nil, nil, false
+		return nil, nil, whisper.RefusalNoKey
 	}
 	plain, sigPub, err := Open(c.senderKey, p)
 	if err != nil {
-		return nil, nil, false
+		return nil, nil, whisper.RefusalUndecryptable
 	}
 	// STRICT mode additionally refuses legacy unsigned envelopes even though
 	// they decrypt: on a public chain an unsigned payload is an injection
 	// attempt, not an old friend.
 	if c.strict && !HasSignedKind(p) {
-		return nil, nil, false
+		return nil, nil, whisper.RefusalUnsigned
 	}
 	// Contact pinning: when the recipient has pinned any sender keys, only
 	// envelopes signed by a pinned identity decode at all. This enforces
 	// attribution instead of merely exposing it.
 	if len(c.pinned) > 0 {
 		if sigPub == nil {
-			return nil, nil, false
+			return nil, nil, whisper.RefusalUnsigned
 		}
 		hexKey := make([]byte, 64)
 		hex.Encode(hexKey, sigPub)
 		if !c.pinned[string(hexKey)] {
-			return nil, nil, false
+			// ENFORCEMENT WORKING. This is the one refusal that must never be
+			// silent: the sender is a real, validly-signing identity that the
+			// operator did not pin, and the mail was therefore thrown away.
+			return nil, nil, whisper.RefusalUnpinned
 		}
 	}
-	return plain, sigPub, true
+	return plain, sigPub, whisper.RefusalNone
 }
 
 // PubKeyOf derives the public half of a 32-byte X25519 private key (for

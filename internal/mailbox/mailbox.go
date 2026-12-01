@@ -81,6 +81,13 @@ type Mailbox struct {
 	// prekeyLimiter gates GET /prekey pops per client IP (audit M1). Lazily
 	// initialized under prekeyMu so every HTTP handler shares one budget.
 	prekeyLimiter *prekeyLimiter
+
+	// refusals counts WHY payloads were dropped, by named cause. It exists
+	// because a refusal and a payload that was never ours both returned the
+	// same ("", nil, false) and so both left the inbox empty with no record
+	// of which had happened -- and those two have opposite remedies.
+	refusalMu sync.Mutex
+	refusals  map[whisper.RefusalCause]int
 }
 
 // CorruptLogLines reports how many undecryptable log lines were skipped on the
@@ -431,6 +438,48 @@ func decodeText(codec whisper.Codec, p chain.Payload) (string, []byte, bool) {
 	return text, nil, ok
 }
 
+// CauseDecodingCodec is a codec that can name WHY it refused a payload.
+//
+// MEASURED before this existed (probe on the tree at ded8ec7): an armed codec
+// answered ("", nil, false) for a validly-signed envelope from an UNPINNED
+// sender and for a payload addressed to somebody else. Both are refusals, and
+// they have OPPOSITE remedies, so a mailbox that cannot tell them apart cannot
+// tell an operator "enforcement is working" from "nobody wrote to you".
+//
+// A codec that does not implement this leaves every refusal RefusalUnreported,
+// which stays distinct from a successful decode: downgrading silently is the
+// defect, saying so in the record is the fix.
+type CauseDecodingCodec interface {
+	DecodeTextSenderCause(p chain.Payload) (text string, senderSigPub []byte, cause whisper.RefusalCause)
+	DecodePointerSenderCause(p chain.Payload) (ephPub, bodyCID [32]byte, senderSigPub []byte, cause whisper.RefusalCause)
+}
+
+// decodeTextCause decodes a text payload and reports why it refused it.
+func decodeTextCause(codec whisper.Codec, p chain.Payload) (text string, sigPub []byte, cause whisper.RefusalCause) {
+	if c, ok := codec.(CauseDecodingCodec); ok {
+		return c.DecodeTextSenderCause(p)
+	}
+	text, sigPub, ok := decodeText(codec, p)
+	if ok {
+		return text, sigPub, whisper.RefusalNone
+	}
+	// This codec cannot explain itself. NOT RefusalNone -- a refusal whose
+	// cause is unknown must never be spelled the same way as a decode.
+	return "", nil, whisper.RefusalUnreported
+}
+
+// decodePointerCause mirrors decodeTextCause for body pointers.
+func decodePointerCause(codec whisper.Codec, p chain.Payload) (ephPub, bodyCID [32]byte, sigPub []byte, cause whisper.RefusalCause) {
+	if c, ok := codec.(CauseDecodingCodec); ok {
+		return c.DecodePointerSenderCause(p)
+	}
+	eph, cid, sigPub, ok := decodePointer(codec, p)
+	if ok {
+		return eph, cid, sigPub, whisper.RefusalNone
+	}
+	return [32]byte{}, [32]byte{}, nil, whisper.RefusalUnreported
+}
+
 // decodePointer mirrors decodeText for pointer-whispers.
 func decodePointer(codec whisper.Codec, p chain.Payload) (ephPub, bodyCID [32]byte, sigPub []byte, ok bool) {
 	if signer, ok := codec.(SenderSignedCodec); ok {
@@ -465,7 +514,8 @@ func keyOf(m Message) string {
 // payload is not ours). A body that is burned (store- or deadline-expired)
 // yields an error and is NOT stored.
 func (m *Mailbox) Deliver(ctx context.Context, inc chain.Incoming, codec whisper.Codec, fetch FetchFunc) ([]Message, error) {
-	if text, sigPub, ok := decodeText(codec, inc.Payload); ok {
+	text, sigPub, textCause := decodeTextCause(codec, inc.Payload)
+	if textCause == whisper.RefusalNone {
 		msg := Message{
 			Kind:         "text",
 			TxID:         inc.TxID,
@@ -482,10 +532,66 @@ func (m *Mailbox) Deliver(ctx context.Context, inc chain.Incoming, codec whisper
 		}
 		return []Message{msg}, nil
 	}
-	if eph, cid, sigPub, ok := decodePointer(codec, inc.Payload); ok {
-		return m.receiveLong(ctx, inc, &longmsg.Pointer{EphemeralPub: eph, CID: cid}, sigPub, fetch)
+	eph, cid, ptrSigPub, ptrCause := decodePointerCause(codec, inc.Payload)
+	if ptrCause == whisper.RefusalNone {
+		return m.receiveLong(ctx, inc, &longmsg.Pointer{EphemeralPub: eph, CID: cid}, ptrSigPub, fetch)
 	}
+	// ONE payload is ONE refusal. Both passes run unwrapSenderCause over the
+	// same bytes, so they normally agree; when they do not, prefer the pass
+	// that got past the envelope and only failed at the inner codec, because
+	// that is the more specific fact about these bytes.
+	m.recordRefusal(refusalToRecord(textCause, ptrCause))
 	return nil, nil
+}
+
+// refusalToRecord picks the ONE cause to count for a payload both decode passes
+// refused. RefusalInner means the envelope opened and only the payload inside
+// was unrecognised, which is strictly more informative than "could not open
+// it", so it wins when the other pass reached it.
+func refusalToRecord(textCause, ptrCause whisper.RefusalCause) whisper.RefusalCause {
+	if textCause == whisper.RefusalInner && ptrCause != whisper.RefusalInner {
+		return ptrCause
+	}
+	if ptrCause == whisper.RefusalInner && textCause != whisper.RefusalInner {
+		return textCause
+	}
+	return textCause
+}
+
+// recordRefusal counts WHY a payload was dropped, so an operator can tell
+// "enforcement is working" from "nobody wrote to me".
+//
+// MEASURED before this existed (probe at ded8ec7): an armed codec answered
+// ("", nil, false) for a validly-signed envelope from an UNPINNED sender and
+// for a payload addressed to somebody else, so both left the inbox empty with
+// no record of which had happened. Those causes have OPPOSITE remedies -- pin
+// that signer, versus ignore it -- so they must not collapse into silence.
+func (m *Mailbox) recordRefusal(cause whisper.RefusalCause) {
+	if cause == whisper.RefusalNone {
+		return
+	}
+	m.refusalMu.Lock()
+	defer m.refusalMu.Unlock()
+	if m.refusals == nil {
+		m.refusals = map[whisper.RefusalCause]int{}
+	}
+	m.refusals[cause]++
+}
+
+// RefusalCounts reports how many payloads were dropped for each cause since this
+// mailbox was opened, including any cause the caller has never seen before.
+//
+// It returns a COPY so a reader cannot mutate the counters, and an empty map
+// (not nil) when nothing was refused, so "no refusals" is decidable rather than
+// an absent field.
+func (m *Mailbox) RefusalCounts() map[whisper.RefusalCause]int {
+	m.refusalMu.Lock()
+	defer m.refusalMu.Unlock()
+	out := make(map[whisper.RefusalCause]int, len(m.refusals))
+	for k, v := range m.refusals {
+		out[k] = v
+	}
+	return out
 }
 
 // ReceivePointer decrypts + stores a long body referenced by an explicit
