@@ -217,6 +217,12 @@ var stubOnlyForOverlay = []string{
 	// nothing. MEASURED 2026-12-09: the first full-suite run after adding that
 	// guard failed here with "undefined: messageGapsCheck" at six sites.
 	"cmd/spore/message_gaps_status_names_a_capped_loss_test.go",
+	// Added with the gap-change-note guard. These arms call gapChangeNote(),
+	// which the fix ADDS, so against the pinned pre-fix e2cmd.go they would
+	// fail to COMPILE and the control would report "the fix is not
+	// load-bearing" while measuring nothing — the failure this list has
+	// already recorded twice.
+	"cmd/spore/gap_change_note_names_a_saturated_ledger_test.go",
 }
 
 // overlayRun writes the given pinned blobs into a temp tree and re-runs the

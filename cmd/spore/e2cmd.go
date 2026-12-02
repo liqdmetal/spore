@@ -1001,6 +1001,7 @@ func msgRecvE2(args []string) {
 	gapTick := time.NewTicker(*interval)
 	defer gapTick.Stop()
 	lastGapNote := ""
+
 	reportGaps := func() {
 		ep.Expire(time.Now())
 		r := ep.Gaps()
@@ -1012,10 +1013,16 @@ func msgRecvE2(args []string) {
 			return
 		}
 		// The change-note covers all five loss facts, not two: a report that
-		// gained a persistence failure or newly-expired keys is a CHANGED picture
-		// and must re-announce rather than dedup away as "0/0".
-		note := fmt.Sprintf("%d/%d/%d/%t", len(r.Pending), r.LostTotal,
-			r.ExpiredUnclassified, r.LossPersistenceError != "")
+		// gained a persistence failure, newly-expired keys, or a loss total that
+		// just saturated its ledger is a CHANGED picture and must re-announce
+		// rather than dedup away as "0/0".
+		//
+		// MEASURED 2026-12-09 on the pre-fix tree: the note read FOUR facts and
+		// omitted LostTruncated, so a report that went from an exact count to a
+		// saturated lower bound with the same numbers printed nothing — the one
+		// transition where "these N are gone" silently became "at least N are
+		// gone". gapChangeNote() owns the key so the omission cannot recur here.
+		note := gapChangeNote(r)
 		if note == lastGapNote {
 			return
 		}
@@ -1212,4 +1219,22 @@ func msgSessions(args []string) {
 	for _, id := range ids {
 		fmt.Printf("%x\n", id)
 	}
+}
+
+// gapChangeNote is the dedup key the receive loop uses to decide whether a loss
+// picture is NEW.
+//
+// It must read every field that can change what the operator is told, because a
+// report that changes only in a field the note ignores is deduped away and never
+// printed at all. It read four of the five loss facts until LostTruncated was
+// added; the MEASURED note at its call site records why that one is the worst to
+// omit.
+//
+// It lives here rather than beside gapReportLines() because a guard control
+// applies a pinned pre-fix gapreport.go through `go test -overlay`, and this
+// symbol would be undefined against it — failing to COMPILE is how a control
+// reports "the fix is not load-bearing" while measuring nothing.
+func gapChangeNote(r ratchetwire.GapReport) string {
+	return fmt.Sprintf("%d/%d/%d/%t/%t", len(r.Pending), r.LostTotal,
+		r.ExpiredUnclassified, r.LossPersistenceError != "", r.LostTruncated)
 }
