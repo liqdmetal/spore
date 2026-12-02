@@ -38,9 +38,14 @@ func TestTrimAlertLineIsSilentOnlyWhenNothingWasLost(t *testing.T) {
 	}
 
 	loud := []mailbox.TrimReport{
-		{Kept: 0, Rotted: 12}, // the whole mailbox aged out
-		{Kept: 4, Undated: 1}, // age unprovable, therefore not retained
-		{Kept: 2, Corrupt: 3}, // undecryptable lines skipped
+		{Kept: 0, Rotted: 12},             // the whole mailbox aged out
+		{Kept: 4, Undated: 1},             // age unprovable, therefore not retained
+		{Kept: 2, Corrupt: 3, Dropped: 3}, // garbage: nothing could recover it, so it went
+		// A wrong or rotated log key. NOTHING was destroyed and nothing was
+		// rewritten, and this must still be loud: it is the most urgent thing a
+		// mailbox can report. It used to be loud only by accident, because
+		// Corrupt counted these lines and Lost() read Corrupt.
+		{Kept: 2, Corrupt: 3, Unreadable: 3},
 	}
 	for _, rep := range loud {
 		line := trimAlertLine("mailbox:", rep)

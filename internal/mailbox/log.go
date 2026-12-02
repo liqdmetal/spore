@@ -312,6 +312,24 @@ type TrimReport struct {
 	// cannot pass as a clean pass.
 	Future  int
 	Corrupt int // skipped because they were neither decryptable nor valid JSON
+	// Dropped counts the corrupt lines this pass actually DESTROYED: those that
+	// were neither a legacy plaintext line nor SHAPED like a sealed record, so
+	// nothing could ever recover them. It exists because Corrupt cannot answer
+	// the destructive question. Corrupt is a HEALTH signal -- how many lines
+	// would not read -- and it counts two outcomes with opposite remedies: a
+	// preserved sealed-shaped line (find the key) and a destroyed garbage line
+	// (accept the loss). MEASURED 2026-12-10 at ed761f4 on a log holding 1 live
+	// message and 3 sealed-shaped unreadable lines: the pass preserved every
+	// byte (4 lines in, 4 lines out) and still reported
+	//
+	//	kept 1, corrupt 3, unreadable 3, ... Lost()=true
+	//
+	// so the one counter that drives the daemon alert said data was destroyed on
+	// a pass that destroyed none -- and the same 3 lines were rendered as both
+	// PRESERVED and DESTROYED in one sentence. Corrupt keeps its meaning (every
+	// consumer that asks "can I read this log" still reads the right number);
+	// Lost() now asks THIS field instead.
+	Dropped int
 	// Unreadable counts, among those corrupt lines, the ones that are SHAPED
 	// like a sealed record -- standard base64 decoding to at least a nonce
 	// plus an AEAD tag -- and still would not open under the key in force.
@@ -348,7 +366,7 @@ type TrimReport struct {
 // Lost reports whether this pass destroyed anything, which is the question a
 // daemon log line is answering.
 func (r TrimReport) Lost() bool {
-	return r.Rotted > 0 || r.Undated > 0 || r.Corrupt > 0 || r.Reclaimed > 0
+	return r.Rotted > 0 || r.Undated > 0 || r.Dropped > 0 || r.Reclaimed > 0
 }
 
 // Repaired reports whether this pass REWROTE a record instead of destroying it.
@@ -357,6 +375,20 @@ func (r TrimReport) Lost() bool {
 // single boolean would report the second as the first.
 func (r TrimReport) Repaired() bool {
 	return r.Future > 0 || r.Reencrypted > 0
+}
+
+// Preserved reports whether this pass kept lines it could not open, verbatim.
+//
+// It is a THIRD class, neither a loss nor a repair: nothing was destroyed and
+// nothing was rewritten, but the operator must still be told, because on every
+// line at once this is what a wrong or rotated log key looks like -- the most
+// urgent thing a mailbox can report. Before TrimReport.Dropped existed this
+// case was loud only by accident: it was counted in Corrupt, and Lost() read
+// Corrupt, so a wrong-key pass announced a LOSS it had not suffered.
+// Reclaimed lines are excluded because those bytes really are gone, and they
+// are already on the Lost side.
+func (r TrimReport) Preserved() bool {
+	return r.Unreadable-r.Reclaimed > 0
 }
 
 // String is the ONE rendering of a trim pass, so both daemon call sites state
@@ -375,9 +407,9 @@ func (r TrimReport) String() string {
 	//
 	// The doc comment above promises it and the pin cited it, but the arm checked
 	// four of the eight counts, so it could pass while three broke.
-	s := fmt.Sprintf("kept %d, rotted %d, undated %d, corrupt %d, unreadable %d, "+
+	s := fmt.Sprintf("kept %d, rotted %d, undated %d, corrupt %d, dropped %d, unreadable %d, "+
 		"reclaimed %d, future %d, reencrypted %d",
-		r.Kept, r.Rotted, r.Undated, r.Corrupt, r.Unreadable,
+		r.Kept, r.Rotted, r.Undated, r.Corrupt, r.Dropped, r.Unreadable,
 		r.Reclaimed, r.Future, r.Reencrypted)
 	if r.Future > 0 {
 		s += fmt.Sprintf(" (future: %d record(s) were stamped ahead of this "+
@@ -395,8 +427,18 @@ func (r TrimReport) String() string {
 		s += " (undated: retention cannot be applied to a record whose age is unknown, so it is not retained)"
 	}
 	if r.Unreadable > 0 {
-		s += fmt.Sprintf(" (unreadable: %d of those lines are shaped like sealed records but would not open under the key in force, so they were PRESERVED rather than dropped -- a wrong or rotated log key looks exactly like this, and rewriting the file would have destroyed them)",
-			r.Unreadable)
+		// The preservation claim covers only the lines that SURVIVED. When the
+		// operator asked for reclaim, Unreadable and Reclaimed describe the same
+		// lines from opposite sides, and a renderer that emitted both sentences
+		// said of one set "they were PRESERVED" and "they were DESTROYED".
+		if preserved := r.Unreadable - r.Reclaimed; preserved > 0 {
+			s += fmt.Sprintf(" (unreadable: %d of those lines are shaped like sealed records but would not open under the key in force, so they were PRESERVED rather than dropped -- a wrong or rotated log key looks exactly like this, and rewriting the file would have destroyed them)",
+				preserved)
+		}
+	}
+	if r.Dropped > 0 {
+		s += fmt.Sprintf(" (dropped: %d line(s) were neither a legacy plaintext record nor shaped like a sealed one, so nothing could ever have recovered them and they were REMOVED -- this is the only corrupt-line outcome that is a loss)",
+			r.Dropped)
 	}
 	if r.Reclaimed > 0 {
 		s += fmt.Sprintf(" (reclaimed: %d sealed-shaped line(s) would not open under the key in force and were DESTROYED because reclaim-unreadable is on -- if that key was merely rotated, those bytes are now unrecoverable)",
@@ -549,8 +591,9 @@ func (l *MessageLog) Trim(now time.Time, ttl time.Duration) (TrimReport, error) 
 	l.rotted = rotted
 	l.future = future
 	return TrimReport{Kept: len(kept), Rotted: rotted, Undated: undated,
-		Future: future, Corrupt: l.corrupt, Unreadable: len(unreadable),
-		Reclaimed: reclaimed, Reencrypted: reencrypted}, nil
+		Future: future, Corrupt: l.corrupt, Dropped: l.corrupt - len(unreadable),
+		Unreadable: len(unreadable),
+		Reclaimed:  reclaimed, Reencrypted: reencrypted}, nil
 }
 
 // sealLine encrypts one JSON line: base64(nonce(24) || XChaCha20 ct).

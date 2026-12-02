@@ -145,9 +145,17 @@ func TestLegacyPlaintextRewriteIsReported(t *testing.T) {
 	if rep.Lost() {
 		t.Fatalf("a pass that preserved every message claims Lost()=true: %s", rep)
 	}
-	if strings.Contains(rendered, "rotted 0, undated 0, corrupt 0, unreadable 0") == false {
-		t.Fatalf("the report no longer states its zero counts, so a zero could read "+
-			"as unmeasured: %q", rendered)
+	// ASSERT EACH COUNT, NOT ONE CONTIGUOUS PHRASE. This arm used to look for
+	// the single string "rotted 0, undated 0, corrupt 0, unreadable 0", so any
+	// count inserted into the line between two of them broke the assertion while
+	// the property it guards -- every zero is stated -- still held. The property
+	// is per-count, so the check is per-count.
+	for _, zero := range []string{"kept 3", "rotted 0", "undated 0", "corrupt 0",
+		"dropped 0", "unreadable 0", "reclaimed 0", "future 0"} {
+		if !strings.Contains(rendered, zero) {
+			t.Fatalf("the report no longer states %q, so a zero could read as "+
+				"unmeasured: %q", zero, rendered)
+		}
 	}
 }
 

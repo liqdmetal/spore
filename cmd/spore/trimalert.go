@@ -35,7 +35,7 @@ func trimAlertLine(prefix string, rep mailbox.TrimReport) string {
 	// timestamp was the one event no daemon logged. A pass that destroyed AND
 	// repaired was loud only because of the loss, and its rendering already names
 	// the repair, so the two are distinguishable where it matters.
-	if !rep.Lost() && !rep.Repaired() {
+	if !rep.Lost() && !rep.Repaired() && !rep.Preserved() {
 		return ""
 	}
 	return fmt.Sprintf("%s log trim %s", prefix, rep)
