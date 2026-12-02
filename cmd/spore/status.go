@@ -204,13 +204,8 @@ func buildStatusJSONReportWithPool(probes []statusProbe, mailboxLine string, hom
 			crypto.Zero(key)
 			if err != nil {
 				add("message-gaps", "error", fmt.Sprintf("Cannot inspect durable E2 gaps: %v", err), "Verify the E2 state key and preserve a backup before attempting recovery.")
-			} else if gaps.LossPersistenceError != "" {
 			} else {
-				gapStatus, gapDetail, gapAction := messageGapsCheck(gaps)
-				add("message-gaps", gapStatus, gapDetail, gapAction)
-				if gaps.LostTruncated {
-					add("message-gaps-detail", "warning", fmt.Sprintf("The bounded loss ledger contains %d identities; count may be truncated.", len(gaps.Lost)), "Treat the count as a lower bound after the identity cap is reached.")
-				}
+				addMessageGapsCheck(add, gaps)
 			}
 		}
 	}
@@ -229,6 +224,22 @@ func buildStatusJSONReportWithPool(probes []statusProbe, mailboxLine string, hom
 		report.Summary.Status = "ok"
 	}
 	return report, nil
+}
+
+// addMessageGapsCheck publishes one gap report as the status HUD's message-gaps
+// check. Every report that was read successfully goes through here, including
+// one whose confirmed loss could not be persisted: messageGapsCheck's only
+// error outcome. That check returns before it would disclose a saturated loss
+// ledger, so an error check with a truncated ledger has the floor folded in
+// here. The report then counts the fact once, inside one check, rather than
+// adding a second warning beside it.
+func addMessageGapsCheck(add func(id, status, detail, action string), gaps ratchetwire.GapReport) {
+	gapStatus, gapDetail, gapAction := messageGapsCheck(gaps)
+	if gapStatus == "error" && gaps.LostTruncated {
+		gapDetail += fmt.Sprintf(" The persisted ledger is also capped at %d recorded message(s), so the lost total (%d) is a LOWER BOUND.", len(gaps.Lost), gaps.LostTotal)
+		gapAction += " Treat the confirmed-loss count as a floor: these cannot be decrypted again, and the true total needs both a working state directory and a ledger beyond its cap."
+	}
+	add("message-gaps", gapStatus, gapDetail, gapAction)
 }
 
 // addPrekeyRejections reports the persisted prekey rejection counts for the OPK

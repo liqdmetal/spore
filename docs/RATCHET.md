@@ -253,12 +253,12 @@ The message-gap check distinguishes three states:
 | `message-gaps: warning` with recoverable gaps | A skipped message key is still retained and its message deadline has not passed. The ciphertext may still arrive and decrypt. | Keep `spore msg recv-e2` running and allow delivery until the deadline. |
 | `message-gaps: warning` with expired, unclassified gaps | The deadline passed while the receiver was stopped. The saved ratchet state still has the skipped key, but it has not yet been swept; status does not call it confirmed loss. | Start `spore msg recv-e2`; its expiry sweep classifies and records the loss. |
 | `message-gaps: warning` with confirmed losses | The receiver swept the skipped key after its deadline. Forward secrecy means that message can no longer be decrypted. | Treat those messages as permanently unavailable; do not retry them as recoverable. |
-| `message-gaps: error` | The configured state directory/key could not be read or authenticated. | Check the configured paths/key and preserve a backup before recovery. |
+| `message-gaps: error` | The configured state directory/key could not be read or authenticated, or confirmed loss could not be persisted to it. | Check the configured paths/key and preserve a backup before recovery; repair a named write failure before shutdown. |
 | `message-gaps: skipped` | No key path was available to the report, so encrypted gap state could not be inspected. | Configure `-state-key` (or its config default) and rerun status. |
 
 A gap check may include `next_action`. If the bounded loss identity list has
-reached its cap, an additional `message-gaps-detail` warning reports that the
-loss count is truncated. The persistent ledger is `<state-dir>/message-gaps.enc`;
+reached its cap, the `message-gaps` check itself reports that the published
+loss count is a lower bound. The persistent ledger is `<state-dir>/message-gaps.enc`;
 it is authenticated and encrypted with the E2 state key and records at most
 256 loss identities. When truncated, `LostTotal` is a lower bound (capped at
 256), not an exact lifetime total.

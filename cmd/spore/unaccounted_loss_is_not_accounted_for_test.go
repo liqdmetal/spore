@@ -223,6 +223,11 @@ var stubOnlyForOverlay = []string{
 	// load-bearing" while measuring nothing — the failure this list has
 	// already recorded twice.
 	"cmd/spore/gap_change_note_names_a_saturated_ledger_test.go",
+	// Added with the persistence-routing guard. It calls addMessageGapsCheck(),
+	// which the fix ADDS to status.go, so the pinned pre-fix status.go would
+	// leave it undefined and both overlay controls would measure a build
+	// failure instead of the defect.
+	"cmd/spore/message_gaps_status_routes_a_persistence_error_test.go",
 }
 
 // overlayRun writes the given pinned blobs into a temp tree and re-runs the
