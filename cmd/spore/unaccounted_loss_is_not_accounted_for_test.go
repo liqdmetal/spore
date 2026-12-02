@@ -211,6 +211,12 @@ func TestLostOnlyStillReports(t *testing.T) {
 // a pinned pre-fix blob, so the pin fails BY VALUE rather than by build error.
 var stubOnlyForOverlay = []string{
 	"cmd/spore/message_gaps_status_names_every_condition_test.go",
+	// Added with the capped-loss guard. The pinned blob 5188ee85 predates
+	// messageGapsCheck entirely, so any arm naming it fails to COMPILE there and
+	// the control would report "the fix is not load-bearing" while measuring
+	// nothing. MEASURED 2026-12-09: the first full-suite run after adding that
+	// guard failed here with "undefined: messageGapsCheck" at six sites.
+	"cmd/spore/message_gaps_status_names_a_capped_loss_test.go",
 }
 
 // overlayRun writes the given pinned blobs into a temp tree and re-runs the

@@ -93,6 +93,21 @@ func messageGapsCheck(gaps ratchetwire.GapReport) (status, detail, action string
 			len(gaps.Pending), gaps.LostTotal))
 		actions = append(actions, "Keep the receiver running until pending gaps arrive or expire; confirmed losses cannot be decrypted again.")
 	}
+	// LostTruncated means the persisted total SATURATED: LostTotal is a lower
+	// bound, not a count. MEASURED 2026-12-09 on the pre-fix tree: a report with
+	// LostTotal 4096 and LostTruncated true published "4096 confirmed lost
+	// message(s)." as an exact figure, while gapReportLines() on the SAME report
+	// printed "(showing the first 1 of 4096 lost)". Two consumers of one report
+	// disagreeing about how many facts it carries is the exact defect this
+	// function was introduced to fix; the persistence branch below already says
+	// "the lost count is a LOWER BOUND" for its own cause, and a saturated cap is
+	// the other way a published total stops being a total.
+	if gaps.LostTruncated {
+		parts = append(parts, fmt.Sprintf(
+			"Confirmed loss is capped at %d recorded message(s) and the persisted total saturated, so the count above is a LOWER BOUND.",
+			len(gaps.Lost)))
+		actions = append(actions, "Treat the confirmed-loss count as a floor: these cannot be decrypted again, and the scale is unknown until the ledger is unbounded.")
+	}
 	switch len(parts) {
 	case 0:
 		return "ok", "No recoverable or confirmed E2 message gaps recorded.", ""
