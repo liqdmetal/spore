@@ -1439,17 +1439,56 @@ func secureRecvCodec(fs *flag.FlagSet, chainType string) whisper.Codec {
 	if chainType == "dero" {
 		sc, err := secure.NewRecvCodecLegacy(base, key)
 		check(err)
-		// DERO WARNS RATHER THAN ARMS. Legacy receive still decodes
-		// non-envelope whispers because its native payload encryption is the
-		// secrecy layer there, so a pinned list could not cover the mail that
-		// actually arrives. Arming it would refuse legitimate old messages
-		// while the operator believed every message had been authenticated,
-		// which is the same defect as an unread halt flag. mailboxCodec makes
-		// this identical call for the identical reason.
-		if pins := pinsFromFlags(fs); len(pins) > 0 {
-			log.Printf("msg recv: WARNING — %d -pin value(s) IGNORED on chain dero: "+
-				"DERO whisper payloads carry no envelope signer, so no pinned key "+
-				"can be enforced on this chain", len(pins))
+		// DERO ARMS THE PIN ON ENVELOPES. Both halves of the old sentence were
+		// false, and the second half cost the operator enforcement they had
+		// asked for.
+		//
+		// WHAT THE OLD BRANCH CLAIMED: "DERO whisper payloads carry no envelope
+		// signer, so no pinned key can be enforced on this chain", emitted as a
+		// WARNING over a pin it then discarded. MEASURED 2026-12-09 by driving
+		// this function with -key and -pin set and handing it a signed envelope
+		// from a sender whose key was NOT pinned:
+		//
+		//   legacy codec, pin armed directly : cause=sender_not_pinned, refused
+		//   THIS shipped branch               : decoded, sigPub non-nil, cause=""
+		//
+		// So the codec CAN enforce a pin on DERO the moment one is armed -- the
+		// machinery is chain-agnostic and was never the problem -- and this
+		// branch threw the pin away instead. `secureSendCodec` builds a SIGNED
+		// envelope for -chain dero whenever -key and -peer-pub are given, so
+		// signed DERO mail is not hypothetical: it is what `msg send -chain dero
+		// -key ... -peer-pub ...` produces. An operator who pinned a contact and
+		// received forged mail on that chain was told policing was impossible.
+		//
+		// WHAT IS STILL TRUE, and is why this is not the strict codec. A
+		// DERO-native whisper is not an envelope at all: no signer exists to
+		// check, so a pin cannot cover it. That is ONE state, not the chain, and
+		// the armed line below names it instead of using it to refuse everything.
+		// A pin that refused native whispers would lock the user out of exactly
+		// the mail this branch exists to keep readable.
+		pins := pinsFromFlags(fs)
+		armPins(sc, pins, "msg recv", pinSourcesFor(fs, ""))
+		// THE RESIDUAL IS ONE STATE, AND IT IS ALWAYS NAMED -- armed or not.
+		//
+		// A pinned list covers ENVELOPES on this chain because the codec's
+		// enforcement is chain-agnostic; what it can never cover is a DERO-native
+		// whisper, which carries no signer to check. Said unconditionally because
+		// both directions of the mistake are live: an armed operator who is not
+		// told would read "ARMED" as "everything is policed", and an unarmed one
+		// reading only the generic NOT ARMED sentence is left believing pinning
+		// is a pure upgrade on this chain -- when pinning here narrows coverage to
+		// envelopes and cannot reach the rest. That is the operator-visible
+		// difference between this chain and evm/xmr/solana, and it was the one
+		// fact the old "IGNORED on chain dero" warning was reaching for.
+		if len(pins) > 0 {
+			log.Printf("msg recv: note — DERO native whispers carry no envelope "+
+				"signer, so the %d pinned key(s) refuse any envelope signed by "+
+				"someone else but CANNOT cover non-envelope DERO mail, which "+
+				"still decodes", len(pins))
+		} else {
+			log.Printf("msg recv: note — on chain dero a pin would cover only "+
+				"signed ENVELOPES; DERO native (non-envelope) whispers carry no "+
+				"signer, so they decode with or without a pin")
 		}
 		return sc
 	}

@@ -108,13 +108,44 @@ func TestSenderPinningAnnouncementControls(t *testing.T) {
 		}
 	}
 
-	// CONTROL 2: DERO still says nothing about pinning, because DERO whisper
-	// payloads carry no envelope signer -- secureRecvCodec returns DeroCodec
-	// before armPins is reached. Announcing "pinning not armed" there would
-	// imply the mechanism applies on a chain where no signer exists.
-	if out := recvLog(t, "dero", key, ""); strings.Contains(strings.ToLower(out), "pinning") {
-		t.Errorf("chain dero: the log now talks about pinning on a chain with no "+
-			"envelope signer, which implies an enforcement that cannot exist; log=%q", out)
+	// CONTROL 2 USED TO ASSERT THE OPPOSITE, AND ITS PREMISE WAS FALSE.
+	//
+	// It required that -chain dero say NOTHING about pinning, on the reasoning
+	// that "DERO whisper payloads carry no envelope signer -- secureRecvCodec
+	// returns DeroCodec before armPins is reached". MEASURED 2026-12-09: the
+	// second clause is wrong and the conclusion it supported was expensive. A
+	// secure.Codec still wraps DeroCodec on this branch (NewRecvCodecLegacy),
+	// and its pin check is chain-agnostic -- so with a key, a pin, and a SIGNED
+	// DERO envelope from an unpinned sender, the codec answered
+	// cause=sender_not_pinned and refused. `msg send -chain dero -key ...
+	// -peer-pub ...` mints exactly such envelopes, so the mail existed.
+	//
+	// The old branch therefore discarded a pin that WOULD have enforced and
+	// said policing was impossible. What is true is narrower: a DERO-NATIVE
+	// whisper is not an envelope, carries no signer, and a pin cannot cover it.
+	// So dero must announce its state like every other chain (the unarmed
+	// default must never be silent), and it must be the dero-specific sentence
+	// that names which mail the pin cannot reach.
+	out := recvLog(t, "dero", key, "")
+	lower := strings.ToLower(out)
+	if !strings.Contains(lower, "pinning") {
+		t.Errorf("chain dero: a receiver with a key and no pin said nothing about "+
+			"sender authentication, so the documented unpinned default is silent on a "+
+			"chain where a pin DOES enforce on envelopes; log=%q", out)
+	}
+	if !strings.Contains(lower, "native") && !strings.Contains(lower, "non-envelope") {
+		t.Errorf("chain dero: the announcement does not name the one state a pin "+
+			"cannot cover, so an operator reading it would think either everything or "+
+			"nothing is covered; log=%q", out)
+	}
+	// CONTROL 2b: and an ARMED dero pin is announced as armed, not as ignored.
+	armed := recvLog(t, "dero", key, pin)
+	if !strings.Contains(strings.ToLower(armed), "armed") {
+		t.Errorf("chain dero: an armed pin is not announced; log=%q", armed)
+	}
+	if strings.Contains(strings.ToLower(armed), "ignored") {
+		t.Errorf("chain dero: an armed pin still reports itself IGNORED, which is "+
+			"the discarded-pin defect; log=%q", armed)
 	}
 
 	// CONTROL 3: no key, no pin -- the missing-key warning still fires, so a
