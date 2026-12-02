@@ -445,11 +445,72 @@ func decodePointerSigned(codec Codec, p chain.Payload) (ephPub, bodyCID [32]byte
 // RecvChain polls any chain.Chain for incoming whispers/pointers, decoding with
 // codec, and delivers each exactly once.
 func RecvChain(ctx context.Context, c chain.Chain, codec Codec, opts chain.WatchOpts) (<-chan Msg, <-chan error) {
+	ch, errc, _ := RecvChainObservingRefusals(ctx, c, codec, opts, nil)
+	return ch, errc
+}
+
+// RecvChainObservingRefusals is RecvChain plus a receiver for payloads the codec
+// REFUSED, with the cause named.
+//
+// WHY THIS EXISTS. internal/whisper/refusal.go calls RefusalUnpinned "the one
+// cause that must never be silent", and internal/secure/codec.go repeats it at
+// the refusal site: "this is the one refusal that must never be silent".
+// MEASURED 2026-12-09 at 61042ed, both statements were false of every receive
+// path built on this function. RecvChain called decodeTextSigned /
+// decodePointerSigned and did nothing with `ok == false` but skip the payload,
+// and the Codec interface it is built on exposes only DecodeText /
+// DecodePointer, neither of which carries a cause. So from inside RecvChain a
+// payload refused BY THE PIN and a payload that was never ours were the same
+// event: both simply absent from the output channel.
+//
+// The consequences differed by path. `mailbox list` counts refusals durably in
+// refusals.json, so an operator there can see sender_not_pinned. `msg recv` --
+// the receive path docs/SENDER_AUTH.md documents for evm|xmr|solana -- ranged
+// over this channel and printed delivered messages only: measured, the whole
+// msgRecv body contained zero occurrences of "refus". A user who ran
+// `spore msg recv -pin <alice>` and got mail from Mallory therefore saw NOTHING:
+// no error, no count, no line. Enforcement was working and the operator could
+// not tell it from an empty inbox, which is precisely the collapse refusal.go
+// was written to prevent.
+//
+// THE OBSERVER IS OPTIONAL AND FIRES ON REFUSALS ONLY. A nil observer keeps the
+// old behaviour exactly, so every existing caller is unchanged. It is called
+// only when both decoders declined AND the codec implements RefusalExplainer,
+// so a plain Codec that cannot explain itself reports nothing rather than
+// reporting RefusalUnreported for every non-whisper payload on the chain.
+func RecvChainObservingRefusals(ctx context.Context, c chain.Chain, codec Codec, opts chain.WatchOpts, refused func(RefusalCause)) (<-chan Msg, <-chan error, <-chan RefusalCause) {
 	ch := make(chan Msg)
 	errc := make(chan error, 1)
+	// Buffered and one-way: the goroutine below must never block on a caller that
+	// stopped reading refusals, or a quiet receiver would stall delivery.
+	rc := make(chan RefusalCause, 16)
+	explainer, canExplain := codec.(RefusalExplainer)
 	go func() {
 		defer close(ch)
 		defer close(errc)
+		defer close(rc)
+		notify := func(p chain.Payload) {
+			if !canExplain {
+				return
+			}
+			cause := explainer.TextRefusalCause(p)
+			// RefusalNone means the payload DOES decode, so reporting it here would
+			// trade silence for a lie. A pointer payload that decodes can also reach
+			// here (the text decoder declined it), which is why this check is on the
+			// cause and not on the decoders' results alone.
+			if cause == RefusalNone {
+				return
+			}
+			select {
+			case rc <- cause:
+			default:
+				// A full buffer means nobody is reading. Dropping here loses a report;
+				// blocking would stall the receive loop. Delivery wins.
+			}
+			if refused != nil {
+				refused(cause)
+			}
+		}
 		in, werr := chain.Watch(ctx, c, opts)
 		for {
 			select {
@@ -471,7 +532,10 @@ func RecvChain(ctx context.Context, c chain.Chain, codec Codec, opts chain.Watch
 					case <-ctx.Done():
 						return
 					}
+					continue
 				}
+				// Neither decoder accepted it. That is a refusal, and now it is said.
+				notify(inc.Payload)
 			case err, ok := <-werr:
 				if !ok {
 					return
@@ -486,7 +550,7 @@ func RecvChain(ctx context.Context, c chain.Chain, codec Codec, opts chain.Watch
 			}
 		}
 	}()
-	return ch, errc
+	return ch, errc, rc
 }
 
 // Recv polls get_transfers (in:true) for incoming whispers and delivers each as

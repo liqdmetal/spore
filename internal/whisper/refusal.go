@@ -1,5 +1,7 @@
 package whisper
 
+import "github.com/liqdmetal/spore/internal/chain"
+
 // RefusalCause names WHY a payload did not decode.
 //
 // MEASURED before this existed (probe on the tree at ded8ec7): an armed codec
@@ -63,5 +65,28 @@ type RefusalExplainer interface {
 	// TextRefusalCause reports why DecodeText would refuse p. It returns
 	// RefusalNone when p decodes, and must never be used in place of an actual
 	// decode attempt.
-	TextRefusalCause(p []byte) RefusalCause
+	//
+	// THE ARGUMENT IS chain.Payload, NOT []byte, AND THAT IS A MEASURED FIX.
+	// MEASURED 2026-12-09 at 61042ed: this interface declared `p []byte` while
+	// the only codec that implements it -- secure.Codec, at
+	// internal/secure/codec.go:314 -- declares `TextRefusalCause(p
+	// chain.Payload) whisper.RefusalCause`. chain.Payload is a NAMED type
+	// (`type Payload []byte`), and a method taking a named type does not satisfy
+	// an interface method taking the underlying type. So the interface was
+	// UNIMPLEMENTABLE by any codec in this tree, and a compile-time assertion
+	// proved it:
+	//
+	//   cannot use (*Codec)(nil) (value of type *Codec) as
+	//   whisper.RefusalExplainer value: *Codec does not implement
+	//   whisper.RefusalExplainer (wrong type for method TextRefusalCause)
+	//        have TextRefusalCause(chain.Payload) whisper.RefusalCause
+	//        want TextRefusalCause([]byte) whisper.RefusalCause
+	//
+	// That is why the refusal surface could have existed and still been
+	// unreachable: even a caller that typed the assertion would have got
+	// `canExplain == false` for the only codec that has the method at all, and
+	// every refusal would have stayed silent. The declaration was also
+	// inconsistent with its own package -- DecodeText and DecodePointer in the
+	// Codec interface above both take chain.Payload.
+	TextRefusalCause(p chain.Payload) RefusalCause
 }
