@@ -135,9 +135,21 @@ func TestMailboxPinArmsOnceForEachOfSeveralContacts(t *testing.T) {
 }
 
 func TestMailboxWarnsThatAPinCannotBeEnforcedOnDero(t *testing.T) {
-	// A DERO whisper payload carries no envelope signer, so no pinned key can be
-	// checked. Accepting -pin silently there reproduces the exact defect: an
-	// operator who believes a trust anchor is armed when nothing reads it.
+	// A DERO NATIVE whisper payload carries no envelope signer, so no pinned key
+	// can be checked against it. Accepting -pin silently there reproduces the
+	// exact defect: an operator who believes a trust anchor covers everything
+	// when one shape of mail is outside it.
+	//
+	// THIS TEST USED TO REQUIRE THE WORD "IGNORED", AND THAT SENTENCE WAS FALSE.
+	// Measured 2026-12-10 through mailboxCodec: the old dero branch returned the
+	// bare whisper.DeroCodec{}, which cannot open an envelope at all, so a DERO
+	// mailbox with a pin for alice refused alice's OWN signed envelope and
+	// recorded it as cause_unreported. The pin was not merely unenforceable — the
+	// lane armed nothing AND threw away mail minted by the documented send path
+	// (secureSendCodec builds a signed envelope whenever -key and -peer-pub are
+	// given). "IGNORED on chain dero" understated coverage as badly as an
+	// overclaim would, and hid the discard. The arm now pins the usable claim: the
+	// residual is named as a SHAPE of mail, not as the whole chain.
 	r := newPinRig(t)
 	var buf bytes.Buffer
 	prev := log.Writer()
@@ -153,9 +165,16 @@ func TestMailboxWarnsThatAPinCannotBeEnforcedOnDero(t *testing.T) {
 	_ = mailboxCodec(fs, r.mailbox, "mailbox")
 
 	out := buf.String()
-	if !strings.Contains(out, "IGNORED") {
-		t.Fatalf("a -pin value on chain dero was accepted without telling the operator "+
-			"it cannot be enforced; log said: %q", out)
+	if strings.Contains(out, "IGNORED") {
+		t.Fatalf("a -pin value on chain dero is still reported as IGNORED, which was "+
+			"the discarded-pin defect rather than a caveat; log said: %q", out)
+	}
+	// The limitation must still be stated, or the fix trades an underclaim for
+	// an overclaim.
+	if !strings.Contains(out, "native") || !strings.Contains(out, "envelope") {
+		t.Fatalf("a -pin value on chain dero was accepted without telling the "+
+			"operator what it does not cover: a DERO native whisper carries no "+
+			"envelope signer, so it decodes with or without a pin. log said: %q", out)
 	}
 }
 

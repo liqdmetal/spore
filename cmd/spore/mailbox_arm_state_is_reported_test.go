@@ -97,19 +97,34 @@ func TestArmedMailboxStatesItsKeyCount(t *testing.T) {
 }
 
 // TestArmedMailboxSaysDeroIgnoresTheList is the caveat that stops the report
-// from overclaiming. Both DERO receive paths log that pins are IGNORED there
-// because its whisper payloads carry no envelope signer; printing a bare
-// "ARMED" would tell a DERO operator their mail is authenticated when no pin
-// can be enforced on that chain at all.
+// from overclaiming, and its NAME is now wrong on purpose: the word it requires
+// is "covers ... only", not "IGNORED".
+//
+// The old arm required "IGNORED on dero", and that sentence was false. Measured
+// 2026-12-10 through mailboxCodec: the DERO branch returned the bare
+// whisper.DeroCodec{}, which cannot open an envelope at all, so a mailbox with a
+// pin for alice refused alice's OWN signed envelope and recorded it as
+// cause_unreported. "IGNORED" understated coverage as badly as an overclaim
+// would, and it hid the discard: the operator was told the pin was the
+// unenforceable half while their mail was being thrown away.
+//
+// The caveat itself is still required. A DERO-native whisper carries no envelope
+// signer, so a pin cannot cover it, and printing a bare "ARMED" would tell a DERO
+// operator their mail is authenticated when one shape of it is outside the pin.
 func TestArmedMailboxSaysDeroIgnoresTheList(t *testing.T) {
 	dir := t.TempDir()
 	pinsFileWith(t, dir,
 		`{"pins":["0000000000000000000000000000000000000000000000000000000000000001"]}`)
 
 	out := runMailboxList(t, dir)
-	if !strings.Contains(out, "IGNORED on dero") {
-		t.Fatalf("an armed mailbox claimed enforcement without naming the chain "+
-			"where no pin can be enforced: %q", out)
+	if strings.Contains(out, "IGNORED") {
+		t.Fatalf("an armed mailbox still says the DERO pin is IGNORED, which was the "+
+			"discarded-pin defect: the pin is armed on this chain and only fails to "+
+			"cover one shape of mail: %q", out)
+	}
+	if !strings.Contains(out, "Native") && !strings.Contains(out, "native") {
+		t.Fatalf("an armed mailbox claimed enforcement without naming the shape of "+
+			"DERO mail no pin can cover (a native whisper carries no envelope signer): %q", out)
 	}
 }
 
@@ -248,7 +263,7 @@ func TestControlThePreFixMailboxListHadNoArmReport(t *testing.T) {
 	// ...while still producing the line the fix must not disturb, which is what
 	// makes this a control for THIS defect rather than for the file as a whole.
 	if !strings.Contains(body, "no messages") {
-		t.Fatalf("PREFIX_BLOB does not print \"no messages\"; it is not the "+
+		t.Fatalf("PREFIX_BLOB does not print \"no messages\"; it is not the " +
 			"mailboxList this change edits")
 	}
 }

@@ -278,17 +278,53 @@ func mailboxCodec(fs *flag.FlagSet, m *mailbox.Mailbox, where string) whisper.Co
 	pins := append(pinsFromFlags(fs), pinsFromFile(m.Dir())...)
 	src := pinSourcesFor(fs, mailboxPinsFile)
 	if strings.EqualFold(chainType, "dero") {
-		// DERO encrypts the whisper payload to the wallet natively, so there is
-		// no envelope and therefore no sender SIGNATURE to pin against. Saying
-		// so is the whole point: silently accepting -pin here would leave the
-		// operator believing a trust anchor was armed when nothing can enforce
-		// it, which is the same defect as an unread halt flag.
+		// THE MAILBOX'S DERO LANE THREW THE PIN AWAY *AND* REFUSED EVERY SIGNED
+		// ENVELOPE. Both halves of the old comment were false.
+		//
+		// WHAT THE OLD BRANCH CLAIMED: "DERO encrypts the whisper payload to the
+		// wallet natively, so there is no envelope and therefore no sender
+		// SIGNATURE to pin against", emitted as a WARNING over a pin it then
+		// discarded by returning the bare whisper.DeroCodec{}.
+		//
+		// MEASURED 2026-12-10 through mailboxCodec, the function both shipped
+		// daemons call, on a mailbox holding an armed pin for alice:
+		//
+		//   alice (pinned)   signed envelope -> NOT DELIVERED, cause_unreported
+		//   mallory (unpinned) signed envelope -> NOT DELIVERED, cause_unreported
+		//   native DERO whisper -> DELIVERED
+		//
+		// So the only DERO mail this lane could ever accept was the native whisper
+		// that carries no signer at all — exactly the one shape no pin can police.
+		// And `msg send -chain dero -key ... -peer-pub ...` mints SIGNED envelopes,
+		// so the documented DERO send path produced mail this inbox refused, and
+		// counted it under a cause that names nothing. A user who pinned a contact,
+		// sent to them on this chain, and watched the message never arrive was told
+		// the pin was IGNORED and could not have concluded that the mail itself was
+		// being thrown away.
+		//
+		// The mechanism exists and is chain-agnostic: secure.Codec's pin check runs
+		// on the unwrapped envelope, after Open, so a pin enforces on DERO envelopes
+		// the moment this branch arms one. This is the same fix `msg recv -chain
+		// dero` already carries, applied to the surface that had not been measured.
+		//
+		// WHAT IS STILL TRUE, and is why this is the LEGACY codec and not the strict
+		// one: a DERO-native whisper is not an envelope at all, so no signer exists
+		// to check and a pin cannot cover it. Switching to NewRecvCodec would
+		// refuse that mail outright and brick the one path that works on this chain.
+		// The residual is ONE STATE, named below, not the whole chain.
+		sc, err := secure.NewRecvCodecLegacy(whisper.DeroCodec{}, m.Key())
+		check(err)
+		armPins(sc, pins, where, src)
 		if len(pins) > 0 {
-			log.Printf("%s: WARNING — %d pinned key(s) IGNORED on chain dero (from %s): "+
-				"DERO whisper payloads carry no envelope signer, so no pinned key can "+
-				"be enforced on this chain", where, len(pins), src.sourceName())
+			log.Printf("%s: note — DERO native whispers carry no envelope signer, so "+
+				"the %d pinned key(s) refuse any envelope signed by someone else but "+
+				"CANNOT cover non-envelope DERO mail, which still decodes", where, len(pins))
+		} else {
+			log.Printf("%s: note — on chain dero a pin would cover only signed "+
+				"ENVELOPES; DERO native (non-envelope) whispers carry no signer, so "+
+				"they decode with or without a pin", where)
 		}
-		return whisper.DeroCodec{}
+		return sc
 	}
 	// Public chains (evm/xmr/solana): pointer-whispers are wrapped E2E to our
 	// pubkey, so decrypt the envelope with the same mailbox key that decrypts
@@ -949,9 +985,18 @@ func reportArmState(dir string) {
 		return
 	}
 	fmt.Printf("sender pin list: ARMED -- %d key(s) from %s; mail signed by any other "+
-		"key will not decode on evm/xmr/solana\n", len(pins), mailboxPinsFile)
-	fmt.Println("(IGNORED on dero: its whisper payloads carry no envelope signer, so this " +
-		"list cannot be enforced there -- see the `mailbox run` warning)")
+		"key will not decode\n", len(pins), mailboxPinsFile)
+	// THE OLD LINE SAID "IGNORED on dero" AND THAT WAS FALSE IN BOTH DIRECTIONS.
+	//
+	// It told an operator their allowlist is unenforceable on DERO, while the
+	// mailbox lane in fact armed nothing AND refused every signed DERO envelope
+	// (measured 2026-12-10: a mailbox with a pin for alice refused alice's own
+	// signed envelope as well as mallory's). A caveat that understates coverage
+	// is the same defect class as one that overstates it: both leave the reader
+	// unable to tell what the pin does. The state is one shape of mail, not one
+	// chain, so it is named as such.
+	fmt.Println("(on dero this list covers signed ENVELOPES only: a DERO-native " +
+		"whisper carries no envelope signer, so it decodes with or without a pin)")
 }
 
 func reportRefusals(m *mailbox.Mailbox) {
