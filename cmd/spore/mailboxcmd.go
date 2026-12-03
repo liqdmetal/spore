@@ -710,6 +710,15 @@ func mailboxList(args []string) {
 	if note := undatedRetentionNote(undated); note != "" {
 		fmt.Print("\n" + note)
 	}
+	// SAME SHAPE AS THE UNDATED NOTE ABOVE, for the same reason: a fact about
+	// the rows that the rows themselves do not show. MEASURED 2026-12-13 with
+	// one signed and two unsigned records in one dir -- the list printed three
+	// identical rows and the word "unsigned" never appeared.
+	if _, withheld, unattributed := attributionTally(msgs); unattributed > 0 || withheld > 0 {
+		if note := unattributedDeliveryNote(unattributed, withheld); note != "" {
+			fmt.Print("\n" + note)
+		}
+	}
 	// A LIST OF SURVIVORS IS NOT A LIST OF THE LOG.
 	//
 	// readAll() skips every line it can neither decrypt nor parse, by
@@ -829,6 +838,62 @@ func receivedStamp(receivedAt int64, layout string) string {
 		return "received-time unrecorded"
 	}
 	return time.Unix(receivedAt, 0).UTC().Format(layout)
+}
+
+// attributionTally counts, over the rows a list is about to print, how many
+// carry a signature this mailbox can vouch for.
+//
+// EMPTY SenderSigPub IS NOT ONE FACT -- see printMessage's four states. A
+// withheld signer was VERIFIED at delivery and then de-identified by policy, so
+// counting it as unattributed would accuse a record the mailbox actually
+// authenticated. Only the plain-empty case is unattributed.
+func attributionTally(msgs []mailbox.Message) (signed, withheld, unattributed int) {
+	for _, msg := range msgs {
+		switch {
+		case validSenderSigPub(msg.SenderSigPub):
+			signed++
+		case msg.SignerWithheld:
+			withheld++
+		default:
+			unattributed++
+		}
+	}
+	return signed, withheld, unattributed
+}
+
+// unattributedDeliveryNote states how much of the inbox above carries no
+// verified signer.
+//
+// THE COUNT, NOT A ROW MARKER. The list is a survey; a per-row column would
+// need 12 more characters of width on a table that already truncates previews,
+// and the recipient's question is "how much of this can I trust", which is an
+// aggregate. `mailbox get` stays the per-record answer and this sentence points
+// at it rather than restating four states in a footer.
+//
+// A PIN CANNOT COVER THESE. That is bar 1's residual stated where it is
+// actionable: sender pinning only polices signed envelopes, so a record with no
+// signature is outside the mechanism entirely. Saying "unauthenticated" without
+// that would leave an operator believing arming a pin would fix the remainder.
+func unattributedDeliveryNote(unattributed, withheld int) string {
+	var b strings.Builder
+	if unattributed > 0 {
+		fmt.Fprintf(&b, "%d of the message(s) above %s NO verified signer: this "+
+			"inbox cannot say who sent %s, and sender pinning can never cover %s "+
+			"(a pin polices signed envelopes, so it has no signer to check here).\n",
+			unattributed, plural(unattributed, "carries", "carry"),
+			plural(unattributed, "it", "them"), plural(unattributed, "it", "them"))
+		fmt.Fprintf(&b, "(on DERO a native whisper carries no envelope signer at "+
+			"all, which is this shape; `mailbox get` states attribution per record)\n")
+	}
+	if withheld > 0 {
+		fmt.Fprintf(&b, "%d further message(s) %s signed, and this mailbox %s the "+
+			"signer withheld by its -privacy policy: %s were authenticated at "+
+			"delivery and are NOT part of the count above.\n",
+			withheld, plural(withheld, "was", "were"),
+			plural(withheld, "keeps", "keep"),
+			plural(withheld, "they", "they"))
+	}
+	return b.String()
 }
 
 // undatedRetentionNote states what happens to a record whose received time was
