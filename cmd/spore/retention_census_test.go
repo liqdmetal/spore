@@ -5,6 +5,7 @@ import (
 	"go/parser"
 	"go/token"
 	"os"
+	"regexp"
 	"sort"
 	"strings"
 	"testing"
@@ -143,16 +144,28 @@ func TestEveryRenderedRetentionPolicyGoesThroughTheOneRenderer(t *testing.T) {
 		}
 	}
 
-	// Read the two files and require RetentionText inside the same call.
+	// Read the two files and require a delegation to the one renderer inside
+	// them. THE MATCH IS ON THE RENDERER FAMILY, not on one literal name, and
+	// that is a widening in the guard's own subject rather than a relaxation of
+	// it: `RetentionText(ttl)` is `RetentionTextFor(ttl, false)`, one renderer
+	// with an axis, and a site that calls either is delegating. Before this the
+	// check spelled `mailbox.RetentionText(` with the paren, so a site that
+	// reached the SAME renderer with the reclaim setting known -- the correct
+	// call, since the flag is in scope at both daemons -- failed a guard whose
+	// stated subject is "is this site echoing the raw duration". The control
+	// below still separates the two shapes: it requires the UNDELEGATED form to
+	// be a site, and the raw `*logTTL` interpolated with no renderer at all is
+	// what the failing shape looks like.
+	var rendererCall = regexp.MustCompile(`mailbox\.RetentionText(For)?\(`)
 	for file := range perFile {
 		src, err := os.ReadFile(file)
 		if err != nil {
 			t.Fatalf("read %s: %v", file, err)
 		}
-		if !strings.Contains(string(src), "mailbox.RetentionText(") {
+		if !rendererCall.MatchString(string(src)) {
 			t.Fatalf("%s renders a retention policy but never calls "+
-				"mailbox.RetentionText, so it is echoing the configured duration "+
-				"back instead of stating the policy in force", file)
+				"mailbox.RetentionText/mailbox.RetentionTextFor, so it is echoing the "+
+				"configured duration back instead of stating the policy in force", file)
 		}
 	}
 }

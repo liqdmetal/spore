@@ -533,7 +533,16 @@ func mailboxRun(args []string) {
 		m.SetNoSenderLog(true)
 		log.Printf("mailbox: privacy mode — sender not recorded in the message log")
 	}
-	log.Printf("mailbox: message log is ENCRYPTED; retention %s", mailbox.RetentionText(*logTTL))
+	// THE ANNOUNCEMENT NOW STATES THE RECLAIM SETTING, because retention has a
+	// fourth consequence and this line named three. A sealed-shaped line that
+	// will not open is KEPT FOR EVER by default (no TTL can ever reach it) and
+	// DESTROYED at every pass when -reclaim-unreadable is on. Both daemons
+	// print this line at startup and it read identically either way, so the one
+	// surface that announces the policy could not say which log it was
+	// describing. m.ReclaimsUnreadable() answers it and had no production
+	// caller before this change.
+	log.Printf("mailbox: message log is ENCRYPTED; retention %s",
+		mailbox.RetentionTextFor(*logTTL, m.ReclaimsUnreadable()))
 
 	c := msgBackend(fs) // build the named chain.Chain backend
 	codec := mailboxCodec(fs, m, "mailbox")

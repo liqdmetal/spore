@@ -365,7 +365,11 @@ func mailboxHost(args []string) {
 	}()
 
 	log.Printf("mailbox host: ONE shared %s chain watcher for %d mailboxes (poll every %s) — chain RPC load does not grow with user count", c.Name(), len(boxes), *interval)
-	log.Printf("mailbox host: privacy mode=%v (sender not logged), log retention %s, auto-burn=%v", *privacy, mailbox.RetentionText(*logTTL), *autoBurn)
+	// States the RECLAIM policy in force for every user, because the retention
+	// line had a fourth consequence and named three (see RetentionTextFor).
+	// The flag is what every box was given above, so it is the policy in force
+	// for the whole host -- one line for N boxes, not one per box.
+	log.Printf("mailbox host: privacy mode=%v (sender not logged), log retention %s, auto-burn=%v", *privacy, mailbox.RetentionTextFor(*logTTL, *reclaim), *autoBurn)
 	for _, b := range boxes {
 		auth := "open"
 		if b.tok != "" {

@@ -1,7 +1,6 @@
 package mailbox
 
 import (
-	"fmt"
 	"time"
 )
 
@@ -55,49 +54,6 @@ import (
 // passes still rewrite the file. The consequence stated here is about AGE; the
 // residue is stated beside it.
 func RetentionText(ttl time.Duration) string {
-	switch {
-	case ttl > 0:
-		// THE ENABLED BRANCH CARRIES THE SAME RESIDUE AS THE DISABLED ONES, and
-		// that asymmetry is what this fixes. Both opt-out branches were taught to
-		// say what a pass still destroys beside the age consequence; the branch
-		// that is IN FORCE -- the one an ordinary operator runs -- said only "a
-		// message older than this is dropped".
-		//
-		// MEASURED 2026-12-03 at 1f41cff, driving the real Trim at
-		// DefaultLogTTL (720h) over a four-record log: one undated legacy
-		// record, one stamped 200 days AHEAD, one stamped 400 days old, one
-		// fresh.
-		//
-		//     RetentionText(720h) = "720h0m0s (a message older than this is
-		//                            dropped)"
-		//     TrimReport          kept 2, rotted 1, undated 1, future 1
-		//     surviving           future, live
-		//
-		// Two of the four records are gone and one was REWRITTEN, so "a message
-		// older than this is dropped" describes 1 of the 3 events. An undated
-		// legacy record is destroyed under this policy (correct, and bar 4's own
-		// stated residual) and a future-stamped record has its timestamp
-		// replaced (also correct); neither is an age drop, and the surface that
-		// announces the policy named neither.
-		//
-		// This is not pedantry on a log line. The operator reads this ONCE, at
-		// startup, to decide whether the retention window they typed is the one
-		// that is running. A policy that says "older than" while destroying
-		// records whose age is unprovable understates what it removes from a
-		// mailbox whose whole promise is being compostable.
-		return fmt.Sprintf("%s (a message older than this is dropped; a legacy "+
-			"record whose age cannot be proven is dropped rather than retained, "+
-			"and a record stamped ahead of this machine's clock is re-stamped "+
-			"so retention applies from now)", ttl)
-	case ttl == 0:
-		return "DISABLED for AGE (ttl 0) — nothing in the message log ever rots for age and the log grows without bound. " +
-			"A pass still REMOVES corrupt line(s) that nothing could ever recover and still SEALS surviving " +
-			"legacy plaintext, so a trim at this setting is not a no-op: it rewrites the file and reports what it dropped"
-	default:
-		return fmt.Sprintf("DISABLED for AGE (ttl %s is negative, which disables rot entirely rather than failing: "+
-			"0 and any negative value mean the same thing) — nothing in the message log ever rots for age and the log "+
-			"grows without bound. A pass still REMOVES corrupt line(s) that nothing could ever recover and still SEALS "+
-			"surviving legacy plaintext, so a trim at this setting is not a no-op: it rewrites the file and "+
-			"reports what it dropped", ttl)
-	}
+	return RetentionTextFor(ttl, false)
 }
+
