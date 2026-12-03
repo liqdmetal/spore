@@ -77,9 +77,27 @@ const (
 	// Remedy: pass -key.
 	RefusalNoKey RefusalCause = "no_receive_key"
 
-	// RefusalUndecryptable: envelope-shaped and addressed to us in form, but it
-	// did not open under our key. Remedy: the sender used the wrong recipient
-	// key.
+	// RefusalUndecryptable: the envelope did not authenticate for us.
+	//
+	// FOUR SITUATIONS SHARE THIS CAUSE AND THE FORMAT CANNOT TELL THEM APART.
+	// MEASURED 2026-12-03 at 6fea424 by driving the real codec over four
+	// payloads built with the repo's own fixture idiom:
+	//
+	//   forged signature byte      cause="undecryptable"  ErrSig
+	//   envelope for a stranger    cause="undecryptable"  ErrSig
+	//   clobbered ciphertext       cause="undecryptable"  ErrSig
+	//   opened with a wrong key    cause="undecryptable"  ErrSig
+	//
+	// They are inseparable BY CONSTRUCTION, not by oversight: the signed
+	// transcript binds OUR public key, so an envelope built for another
+	// recipient fails the same check a forgery fails, and `openSigned` verifies
+	// the signature BEFORE it decrypts. There is no field left to branch on.
+	//
+	// So this cause may say "it did not authenticate" and NOTHING MORE. It must
+	// not name one remedy, which is what it used to do ("the sender used the
+	// wrong recipient key") -- true of one of the four and wrong about the
+	// other three, where the useful action is to check the channel rather than
+	// to ask the sender for different keys.
 	RefusalUndecryptable RefusalCause = "undecryptable"
 
 	// RefusalUnsigned: strict mode refused a legacy unsigned envelope that DID
