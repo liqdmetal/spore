@@ -1158,20 +1158,65 @@ func reportRefusals(m *mailbox.Mailbox) {
 	if len(counts) == 0 {
 		return
 	}
-	causes := make([]string, 0, len(counts))
+	// THE TOTAL COUNTS ONLY CAUSES THIS BUILD CAN PRODUCE.
+	//
+	// MEASURED 2026-12-14 with the shipping binary over a mailbox dir holding
+	// refusals.json = {"sender_not_pinned": 2, "totally_invented_cause": 999}:
+	//
+	//     1001 payload(s) were dropped and never reached this inbox:
+	//         sender_not_pinned=2 totally_invented_cause=999
+	//
+	// Two payloads were refused; 999 was a key this build cannot write and
+	// cannot name the meaning of. The total is the number an operator acts on,
+	// so summing an unattributable count into it states a figure no code path
+	// supports -- and the trailer explained one cause, leaving 999 unexplained
+	// on screen.
+	//
+	// Unknown keys are RENDERED, never dropped: a record written by another
+	// build holds real refusals, and hiding them would be the ABSENT-vs-ZERO
+	// failure this file exists to fix. They are simply kept OUT of the total and
+	// named as unrecognised, because "999 payloads were dropped" and "999 sits
+	// under a cause this build does not define" have opposite remedies -- audit
+	// the mailbox against a build that writes it, versus trust the record.
+	known := make([]string, 0, len(counts))
+	unknown := make([]string, 0)
 	for c := range counts {
-		causes = append(causes, string(c))
+		if whisper.IsKnownRefusalCause(c) {
+			known = append(known, string(c))
+		} else {
+			unknown = append(unknown, string(c))
+		}
 	}
-	sort.Strings(causes)
+	sort.Strings(known)
+	sort.Strings(unknown)
 	total := 0
-	parts := make([]string, 0, len(causes))
-	for _, c := range causes {
+	parts := make([]string, 0, len(known))
+	for _, c := range known {
 		total += counts[whisper.RefusalCause(c)]
 		parts = append(parts, fmt.Sprintf("%s=%d", c, counts[whisper.RefusalCause(c)]))
 	}
-	fmt.Printf("%d payload(s) were dropped and never reached this inbox: %s\n",
-		total, strings.Join(parts, " "))
-	fmt.Println("(a refusal is enforcement, not an outage: sender_not_pinned means " +
-		"the signer is not in your -pin list, and the remedy is to pin it if you " +
-		"trust it — not to ignore the payload)")
+	unattributed := 0
+	unknownParts := make([]string, 0, len(unknown))
+	for _, c := range unknown {
+		unattributed += counts[whisper.RefusalCause(c)]
+		unknownParts = append(unknownParts, fmt.Sprintf("%s=%d", c, counts[whisper.RefusalCause(c)]))
+	}
+	if len(parts) > 0 {
+		fmt.Printf("%d payload(s) were dropped and never reached this inbox: %s\n",
+			total, strings.Join(parts, " "))
+	} else if len(unknownParts) > 0 {
+		fmt.Println("no payload(s) were refused under a cause this build defines")
+	}
+	if len(unknownParts) > 0 {
+		// Named, counted, and explicitly NOT added to the figure above.
+		fmt.Printf("the durable record also holds %d count(s) this build does not "+
+			"define (%s), which are NOT included above: another build wrote them, "+
+			"and this one cannot say what they mean\n",
+			unattributed, strings.Join(unknownParts, " "))
+	}
+	if len(parts) > 0 {
+		fmt.Println("(a refusal is enforcement, not an outage: sender_not_pinned means " +
+			"the signer is not in your -pin list, and the remedy is to pin it if you " +
+			"trust it — not to ignore the payload)")
+	}
 }

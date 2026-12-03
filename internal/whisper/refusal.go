@@ -21,6 +21,48 @@ import "github.com/liqdmetal/spore/internal/chain"
 // cannot verify. These causes have OPPOSITE remedies -- pin that signer if you
 // trust them, versus ignore the payload, it was never yours -- so they must not
 // collapse into one value.
+// KnownRefusalCauses returns the closed vocabulary this build can produce.
+//
+// THE FILE IS BOUNDED BY THIS LIST AND NOTHING ENFORCED IT. `refusals.json`
+// is written only from in-memory counts, so in normal operation every key is
+// one of these seven -- and `loadRefusals` validated nothing, so a record
+// carrying any other key loaded as a genuine refusal.
+//
+// MEASURED 2026-12-14 with the shipping binary, a mailbox dir whose
+// refusals.json held {"sender_not_pinned": 2, "totally_invented_cause": 999}:
+//
+//     spore.exe mailbox list -dir <that dir>
+//     1001 payload(s) were dropped and never reached this inbox:
+//         sender_not_pinned=2 totally_invented_cause=999
+//
+// The real number was TWO. A record this build cannot have written reported
+// 999 phantom refusals on the surface whose whole purpose is telling an
+// operator why mail was dropped, and the trailer explained only
+// `sender_not_pinned`, so nothing on screen said 999 was unaccountable.
+//
+// Unknown causes are still RENDERED rather than dropped -- an older or newer
+// build's record must not silently lose a real count -- but they are now
+// rendered as unrecognised, because "999 payloads were dropped" and "999 was a
+// cause this build does not define" have opposite remedies (audit the mailbox
+// dir versus trust the record).
+func KnownRefusalCauses() []RefusalCause {
+	return []RefusalCause{
+		RefusalNotEnvelope, RefusalNoKey, RefusalUndecryptable,
+		RefusalUnsigned, RefusalUnpinned, RefusalInner, RefusalUnreported,
+	}
+}
+
+// IsKnownRefusalCause reports whether c is in this build's vocabulary.
+// RefusalNone is not a cause and is not a member.
+func IsKnownRefusalCause(c RefusalCause) bool {
+	for _, known := range KnownRefusalCauses() {
+		if known == c {
+			return true
+		}
+	}
+	return false
+}
+
 type RefusalCause string
 
 const (
