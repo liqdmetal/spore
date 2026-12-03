@@ -50,12 +50,27 @@ type LoadReport struct {
 	SenderTooLong int `json:"sender_too_long"` // lines refused for sender bytes
 	LinesExpired  int `json:"lines_expired"`   // lines already past LineTTL at load
 	RoomsKept     int `json:"rooms_kept"`      // rooms that survived
+	// RoomsUnstated is the ABSENT-vs-ZERO split on the snapshot itself: the
+	// file loaded but did not NAME any rooms (the `rooms` key is missing, or
+	// explicitly null), which is not the same fact as a snapshot that says the
+	// box had none. MEASURED 2026-12-12 through NewPersistentBox over seven
+	// snapshot shapes: `{}`, `null` and `{"rooms":null}` all returned
+	// Empty()==true with RoomsKept==0, byte-identical on the operator surface to
+	// the well-formed empty snapshot `{"rooms":{}}` that this build's own
+	// saveBox writes. So a file that never said what rooms exist -- a future
+	// schema, a hand edit, or the hostile-input case this file's own header
+	// names -- read as a clean start and the daemons logged nothing at all.
+	RoomsUnstated bool `json:"rooms_unstated"`
 }
 
-// Empty reports whether loading dropped nothing, so a caller can stay quiet on
-// a clean start instead of printing a row of zeroes every time.
+// Empty reports whether loading dropped nothing AND the snapshot said what it
+// held, so a caller can stay quiet on a clean start instead of printing a row
+// of zeroes every time. An unstated snapshot is NOT empty: reporting it as one
+// is the absent-as-zero shape, where "this box has no rooms" and "this file
+// does not say what rooms exist" print the same nothing.
 func (r LoadReport) Empty() bool {
-	return r.RoomsDropped == 0 && r.NamesTooLong == 0 && r.LinesDropped == 0 &&
+	return !r.RoomsUnstated &&
+		r.RoomsDropped == 0 && r.NamesTooLong == 0 && r.LinesDropped == 0 &&
 		r.DataTooLong == 0 && r.SenderTooLong == 0 && r.LinesExpired == 0
 }
 
@@ -121,7 +136,12 @@ func loadBox(b *Box) error {
 	sort.Strings(names)
 
 	now := time.Now()
-	var report LoadReport
+	// A snapshot that does not NAME its rooms is a distinct fact from one that
+	// says it has none. json.Unmarshal leaves the map nil for a missing key AND
+	// for an explicit null, and allocates it for `{}`, so nil is exactly the
+	// "the file did not say" case. Recorded before the loop because the loop
+	// would otherwise report a tidy zero for a file that stated nothing.
+	var report = LoadReport{RoomsUnstated: st.Rooms == nil}
 	cutoff := int64(0)
 	if b.cfg.LineTTL > 0 {
 		cutoff = now.Add(-b.cfg.LineTTL).UnixMilli()
