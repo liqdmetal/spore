@@ -1010,6 +1010,31 @@ func printMessage(prefix string, msg mailbox.Message) {
 	signer := "unsigned: no signature vouches for the claimed sender"
 	if validSenderSigPub(msg.SenderSigPub) {
 		signer = "signed by " + msg.SenderSigPub
+	} else if msg.NoEnvelope {
+		// NOT AN ENVELOPE, SO NOT AN UNSIGNED SENDER.
+		//
+		// A DERO native whisper is encrypted to the recipient by the wallet
+		// itself: there is no envelope, no signer, and no pin can ever cover
+		// it. MEASURED 2026-12-14 through Mailbox.Deliver with the codec the
+		// shipped `mailbox run -chain dero` builds, this record was stored as
+		//
+		//   {"kind":"text","txid":"native-tx","sender":"dero-sender-xyz",
+		//    "received_at":1796312540,"size":19,"text":"native dero whisper"}
+		//
+		// and rendered by the branch below as "unsigned: no signature vouches
+		// for the claimed sender". That sentence blames the SENDER for a
+		// property of the CHAIN'S FORMAT. On this chain nothing could have
+		// signed it, so an operator reading it would demand a signature that
+		// does not exist -- and would distrust a correspondent who did nothing
+		// wrong, which is the same error this function's OWN comment records
+		// being made before against withheld signers, one direction over.
+		//
+		// The distinction is also bar 1's open half stated exactly: the 'delete'
+		// half holds only where inbox records are signed, and this is the one
+		// shape on this chain that never can be.
+		signer = "no signer can exist on this payload: it is this chain's own "
+		signer += "native format, which carries no envelope, so no signature and "
+		signer += "no pin can cover it (a fact about the format, not the sender)"
 	} else if msg.SignerWithheld {
 		// A WITHHELD SIGNER AND A RETAINED SIGNATURE CANNOT BOTH BE TRUE.
 		//

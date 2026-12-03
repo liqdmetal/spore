@@ -423,6 +423,35 @@ type SenderSignedCodec interface {
 	DecodePointerSender(p chain.Payload) (ephPub, bodyCID [32]byte, senderSigPub []byte, ok bool)
 }
 
+// EnvelopeAwareCodec is implemented by a codec that can say whether a payload
+// arrived inside an envelope AT ALL.
+//
+// WHY THIS IS NOT SenderSignedCodec. Those two questions look alike and are not:
+// SenderSignedCodec answers "which key signed this", which is only meaningful
+// once something was signed. This answers "was there ever a container that could
+// carry a signature" -- and on DERO the answer is structurally NO for the
+// chain's own whisper format, because the wallet encrypts the payload to the
+// recipient itself. There is no envelope, no signer, and no pin can cover it.
+//
+// MEASURED 2026-12-14 through Mailbox.Deliver with the codec the shipped
+// `mailbox run -chain dero` builds (NewRecvCodecLegacy), over a native whisper:
+//
+//	{"kind":"text","txid":"native-tx","sender":"dero-sender-xyz",
+//	 "received_at":1796312540,"size":19,"text":"native dero whisper"}
+//
+// Not one field said the payload carried no envelope. The only trace was the
+// ABSENCE of sender_sig_pub -- the identical absence an injected unsigned
+// payload leaves -- so the record could not separate bar 1's "this chain cannot
+// authenticate this shape of mail" from "someone posted unattributable mail".
+// Those have opposite remedies: accept-and-explain versus distrust-the-sender.
+//
+// A codec that does not implement it is not an error: the record then says
+// nothing about envelope-ness, which is honest for a record written before this
+// field existed. Inventing a value there would be the defect, not the fix.
+type EnvelopeAwareCodec interface {
+	PayloadIsEnvelope(p chain.Payload) bool
+}
+
 // decodeTextSigned uses the sender-aware decode when the codec offers it, so the
 // verified signer is carried instead of discarded.
 func decodeTextSigned(codec Codec, p chain.Payload) (string, []byte, bool) {

@@ -316,6 +316,18 @@ func (c *Codec) TextRefusalCause(p chain.Payload) whisper.RefusalCause {
 	return cause
 }
 
+// PayloadIsEnvelope implements whisper.EnvelopeAwareCodec: reports whether p
+// arrived inside a container that COULD carry a signature, as opposed to a
+// payload the chain itself encrypted (a DERO native whisper) or plaintext.
+//
+// This reads the kind byte and nothing else, so it cannot fail and needs no key:
+// the question is about the SHAPE of the bytes, not their contents. A codec that
+// stays silent about envelope-ness leaves the record unstated, which is honest;
+// guessing here would put a value on a record that never measured it.
+func (c *Codec) PayloadIsEnvelope(p chain.Payload) bool {
+	return HasEnvelopeKind(p)
+}
+
 // unwrapSenderCause is the single place that decides whether a payload decodes,
 // and names the reason when it does not.
 func (c *Codec) unwrapSenderCause(p chain.Payload) (plain, senderSigPub []byte, cause whisper.RefusalCause) {

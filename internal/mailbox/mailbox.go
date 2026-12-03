@@ -405,6 +405,29 @@ type Message struct {
 	// in the direction that ACCUSES the sender. The operator promise is "cannot
 	// tell WHO", and "this was signed" is not who.
 	SignerWithheld bool `json:"signer_withheld,omitempty"`
+	// NoEnvelope records that this payload did not arrive inside an envelope AT
+	// ALL, so no signature could ever have vouched for it and no pin could ever
+	// have covered it. It is a fact about the CHAIN'S OWN FORMAT, not about the
+	// sender's behaviour.
+	//
+	// WHY IT MUST BE ITS OWN FIELD. Before this existed, a native DERO whisper
+	// (the wallet encrypts to the recipient itself, so there is no envelope)
+	// stored the same record as an injected unsigned payload: both had an EMPTY
+	// SenderSigPub and nothing else. MEASURED 2026-12-14 through Mailbox.Deliver
+	// with the codec the shipped `mailbox run -chain dero` builds:
+	//
+	//	{"kind":"text","txid":"native-tx","sender":"dero-sender-xyz",
+	//	 "received_at":1796312540,"size":19,"text":"native dero whisper"}
+	//
+	// So the renderer said the same sentence for "this chain cannot
+	// authenticate this shape of mail" and "someone posted unattributable
+	// mail". Those have OPPOSITE remedies -- accept-and-explain versus
+	// distrust-the-sender -- and bar 1's open half is exactly the first one.
+	//
+	// FALSE means "an envelope was present", not "nothing was measured". A
+	// record written before this field existed loads as false with
+	// EnvelopeUnstated unset, which is why the renderer must key on the pair.
+	NoEnvelope bool `json:"no_envelope,omitempty"`
 	// TxIDWithheld records that the chain txid was REPLACED by an opaque
 	// delivery surrogate because this mailbox does not retain sender-linking
 	// metadata. It says THAT the record is de-identified, never what the txid
@@ -462,6 +485,28 @@ func decodeText(codec whisper.Codec, p chain.Payload) (string, []byte, bool) {
 type CauseDecodingCodec interface {
 	DecodeTextSenderCause(p chain.Payload) (text string, senderSigPub []byte, cause whisper.RefusalCause)
 	DecodePointerSenderCause(p chain.Payload) (ephPub, bodyCID [32]byte, senderSigPub []byte, cause whisper.RefusalCause)
+}
+
+// envelopeFacts records whether a payload arrived inside a container that COULD
+// carry a signature.
+//
+// It answers only when a codec is in hand AND that codec implements
+// whisper.EnvelopeAwareCodec. Otherwise it says nothing, which is the honest
+// reading of a record written before this question could be asked -- inventing
+// "no envelope" there would put a fact on the record that nothing measured.
+//
+// The nil case is real, not defensive: ReceivePointer is handed a pointer by its
+// caller rather than decoding a payload off a chain, so there is no payload to
+// ask about and its own comment already says no signature can be read.
+func envelopeFacts(codec whisper.Codec, p chain.Payload) (noEnvelope bool) {
+	if codec == nil {
+		return false
+	}
+	c, ok := codec.(whisper.EnvelopeAwareCodec)
+	if !ok {
+		return false
+	}
+	return !c.PayloadIsEnvelope(p)
 }
 
 // decodeTextCause decodes a text payload and reports why it refused it.
@@ -536,6 +581,7 @@ func (m *Mailbox) Deliver(ctx context.Context, inc chain.Incoming, codec whisper
 			Size:         len(text),
 			Text:         text,
 		}
+		msg.NoEnvelope = envelopeFacts(codec, inc.Payload)
 		m.sanitize(&msg)
 		if err := m.log.Add(msg); err != nil {
 			return nil, err
@@ -544,7 +590,7 @@ func (m *Mailbox) Deliver(ctx context.Context, inc chain.Incoming, codec whisper
 	}
 	eph, cid, ptrSigPub, ptrCause := decodePointerCause(codec, inc.Payload)
 	if ptrCause == whisper.RefusalNone {
-		return m.receiveLong(ctx, inc, &longmsg.Pointer{EphemeralPub: eph, CID: cid}, ptrSigPub, fetch)
+		return m.receiveLong(ctx, inc, &longmsg.Pointer{EphemeralPub: eph, CID: cid}, ptrSigPub, fetch, codec)
 	}
 	// ONE payload is ONE refusal. Both passes run unwrapSenderCause over the
 	// same bytes, so they normally agree; when they do not, prefer the pass
@@ -629,7 +675,7 @@ func (m *Mailbox) ReceivePointer(ctx context.Context, ptr *longmsg.Pointer, txid
 	// nil sigPub: this entry point is handed a pointer by the caller rather
 	// than decoding a signed payload off a chain, so there is no signature to
 	// read and the record correctly says so instead of inventing one.
-	msgs, err := m.receiveLong(ctx, inc, ptr, nil, fetch)
+	msgs, err := m.receiveLong(ctx, inc, ptr, nil, fetch, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -639,7 +685,7 @@ func (m *Mailbox) ReceivePointer(ctx context.Context, ptr *longmsg.Pointer, txid
 	return &msgs[0], nil
 }
 
-func (m *Mailbox) receiveLong(ctx context.Context, inc chain.Incoming, ptr *longmsg.Pointer, sigPub []byte, fetch FetchFunc) ([]Message, error) {
+func (m *Mailbox) receiveLong(ctx context.Context, inc chain.Incoming, ptr *longmsg.Pointer, sigPub []byte, fetch FetchFunc, codec whisper.Codec) ([]Message, error) {
 	cid := hex.EncodeToString(ptr.CID[:])
 	if m.log.Has(keyOf(Message{CID: cid})) {
 		return nil, nil // already delivered this body
@@ -662,6 +708,7 @@ func (m *Mailbox) receiveLong(ctx context.Context, inc chain.Incoming, ptr *long
 		Size:         len(plain),
 		Text:         string(plain),
 	}
+	msg.NoEnvelope = envelopeFacts(codec, inc.Payload)
 	m.sanitize(&msg)
 	if err := m.log.Add(msg); err != nil {
 		return nil, err
