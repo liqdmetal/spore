@@ -15,7 +15,29 @@ import (
 	"github.com/liqdmetal/spore/internal/ratchetwire"
 )
 
-var ErrNotFound = errors.New("handoff: not found (or expired and pruned)")
+var ErrNotFound = errors.New("handoff: not found")
+
+// ErrExpired means the record EXISTS in the store and this read could see it,
+// but its terms expired before the clock this caller passed. It is a different
+// fact from ErrNotFound, with a different remedy, and the two were one error.
+//
+// MEASURED 2026-12-13 at f9658f3 with the probe this fix is written against:
+// Get(id, t) delegated to List(t), and List runs through transaction(), which
+// prunes every record whose expiry has passed AND WRITES THE PRUNED STORE
+// BACK. So a lookup could destroy its own subject. Sequence, one store, one
+// record with expires_in=59m59s:
+//
+//	A Get(id, now)          -> found
+//	B Get(id, expiry)       -> "not found (or expired and pruned)"
+//	C Get(id, now)          -> "not found (or expired and pruned)"   DESTROYED BY B
+//	D List(now)             -> 0 rows
+//	E Get(never-existed)    -> identical message to C
+//	F ReadOnly..IncludingExpired -> 0 rows   (recovery path also lost it)
+//
+// Rows C and E being indistinguishable is the honesty half; row B destroying
+// row C is the destructive half, and it is worse, because the caller that lost
+// the record was a READ.
+var ErrExpired = errors.New("handoff: expired")
 
 // Delivery persists intent before ratchet advancement. Preparing without a
 // Pointer is a deliberately blocked crash window, never permission to reencrypt.
@@ -407,17 +429,54 @@ func ReadOnlyListIncludingExpired(path string, key []byte) ([]Record, error) {
 	return rows, nil
 }
 
+// Get reports whether a live record carries this id, and NEVER mutates the
+// store. A read must not destroy the record it was asked about.
+//
+// Three outcomes, three facts. Wrapping rather than returning a bare sentinel
+// keeps errors.Is working for every existing caller while letting a new one ask
+// which happened:
+//
+//	nil        the record is present and its terms have not expired
+//	ErrExpired present, expired before the clock you passed; still on disk
+//	ErrNotFound absent from the store altogether (never written, or pruned by
+//	           an actually-expiring WRITE, which is List/transaction's job)
+//
+// MEASURED 2026-12-13 at f9658f3, before this change: all three collapsed into
+// one error whose own text named two of them ("not found (or expired and
+// pruned)"), and the lookup pruned the record out from under the caller.
 func (s *Store) Get(id string, now time.Time) (Record, error) {
-	rows, err := s.List(now)
+	rows, err := s.readOnlyRecords()
 	if err != nil {
 		return Record{}, err
 	}
 	for _, r := range rows {
-		if r.Latest().Terms.ID == id {
-			return r, nil
+		if r.Latest().Terms.ID != id {
+			continue
 		}
+		if now.Unix() >= r.Latest().Terms.ExpiresAt {
+			return Record{}, fmt.Errorf("%w at %d", ErrExpired,
+				r.Latest().Terms.ExpiresAt)
+		}
+		return r, nil
 	}
 	return Record{}, ErrNotFound
+}
+
+// readOnlyRecords loads every record, expired ones included, without taking the
+// transaction lock, without pruning, and without rewriting the file. It is the
+// same read ReadOnlyListIncludingExpired performs, factored out so Get can use
+// it. A concurrent transaction replaces the file by rename, so a lockless read
+// observes either the old or the new file and never a partial write.
+func (s *Store) readOnlyRecords() ([]Record, error) {
+	d, err := s.load()
+	if err != nil {
+		return nil, err
+	}
+	rows := make([]Record, 0, len(d.Records))
+	for _, r := range d.Records {
+		rows = append(rows, clone(r))
+	}
+	return rows, nil
 }
 
 // UpdateDelivery is monotonic: saved pointers cannot be replaced, and a
