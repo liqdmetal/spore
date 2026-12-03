@@ -463,8 +463,16 @@ func (r TrimReport) String() string {
 // and it is still re-encrypted and served by All(). That falsifies the
 // "messages rot" claim (audit H5, roadmap P0-5) for exactly the oldest lines
 // on disk: a retention policy that cannot say how old a record is must not
-// retain it. ttl <= 0 still disables rot entirely, because that is the user
-// explicitly opting out -- and then nothing is dropped or counted.
+// retain it. ttl <= 0 still disables AGE-BASED rot entirely, because that is the
+// user explicitly opting out -- and then no message is dropped or counted FOR
+// AGE. That qualifier is load-bearing and was absent here until 2026-12-14: this
+// sentence read "nothing is dropped or counted", which a real Trim at ttl 0
+// falsifies by destroying an unrecoverable line (Dropped 1, Lost() true) and
+// re-sealing surviving plaintext (Reencrypted 1). Only the age loop is gated on
+// ttl > 0; the corrupt-line and legacy-migration paths are not, and must not be,
+// because a garbage line nothing can recover and a plaintext line the user asked
+// to compost do not become more recoverable for the rot being off. See
+// RetentionText, which states the residue on the operator surface.
 func (l *MessageLog) Trim(now time.Time, ttl time.Duration) (TrimReport, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
