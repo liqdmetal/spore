@@ -472,6 +472,10 @@ func (l *MessageLog) Trim(now time.Time, ttl time.Duration) (TrimReport, error) 
 	if err != nil {
 		return TrimReport{}, err
 	}
+	// The corrupt count THIS PASS READ, captured before the rewrite below
+	// updates the live field. The report must describe the pass, not the file
+	// the pass left behind.
+	corruptRead := l.corrupt
 	// Read from the SAME pass that produced `all`, so the count describes the
 	// file this trim is about to rewrite and not a later re-read.
 	// How many of the legacy plaintext lines were actually SEALED is
@@ -586,12 +590,51 @@ func (l *MessageLog) Trim(now time.Time, ttl time.Duration) (TrimReport, error) 
 		return TrimReport{}, err
 	}
 	// The log on disk has changed; only now do the in-memory views follow.
+	//
+	// ALL of them, which is what this comment always claimed and what the code
+	// did not do. `corrupt` and `legacy` describe "the lines seen on the last
+	// full read", and Trim has just REWRITTEN the file underneath them.
+	//
+	// MEASURED 2026-12-11 over a log holding three sealed-shaped lines no key
+	// in force could open, with reclaim-unreadable ON:
+	//
+	//      before Trim          CorruptLines() = 3
+	//      TrimReport           reclaimed 3, file rewritten
+	//      file bytes           0
+	//      immediately after    CorruptLines() = 3      <- describes a file with
+	//                                                      no lines in it
+	//
+	// So for a window between the trim and the next read, the public accessor
+	// answered a question about a file that no longer existed. That window is
+	// currently unobservable from the CLI because every surface (mailbox list,
+	// mailbox get) calls List() first and List() -> All() -> readAllSplit()
+	// recomputes the field, which is exactly why this survived: a stale value
+	// behind a self-correcting reader is invisible until some caller reads the
+	// accessor first. `l.legacy` had the same problem and no caller at all.
+	//
+	// The values below are what a fresh readAllSplit of the file just written
+	// WOULD compute, so the in-memory state now equals the disk instead of
+	// predicting it:
+	//   - unreadable lines written back verbatim are still corrupt (preserve)
+	//   - unreadable lines dropped are gone, so nothing is corrupt (reclaim)
+	//   - every surviving legacy plaintext line was re-sealed above, so no
+	//     legacy line remains on disk
 	l.index = index
 	l.undated = undated
 	l.rotted = rotted
 	l.future = future
+	l.legacy = 0
+	if l.reclaimUnreadable {
+		l.corrupt = 0
+	} else {
+		l.corrupt = len(unreadable)
+	}
+	// The REPORT still describes THE PASS, from the count readAllSplit made
+	// before this rewrite, so Corrupt and Dropped keep the meanings every
+	// existing consumer and pin rely on. Only the in-memory state changes; the
+	// report is the record of what the pass did, not of the file it left.
 	return TrimReport{Kept: len(kept), Rotted: rotted, Undated: undated,
-		Future: future, Corrupt: l.corrupt, Dropped: l.corrupt - len(unreadable),
+		Future: future, Corrupt: corruptRead, Dropped: corruptRead - len(unreadable),
 		Unreadable: len(unreadable),
 		Reclaimed:  reclaimed, Reencrypted: reencrypted}, nil
 }
