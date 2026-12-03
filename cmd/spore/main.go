@@ -1255,7 +1255,8 @@ func msgRecv(args []string) {
 	var pins repeatedPins
 	fs.Var(&pins, "pin", "pin a sender's Ed25519 signing key (hex; repeatable, comma-separated also accepted). "+
 		"Once any key is pinned, mail signed by any other key does not decode. "+
-		"Ignored on DERO, whose whisper payloads carry no envelope signer.")
+		"On DERO a pin polices signed ENVELOPES; DERO-native whispers carry no "+
+		"envelope signer, so those still decode with or without a pin.")
 	_ = fs.Parse(args)
 	c := msgBackend(fs)
 	codec := secureRecvCodec(fs, c.Name())
