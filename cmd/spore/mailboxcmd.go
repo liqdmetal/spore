@@ -694,6 +694,22 @@ func mailboxList(args []string) {
 		fmt.Printf("%-3d %-5s %-18s %-10d %-18s %6d  %s\n",
 			i, msg.Kind, receivedStamp(msg.ReceivedAt, "2006-01-02 15:04"), msg.TopoHeight, id, msg.Size, preview)
 	}
+	// A ROW THAT IS GUARANTEED TO BE DESTROYED IS NOT ORDINARY MAIL.
+	//
+	// Trim drops every record whose age it cannot prove, so an undated row in
+	// the list above is on its way out and the recipient was told nothing. The
+	// count is stated beside the rows so the loss is not discovered afterwards
+	// by its absence -- the same shape as the corrupt clause below, which states
+	// what the rows are NOT rather than warning after the fact.
+	undated := 0
+	for _, msg := range msgs {
+		if msg.ReceivedAt <= 0 {
+			undated++
+		}
+	}
+	if note := undatedRetentionNote(undated); note != "" {
+		fmt.Print("\n" + note)
+	}
 	// A LIST OF SURVIVORS IS NOT A LIST OF THE LOG.
 	//
 	// readAll() skips every line it can neither decrypt nor parse, by
@@ -815,6 +831,65 @@ func receivedStamp(receivedAt int64, layout string) string {
 	return time.Unix(receivedAt, 0).UTC().Format(layout)
 }
 
+// undatedRetentionNote states what happens to a record whose received time was
+// never recorded, because a row that says "received-time unrecorded" is true
+// about the VALUE and silent about the CONSEQUENCE.
+//
+// THE DEFECT THIS REMOVES. MessageLog.Trim drops every message whose age it
+// cannot prove -- correctly, and its own comment says why ("age unprovable: a
+// TTL that cannot be applied is not a TTL"). So an undated record is shown to
+// the recipient by both read surfaces and is then DESTROYED by the next
+// rotation. MEASURED 2026-12-13 against the built binary, over a log holding an
+// undated legacy line beside a dated one:
+//
+//	mailbox list -> two rows, the undated one reading
+//	                 "received-time unrecorded",
+//	                 and not one word about it being dropped.
+//
+// The reader therefore sees mail in the inbox that is guaranteed to vanish, and
+// loses it with no notice. That is the ABSENT != ZERO collapse one layer up:
+// the retention path refused to trust the age, and the display path published
+// the record as ordinary inbox contents.
+//
+// WHAT THIS DELIBERATELY DOES NOT SAY. It does not name a TTL. `mailbox list`
+// opens its OWN Mailbox, and the retention the daemon applies comes from its
+// -log-ttl flag, which is NOT persisted to the data dir, so m.logTTL in this
+// process is a default and would be a guess about another process. Naming it
+// would be the same class of error as printing 1970-01-01: a specific,
+// confident answer to a question this surface cannot see. So the note states
+// the consequence under a retention and separately notes that a ttl of 0 keeps
+// them for ever, and says which it is NOT inferring.
+//
+// n is a COUNT, so one sentence covers the single-record `get` surface and the
+// many-record `list` surface. Two surfaces stating one retention fact two ways
+// is the reason receivedStamp exists for the timestamp.
+func undatedRetentionNote(n int) string {
+	if n <= 0 {
+		return ""
+	}
+	return fmt.Sprintf(
+		"%d of the message(s) above %s no recorded received time, so no retention "+
+			"policy can be applied to %s: a mailbox running with a message-log "+
+			"retention DROPS %s at its next rotation, and once dropped those bytes "+
+			"are unrecoverable. This is the only place %s %s shown.\n"+
+			"(a -log-ttl of 0 disables retention entirely and keeps %s for ever; this "+
+			"surface cannot see another process's -log-ttl, so it states both "+
+			"outcomes rather than guessing which is in force)\n",
+		n, plural(n, "has", "have"), plural(n, "it", "them"),
+		plural(n, "it", "them"), plural(n, "it", "they"),
+		plural(n, "is", "are"), plural(n, "it", "them"))
+}
+
+// plural picks the singular or plural verb or pronoun for a count, so a
+// one-record `get` does not speak in the plural and a many-record `list` does
+// not speak in the singular.
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
+}
+
 func printMessage(prefix string, msg mailbox.Message) {
 	meta := fmt.Sprintf("%s/%s/%s", receivedStamp(msg.ReceivedAt, "2006-01-02 15:04:05"), msg.TxID, msg.Sender)
 	kind := msg.Kind
@@ -910,6 +985,16 @@ func printMessage(prefix string, msg mailbox.Message) {
 	}
 	fmt.Printf("    %s\n", signer)
 	fmt.Println(msg.Text)
+	// THE FATE, not just the value. `mailbox get` showed the undated record and
+	// said nothing about retention destroying it; the shared helper keeps this
+	// sentence identical to the one `list` prints.
+	undated := 0
+	if msg.ReceivedAt <= 0 {
+		undated = 1
+	}
+	if note := undatedRetentionNote(undated); note != "" {
+		fmt.Print(note)
+	}
 }
 
 // reportRefusals states WHY payloads were dropped, so an operator who armed
