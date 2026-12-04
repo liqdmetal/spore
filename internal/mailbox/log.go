@@ -23,6 +23,12 @@ import (
 // ErrCorrupt is returned when the message log is unusable (missing key, etc.).
 var ErrCorrupt = errors.New("mailbox: corrupt message log")
 
+// ErrNoDeliveryKey is returned by Add for a message that carries neither a
+// TxID nor a CID. Such a record has no identity to deduplicate on, so storing
+// it would either collide with every other keyless record or need an invented
+// key; refusing it names the caller's bug instead.
+var ErrNoDeliveryKey = errors.New("mailbox: message carries no delivery key (txid or cid)")
+
 // DefaultLogTTL is how long a decrypted message stays in the on-disk log
 // before Trim rewrites it away. The audit (H5) called out the old plaintext,
 // forever log as contradicting the "messages rot" privacy model; this bound
@@ -229,10 +235,29 @@ func OpenLog(path string, logKey []byte) (*MessageLog, error) {
 
 // Add appends a message (encrypted) unless one with the same delivery key
 // already exists. O(1) via the index.
+//
+// A MESSAGE WITH NO DELIVERY KEY IS REFUSED, NOT SILENTLY DEDUPED. `keyOf`
+// answers "" for a record carrying neither a TxID nor a CID, and an empty key
+// is a perfectly good map key -- so the first such record indexed "" and every
+// later one matched it and was DROPPED with a nil error. MEASURED 2026-12-19 at
+// f746703c, driving the real MessageLog: two Adds of keyless messages both
+// returned nil and All() returned ONE; and a keyless LEGACY PLAINTEXT line left
+// on disk made every later keyless Add vanish while a keyed Add went through
+// normally, so the loss was invisible from the caller and visible only as a
+// mailbox quietly holding less than was delivered.
+//
+// This is the ABSENT-vs-ZERO class on the identity axis: "no delivery key" was
+// read as "the same delivery key as the last one". A record that cannot be
+// addressed cannot be deduplicated either, so the honest answer is an error the
+// caller must handle rather than a success it cannot distinguish from a
+// duplicate.
 func (l *MessageLog) Add(m Message) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	key := keyOf(m)
+	if key == "" {
+		return ErrNoDeliveryKey
+	}
 	if l.index[key] {
 		return nil
 	}
