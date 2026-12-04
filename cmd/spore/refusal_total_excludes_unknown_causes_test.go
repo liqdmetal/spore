@@ -149,8 +149,22 @@ func TestControlAKnownCauseAloneIsUnaffected(t *testing.T) {
 	if strings.Contains(out, "NOT included") {
 		t.Fatalf("a fully recognised record printed the unrecognised-cause line:\n%s", out)
 	}
-	if !strings.Contains(out, "not to ignore the payload") {
+	// THE SUBJECT IS "A REMEDY TRAILER IS STILL PRINTED", NOT THE WORDING OF ONE
+	// SENTENCE. This control passed on both trees until the trailer was changed to
+	// name only the causes a record actually holds; it then failed on the FIXED
+	// tree because it pinned the pre-fix sentence verbatim ("not to ignore the
+	// payload"), which is exactly the sentence the fix removed.
+	//
+	// A control that pins a string a legitimate change rewrites is not measuring
+	// its stated property -- it is measuring the wording. What this control
+	// exists to catch is the trailer being DELETED for an ordinary record, so it
+	// asserts the part that is true on both trees: the general enforcement
+	// sentence, plus a remedy for the one cause present.
+	if !strings.Contains(out, "a refusal is enforcement") {
 		t.Fatalf("the remedy trailer was lost for a normal record:\n%s", out)
+	}
+	if !strings.Contains(out, "pin it if you trust it") {
+		t.Fatalf("the present cause lost its remedy sentence:\n%s", out)
 	}
 }
 

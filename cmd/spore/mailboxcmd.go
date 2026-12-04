@@ -1211,6 +1211,33 @@ func reportArmState(dir string) {
 		"whisper carries no envelope signer, so it decodes with or without a pin)")
 }
 
+// refusalRemedies is the ONE sentence this command can honestly say about a
+// cause, keyed by the cause itself. A cause absent from this map gets no
+// sentence rather than a borrowed one -- the promise above is that the trailer
+// never describes a cause that did not occur.
+//
+// Every line is a REMEDY, not a restatement of the cause name: the point of the
+// trailer is to tell an operator what to do next, and the causes have opposite
+// answers.
+var refusalRemedies = map[whisper.RefusalCause]string{
+	whisper.RefusalUnpinned: "the signer is not in your -pin list; " +
+		"pin it if you trust it, or accept the loss -- this is enforcement working",
+	whisper.RefusalUndecryptable: "the payload did not authenticate for this key, and the " +
+		"envelope format cannot say which of four situations it was (forged signature, " +
+		"built for another recipient, damaged ciphertext, wrong key) -- check the channel " +
+		"and the key, not the pin list",
+	whisper.RefusalNoKey: "this mailbox holds no receive key, so nothing can be opened -- " +
+		"pass -key",
+	whisper.RefusalUnsigned: "strict mode refused a legacy UNSIGNED envelope that did " +
+		"decrypt -- the sender must sign",
+	whisper.RefusalInner: "the envelope opened but the inner codec declined the plaintext -- " +
+		"the sender's payload is malformed for this build",
+	whisper.RefusalUnreported: "the codec could not explain itself -- this is a bug worth " +
+		"reporting, not a configuration problem",
+	whisper.RefusalNotEnvelope: "the payload was never a signed envelope (a DERO-native " +
+		"whisper, an SC message, or plaintext) -- no remedy, it was never yours to refuse",
+}
+
 func reportRefusals(m *mailbox.Mailbox) {
 	if err := m.RefusalRecordError(); err != nil {
 		fmt.Printf("refusals: UNKNOWN — the durable refusal record could not be read: %v\n", err)
@@ -1277,8 +1304,46 @@ func reportRefusals(m *mailbox.Mailbox) {
 			unattributed, strings.Join(unknownParts, " "))
 	}
 	if len(parts) > 0 {
-		fmt.Println("(a refusal is enforcement, not an outage: sender_not_pinned means " +
-			"the signer is not in your -pin list, and the remedy is to pin it if you " +
-			"trust it — not to ignore the payload)")
+		// THE TRAILER EXPLAINED ONE CAUSE AND PRINTED UNDER EVERY POPULATION.
+		//
+		// MEASURED 2026-12-04 with the shipping binary over mailbox dirs that
+		// differed only in refusals.json:
+		//
+		//   {"undecryptable": 3}                        -> trailer said sender_not_pinned
+		//   {"no_receive_key": 1}                       -> trailer said sender_not_pinned
+		//   {"sender_not_pinned": 5, "undecryptable": 2} -> same trailer
+		//
+		// Two of those populations contain NO sender_not_pinned count at all, so
+		// the one sentence an operator is given describes a cause that did not
+		// occur and says nothing about the causes that did. That is this file's
+		// own standing defect -- one rendering for different facts -- and it is
+		// worst exactly here, on the surface whose stated purpose is telling an
+		// operator WHY mail was dropped.
+		//
+		// The remedies are opposite and only one is ever right:
+		//
+		//   sender_not_pinned   a human refused a signer the mailbox does not
+		//                       trust -> pin it, or accept the loss
+		//   undecryptable       the payload did not authenticate, and the format
+		//                       cannot say which of four situations it was
+		//                       -> check the channel, not the pin list
+		//   no_receive_key      the operator did not pass -key -> pass it
+		//
+		// Naming only the first sends the reader to inspect a pin list when the
+		// fix is a flag. So the trailer now states the general fact (true of every
+		// refusal) and then explains ONLY the causes present in this record.
+		//
+		// Nothing is dropped: a cause whose remedy this build cannot state is
+		// still listed by NAME with its count above, which is the honest limit of
+		// what this command knows. A cause it has no sentence for simply gets no
+		// sentence rather than a borrowed one.
+		fmt.Println("(a refusal is enforcement, not an outage -- the payload was " +
+			"deliberately not admitted to this inbox, which is never the same fact " +
+			"as the mailbox being down)")
+		for _, c := range known {
+			if remedy, ok := refusalRemedies[whisper.RefusalCause(c)]; ok {
+				fmt.Printf("  %s: %s\n", c, remedy)
+			}
+		}
 	}
 }
