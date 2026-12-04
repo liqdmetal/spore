@@ -344,6 +344,26 @@ func (l *MessageLog) CorruptLines() int {
 // because ABSENT and ZERO are different facts), and there is exactly one
 // rendering of it (String) so two call sites cannot describe one event two
 // ways.
+// preservedLines is the two classes of unreadable line readAllSplit found,
+// kept apart because Trim's correct response to each is OPPOSITE.
+//
+//   unreadable -- SHAPED like a sealed record, and this key will not open it.
+//                 Cannot tell a rotated key from damage, so it is preserved
+//                 verbatim (or reclaimed if the operator armed that).
+//   unparsed   -- this key DID open it, and the plaintext is not a Message.
+//                 The bytes are provably good and the plaintext is available
+//                 NOW; only our reading of the record failed. Preserved
+//                 verbatim, ALWAYS, and never reclaimed: the reclaim flag is
+//                 documented against lines the key would not open, and these
+//                 opened. Nothing else on the box can recover them either.
+//
+// Folding the two into one slice is what destroyed the recoverable class while
+// retaining the unrecoverable one.
+type preservedLines struct {
+	unreadable [][]byte
+	unparsed   [][]byte
+}
+
 type TrimReport struct {
 	Kept    int // messages still in the log
 	Rotted  int // dropped because their age exceeded the TTL
@@ -405,6 +425,24 @@ type TrimReport struct {
 	// logged, which is the exact shape TrimReport.Future was added to remove
 	// one version earlier.
 	Reencrypted int
+	// Unparsed counts lines this key DECRYPTED whose plaintext was not a
+	// Message. They are PRESERVED verbatim and are NOT a loss, which is why
+	// they are counted here rather than folded into Dropped.
+	//
+	// MEASURED 2026-12-22 before this field existed, over a log holding one
+	// live message and one line sealed with the SAME key whose plaintext was
+	// `not-json-but-the-key-opened-it`:
+	//
+	//     before      246 B
+	//     TrimReport  kept 1, corrupt 1, dropped 1, unreadable 0
+	//     rendering   "...nothing could ever have recovered them"
+	//     after       149 B   <- recoverable bytes destroyed
+	//
+	// while a line sealed under a DIFFERENT key in the same position reported
+	// dropped 0, unreadable 1, preserved true and kept every byte for ever.
+	// The pass destroyed the recoverable class and retained the unrecoverable
+	// one, inverting both halves of P0-5 in a single run.
+	Unparsed int
 }
 
 // Lost reports whether this pass destroyed anything, which is the question a
@@ -520,7 +558,7 @@ func (r TrimReport) String() string {
 func (l *MessageLog) Trim(now time.Time, ttl time.Duration) (TrimReport, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	all, unreadable, err := l.readAllSplit()
+	all, pres, err := l.readAllSplit()
 	if err != nil {
 		return TrimReport{}, err
 	}
@@ -623,14 +661,27 @@ func (l *MessageLog) Trim(now time.Time, ttl time.Duration) (TrimReport, error) 
 	// P0-5 requires the user to hold the control.
 	reclaimed := 0
 	if l.reclaimUnreadable {
-		reclaimed = len(unreadable)
+		reclaimed = len(pres.unreadable)
 	} else {
-		for _, raw := range unreadable {
+		for _, raw := range pres.unreadable {
 			if _, werr := f.Write(append(raw, '\n')); werr != nil {
 				f.Close()
 				os.Remove(tmp)
 				return TrimReport{}, werr
 			}
+		}
+	}
+	// Decryptable-but-unparsable lines go back out UNCONDITIONALLY, and
+	// deliberately not through the reclaim switch above: the operator
+	// armed that flag against lines their key would not open, and these
+	// opened. Nothing else in this pass can recover them either, so a
+	// default trim -- or a reclaim trim -- must not be the thing that
+	// destroys them.
+	for _, raw := range pres.unparsed {
+		if _, werr := f.Write(append(raw, '\n')); werr != nil {
+			f.Close()
+			os.Remove(tmp)
+			return TrimReport{}, werr
 		}
 	}
 	if err := f.Close(); err != nil {
@@ -676,18 +727,25 @@ func (l *MessageLog) Trim(now time.Time, ttl time.Duration) (TrimReport, error) 
 	l.rotted = rotted
 	l.future = future
 	l.legacy = 0
+	// An unparsable line SURVIVES every pass, so it stays corrupt whether
+	// or not reclaim is on; only the sealed-shaped class can be dropped.
 	if l.reclaimUnreadable {
-		l.corrupt = 0
+		l.corrupt = len(pres.unparsed)
 	} else {
-		l.corrupt = len(unreadable)
+		l.corrupt = len(pres.unreadable) + len(pres.unparsed)
 	}
 	// The REPORT still describes THE PASS, from the count readAllSplit made
 	// before this rewrite, so Corrupt and Dropped keep the meanings every
 	// existing consumer and pin rely on. Only the in-memory state changes; the
 	// report is the record of what the pass did, not of the file it left.
 	return TrimReport{Kept: len(kept), Rotted: rotted, Undated: undated,
-		Future: future, Corrupt: corruptRead, Dropped: corruptRead - len(unreadable),
-		Unreadable: len(unreadable),
+		Future: future, Corrupt: corruptRead,
+		// An unparsable line is PRESERVED, so it must not be counted as a
+		// destruction: Dropped is the count of lines this pass really did
+		// make unrecoverable.
+		Dropped:    corruptRead - len(pres.unreadable) - len(pres.unparsed),
+		Unreadable: len(pres.unreadable),
+		Unparsed:   len(pres.unparsed),
 		Reclaimed:  reclaimed, Reencrypted: reencrypted}, nil
 }
 
@@ -748,7 +806,7 @@ func (l *MessageLog) readAll() ([]Message, error) {
 // log opened with a different 32-byte scalar: Trim returned NO error and
 // 'kept 0, rotted 0, undated 0, corrupt 5'; lines went 5 -> 0; and All()
 // under the RIGHT key then returned 0 messages.
-func (l *MessageLog) readAllSplit() ([]Message, [][]byte, error) {
+func (l *MessageLog) readAllSplit() ([]Message, preservedLines, error) {
 	f, err := os.Open(l.path)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -756,13 +814,13 @@ func (l *MessageLog) readAllSplit() ([]Message, [][]byte, error) {
 			l.corrupt = 0
 			l.legacy = 0
 			l.legacyKeys = map[string]bool{}
-			return nil, nil, nil
+			return nil, preservedLines{}, nil
 		}
-		return nil, nil, err
+		return nil, preservedLines{}, err
 	}
 	defer f.Close()
 	var out []Message
-	var unreadable [][]byte
+	var pres preservedLines
 	l.index = map[string]bool{}
 	l.corrupt = 0
 	l.legacy = 0
@@ -789,7 +847,7 @@ func (l *MessageLog) readAllSplit() ([]Message, [][]byte, error) {
 			if sealedShaped(line, l.aead.NonceSize()) {
 				// Shaped like a record, and this key will not open it.
 				// PRESERVE the bytes: Trim rewrites this file.
-				unreadable = append(unreadable, append([]byte(nil), line...))
+				pres.unreadable = append(pres.unreadable, append([]byte(nil), line...))
 				l.corrupt++
 				continue
 			}
@@ -798,13 +856,44 @@ func (l *MessageLog) readAllSplit() ([]Message, [][]byte, error) {
 		}
 		var m Message
 		if err := json.Unmarshal(plain, &m); err != nil {
+			// THE KEY OPENED THIS LINE AND THE PLAINTEXT IS NOT A MESSAGE.
+			//
+			// This branch used to drop the line from BOTH `out` and
+			// `unreadable`, so Trim destroyed it and TrimReport.Dropped
+			// rendered it as "neither a legacy plaintext record nor shaped
+			// like a sealed one, so nothing could ever have recovered
+			// them". That sentence is FALSE for these bytes: AEAD just
+			// authenticated them under the key in force, so the plaintext
+			// is available RIGHT NOW and the only thing that failed is our
+			// reading of a record written by another schema. MEASURED
+			// 2026-12-22 on a live message plus one line sealed with the
+			// SAME key whose plaintext was `not-json-but-the-key-opened-it`:
+			//
+			//     before      246 B
+			//     TrimReport  kept 1, corrupt 1, dropped 1, unreadable 0
+			//     rendering   "...nothing could ever have recovered them"
+			//     after       149 B  <- the recoverable line is GONE
+			//
+			// while the same log carrying a line sealed under a DIFFERENT
+			// key reported dropped 0, unreadable 1, preserved true and kept
+			// every byte for ever. So the class that was provably
+			// recoverable was destroyed and the class that was provably
+			// NOT recoverable was retained indefinitely, which inverts
+			// both halves of P0-5 at once.
+			//
+			// Preserved verbatim, and NOT reclaimed: -reclaim-unreadable is
+			// documented as dropping lines that "will not open under the
+			// current -log-key", and these DID open. Extending a
+			// destructive flag past the population it names would be the
+			// same defect it was written to avoid.
+			pres.unparsed = append(pres.unparsed, append([]byte(nil), line...))
 			l.corrupt++
 			continue
 		}
 		out = append(out, m)
 		l.index[keyOf(m)] = true
 	}
-	return out, unreadable, sc.Err()
+	return out, pres, sc.Err()
 }
 
 // sealedShaped reports whether line is SHAPED like a sealed record: standard
