@@ -148,6 +148,48 @@ func canonicalPin(sigPub []byte) (string, error) {
 	return lower, nil
 }
 
+// PinnedKeyCount reports how many DISTINCT sender keys this codec will compare
+// a signer against — the size of the accept list, not the number of pins it was
+// handed.
+//
+// IT EXISTS BECAUSE THE CALLER WAS PUBLISHING THE OTHER NUMBER. Pin() writes
+// into a map keyed by the canonical hex form, so two spellings of one key (hex
+// and raw 32 bytes) collapse to a single entry, and an operator who pinned Alice
+// once and copy-pasted the same line again holds an accept list of ONE key. The
+// mailbox announced "2 key(s)" for that list, because it printed len(pins) —
+// the arguments — while the enforcement it was describing compared against one.
+//
+// The published figure is the one that has to be checkable against what the
+// codec does, so the caller asks the codec rather than counting its own input.
+func (c *Codec) PinnedKeyCount() int {
+	return len(c.pinned)
+}
+
+// CanonicalPinKeys canonicalizes each pin exactly as Pin does and returns the
+// DISTINCT keys in the order first seen, or the first refusal.
+//
+// A caller that cannot build a codec — reportArmState reads pins.json
+// directly to describe a mailbox it is not arming — still has to publish a key
+// count that agrees with the codec it is describing. Runnning the same
+// canonicalization is how the two agree by construction instead of by a comment
+// promising they do.
+func CanonicalPinKeys(pins []string) ([]string, error) {
+	seen := make(map[string]bool, len(pins))
+	out := make([]string, 0, len(pins))
+	for _, pin := range pins {
+		key, err := canonicalPin([]byte(pin))
+		if err != nil {
+			return nil, err
+		}
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, key)
+	}
+	return out, nil
+}
+
 // NewCodec builds a secure codec over inner. senderKey is required (the sender
 // encrypts and signs with it; the receiver decrypts and verifies with it).
 // recipientPub is required for sending but may be nil when only receiving.

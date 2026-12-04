@@ -318,7 +318,7 @@ func mailboxCodec(fs *flag.FlagSet, m *mailbox.Mailbox, where string) whisper.Co
 		if len(pins) > 0 {
 			log.Printf("%s: note — DERO native whispers carry no envelope signer, so "+
 				"the %d pinned key(s) refuse any envelope signed by someone else but "+
-				"CANNOT cover non-envelope DERO mail, which still decodes", where, len(pins))
+				"CANNOT cover non-envelope DERO mail, which still decodes", where, sc.PinnedKeyCount())
 		} else {
 			log.Printf("%s: note — on chain dero a pin would cover only signed "+
 				"ENVELOPES; DERO native (non-envelope) whispers carry no signer, so "+
@@ -424,7 +424,7 @@ func armPins(sc *secure.Codec, pins []string, where string, src pinSources) {
 	}
 	if len(pins) > 0 {
 		log.Printf("%s: sender pinning ARMED — %d key(s); mail signed by any "+
-			"other key will not decode", where, len(pins))
+			"other key will not decode", where, sc.PinnedKeyCount())
 		return
 	}
 	// THE UNPINNED DEFAULT ANNOUNCES ITSELF, AND NAMES ONLY THE SOURCE THIS
@@ -1162,14 +1162,23 @@ func reportArmState(dir string) {
 		fmt.Println("(messages below are only ATTRIBUTED to their signer, not authenticated)")
 		return
 	}
-	if len(pins) == 0 {
+	distinct, cerr := secure.CanonicalPinKeys(pins)
+	if cerr != nil {
+		// parsePinFile named a malformed file; a canonicalization refusal is the
+		// same class, and naming it here keeps the count and the enforcement in
+		// agreement: neither arms anything.
+		fmt.Printf("sender pin list: NOT ARMED -- %v\n", cerr)
+		fmt.Println("(messages below are only ATTRIBUTED to their signer, not authenticated)")
+		return
+	}
+	if len(distinct) == 0 {
 		// A stated allowlist of zero is a decision, not a failed attempt.
 		fmt.Printf("sender pin list: stated EMPTY in %s -- no sender is pinned, so any "+
 			"validly-signed envelope decodes and its signer is only ATTRIBUTED\n", mailboxPinsFile)
 		return
 	}
 	fmt.Printf("sender pin list: ARMED -- %d key(s) from %s; mail signed by any other "+
-		"key will not decode\n", len(pins), mailboxPinsFile)
+		"key will not decode\n", len(distinct), mailboxPinsFile)
 	// THE OLD LINE SAID "IGNORED on dero" AND THAT WAS FALSE IN BOTH DIRECTIONS.
 	//
 	// It told an operator their allowlist is unenforceable on DERO, while the

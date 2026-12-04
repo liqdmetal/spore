@@ -1481,11 +1481,11 @@ func secureRecvCodec(fs *flag.FlagSet, chainType string) whisper.Codec {
 		// envelopes and cannot reach the rest. That is the operator-visible
 		// difference between this chain and evm/xmr/solana, and it was the one
 		// fact the old "IGNORED on chain dero" warning was reaching for.
-		if len(pins) > 0 {
-			log.Printf("msg recv: note — DERO native whispers carry no envelope "+
-				"signer, so the %d pinned key(s) refuse any envelope signed by "+
-				"someone else but CANNOT cover non-envelope DERO mail, which "+
-				"still decodes", len(pins))
+			if len(pins) > 0 {
+				log.Printf("msg recv: note — DERO native whispers carry no envelope "+
+					"signer, so the %d pinned key(s) refuse any envelope signed by "+
+					"someone else but CANNOT cover non-envelope DERO mail, which "+
+					"still decodes", sc.PinnedKeyCount())
 		} else {
 			log.Printf("msg recv: note — on chain dero a pin would cover only "+
 				"signed ENVELOPES; DERO native (non-envelope) whispers carry no "+
