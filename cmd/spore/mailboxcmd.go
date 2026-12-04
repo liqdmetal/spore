@@ -682,6 +682,7 @@ func mailboxList(args []string) {
 				"be decrypted or parsed and were skipped\n", n)
 			fmt.Println("(the log is intact on disk; a wrong or rotated " +
 				"mailbox key produces this, and so does a partial write)")
+			printCorruptBreakdown(m)
 			return
 		}
 		fmt.Println("no messages")
@@ -758,6 +759,7 @@ func mailboxList(args []string) {
 			"whole log\n", n, len(msgs))
 		fmt.Println("(the log is intact on disk; a wrong or rotated mailbox " +
 			"key produces this, and so does a partial write)")
+		printCorruptBreakdown(m)
 	}
 }
 
@@ -779,6 +781,52 @@ func mailboxGet(args []string) {
 	}
 	check(err)
 	printMessage("", *msg)
+}
+
+// printCorruptBreakdown says WHICH of the three corrupt classes the log holds.
+//
+// The total these surfaces print is a SUM OVER THREE POPULATIONS whose remedies
+// are opposite, so a reader given only the sum has no next step:
+//
+//	destroyed   nothing can recover these bytes; a trim REMOVES them. A LOSS.
+//	unreadable  sealed-shaped, the key in force will not open them. Remedy: the
+//	            RIGHT KEY (wrong or rotated). A trim PRESERVES them.
+//	unparsed    the key in force DECRYPTED them and the plaintext is not a
+//	            message. Remedy: the READER. The bytes are recoverable NOW and a
+//	            trim PRESERVES them verbatim.
+//
+// MEASURED 2026-12-10 on one log holding all three plus one live message,
+// reopened under the right key: `mailbox list` printed "3 log line(s) could not
+// be decrypted or parsed and were skipped" over a destroyed line, a line a
+// rotated key can still open, and a line whose plaintext was available at that
+// instant. TrimReport had already learned to separate them (dropped 1 /
+// unreadable 1 / unparsed 1) -- the surface an operator actually reads had not.
+//
+// A SPLIT THAT DOES NOT RECONCILE IS NAMED, NOT PRINTED. Three counts that do
+// not sum to the total are worse than the bare total, because they look
+// authoritative; the class of every line is then published as UNSTATED.
+func printCorruptBreakdown(m *mailbox.Mailbox) {
+	destroyed, unreadable, unparsed, total := m.CorruptLogBreakdown()
+	if total == 0 {
+		return
+	}
+	if destroyed+unreadable+unparsed != total {
+		fmt.Printf("  the %d line(s) split as %d destroyed + %d unreadable + %d unparsed, which does not add up, so the class of every line is UNSTATED\n",
+			total, destroyed, unreadable, unparsed)
+		return
+	}
+	if destroyed > 0 {
+		fmt.Printf("  of those, %d are neither a sealed record nor a legacy plaintext line: nothing can recover those bytes and a trim REMOVES them (the only class here that is a loss)\n",
+			destroyed)
+	}
+	if unreadable > 0 {
+		fmt.Printf("  of those, %d are shaped like sealed records and will not open under the key in force: the remedy is the RIGHT KEY (wrong or rotated), and a trim PRESERVES the bytes for it\n",
+			unreadable)
+	}
+	if unparsed > 0 {
+		fmt.Printf("  of those, %d DECRYPTED under the key in force and their plaintext is not a message: those bytes are recoverable NOW, the remedy is the READER, and a trim PRESERVES them verbatim\n",
+			unparsed)
+	}
 }
 
 // validSenderSigPub reports whether a Message.SenderSigPub value is a 32-byte

@@ -84,6 +84,40 @@ type MessageLog struct {
 	index map[string]bool
 	// corrupt counts undecryptable lines seen on the last full read.
 	corrupt int
+	// unreadableLines and unparsedLines SPLIT `corrupt`, because one number
+	// cannot answer the question it is read for.
+	//
+	// `corrupt` is what every surface publishes (`CorruptLines`, `mailbox
+	// list`), and it sums three populations whose REMEDIES are opposite:
+	//
+	//   (a) neither base64 nor JSON            -> nothing can ever recover it,
+	//                                             Trim DESTROYS it
+	//   (b) sealed-shaped, will not open       -> the KEY is wrong or rotated;
+	//                                             recoverable with the right
+	//                                             key, Trim PRESERVES it
+	//   (c) the key OPENED it, not a Message   -> the READER is wrong; the
+	//                                             plaintext is available right
+	//                                             now, Trim PRESERVES it
+	//
+	// MEASURED 2026-12-10 on one log holding all three plus one live message,
+	// reopened under the right key: `All()` returned 1 message and
+	// `CorruptLines()` returned 3, so the daemon and `mailbox list` said the
+	// same thing about a destroyed line, a line a rotated key can still open,
+	// and a line whose bytes are recoverable at that instant. TrimReport had
+	// ALREADY learned to separate them (dropped 1 / unreadable 1 / unparsed
+	// 1) -- the read path, which is the surface an operator actually consults,
+	// had not. That is the same one-status-several-causes class this package
+	// keeps closing, one layer down from where the last version closed it.
+	//
+	// Both are counted on EVERY full read, so they cannot go stale behind a
+	// Trim the way `corrupt` could.
+	unreadableLines int
+	unparsedLines   int
+	// destroyedLines counts the (a) class: lines this read saw and that NOTHING
+	// can ever recover, because they are neither a sealed record nor a legacy
+	// plaintext one. Trim is the only thing that removes them, so this is the
+	// only corrupt population for which "lost" is the right word.
+	destroyedLines int
 	// undated counts messages Trim dropped because their age could not be
 	// proven (a legacy line written before received_at existed). Reported so
 	// the loss is visible instead of silent.
@@ -321,10 +355,36 @@ func (l *MessageLog) UndatedDropped() int {
 
 // CorruptLines reports how many undecryptable lines were skipped on the last
 // full read (a health signal for the daemon log).
+//
+// THIS NUMBER CANNOT BE ACTED ON BY ITSELF. It sums three populations whose
+// remedies are opposite -- see CorruptBreakdown, which is what a surface that
+// intends to tell the operator what to DO should read.
 func (l *MessageLog) CorruptLines() int {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.corrupt
+}
+
+// CorruptBreakdown splits CorruptLines into the three populations it sums.
+//
+// Callers get three named classes plus the total, and each class has exactly
+// one remedy:
+//
+//	destroyed   nothing can recover these; Trim removes them. A LOSS.
+//	unreadable  sealed-shaped and the key in force will not open them. The
+//	            remedy is the RIGHT KEY (wrong or rotated), and Trim preserves
+//	            the bytes so that key still works later.
+//	unparsed    the key in force DECRYPTED them and the plaintext is not a
+//	            Message. The remedy is the READER (a schema this build does not
+//	            know); the plaintext is available right now, so this is a
+//	            preservation and never a loss.
+//
+// The invariant `destroyed+unreadable+unparsed == total` is asserted by the
+// pin file, because a split that does not add up is worse than no split.
+func (l *MessageLog) CorruptBreakdown() (destroyed, unreadable, unparsed, total int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.destroyedLines, l.unreadableLines, l.unparsedLines, l.corrupt
 }
 
 // TrimReport is what ONE trim pass did, stated as what it destroyed and not
@@ -767,6 +827,23 @@ func (l *MessageLog) Trim(now time.Time, ttl time.Duration) (TrimReport, error) 
 	} else {
 		l.corrupt = len(pres.unreadable) + len(pres.unparsed)
 	}
+	// THE SPLIT HAS TO FOLLOW THE TOTAL, or the accessor pair contradicts
+	// itself the moment anyone trims. `corrupt` was given its post-rewrite value
+	// here and the three classes were left describing the file BEFORE the pass:
+	// after a reclaim trim, `CorruptBreakdown` would report 3 destroyed lines
+	// against a total of 0 -- the same stale-value-behind-a-self-correcting
+	// -reader shape the comment above records, one field over. Derived from the
+	// same `pres` the total is derived from, so the two cannot disagree:
+	//   - destroyed lines are NEVER written back, so none remain after any pass
+	//   - unreadable lines survive verbatim unless reclaim dropped them
+	//   - unparsed lines survive unconditionally (see the write-back above)
+	l.destroyedLines = 0
+	if l.reclaimUnreadable {
+		l.unreadableLines = 0
+	} else {
+		l.unreadableLines = len(pres.unreadable)
+	}
+	l.unparsedLines = len(pres.unparsed)
 	// The REPORT still describes THE PASS, from the count readAllSplit made
 	// before this rewrite, so Corrupt and Dropped keep the meanings every
 	// existing consumer and pin rely on. Only the in-memory state changes; the
@@ -846,6 +923,9 @@ func (l *MessageLog) readAllSplit() ([]Message, preservedLines, error) {
 			l.index = map[string]bool{}
 			l.corrupt = 0
 			l.legacy = 0
+			l.unreadableLines = 0
+			l.unparsedLines = 0
+			l.destroyedLines = 0
 			l.legacyKeys = map[string]bool{}
 			return nil, preservedLines{}, nil
 		}
@@ -856,6 +936,9 @@ func (l *MessageLog) readAllSplit() ([]Message, preservedLines, error) {
 	var pres preservedLines
 	l.index = map[string]bool{}
 	l.corrupt = 0
+	l.unreadableLines = 0
+	l.unparsedLines = 0
+	l.destroyedLines = 0
 	l.legacy = 0
 	l.legacyKeys = map[string]bool{}
 	sc := bufio.NewScanner(f)
@@ -882,8 +965,10 @@ func (l *MessageLog) readAllSplit() ([]Message, preservedLines, error) {
 				// PRESERVE the bytes: Trim rewrites this file.
 				pres.unreadable = append(pres.unreadable, append([]byte(nil), line...))
 				l.corrupt++
+				l.unreadableLines++
 				continue
 			}
+			l.destroyedLines++
 			l.corrupt++ // neither encrypted nor valid JSON: skip, don't fail
 			continue
 		}
@@ -921,6 +1006,7 @@ func (l *MessageLog) readAllSplit() ([]Message, preservedLines, error) {
 			// same defect it was written to avoid.
 			pres.unparsed = append(pres.unparsed, append([]byte(nil), line...))
 			l.corrupt++
+			l.unparsedLines++
 			continue
 		}
 		out = append(out, m)
@@ -929,6 +1015,24 @@ func (l *MessageLog) readAllSplit() ([]Message, preservedLines, error) {
 	return out, pres, sc.Err()
 }
 
+// CorruptLogBreakdown splits CorruptLogLines into the three populations it
+// sums, because their remedies are opposite: a destroyed line is gone, an
+// unreadable line needs the RIGHT KEY, and an unparsed line needs a fixed
+// READER while its plaintext sits recoverable on disk. A surface that shows
+// only the total tells the operator three different things at once and
+// therefore gives them no next step.
+func (m *Mailbox) CorruptLogBreakdown() (destroyed, unreadable, unparsed, total int) {
+	return m.log.CorruptBreakdown()
+}
+
+// THIS LIVES IN log.go ON PURPOSE. The mailbox-package control arms run with
+// an OVERLAY that reverts this file to a pre-fix blob, and a control that dies
+// of a build error has measured nothing. Putting the Mailbox-level accessor
+// here means it vanishes with the MessageLog method it wraps, so mailbox.go
+// never calls a symbol the overlay removed. MEASURED 2026-12-10: with the
+// accessor in mailbox.go instead, two existing by-value arms failed with
+// `m.log.CorruptBreakdown undefined` -- they were measuring my placement, not
+// the tree.
 // sealedShaped reports whether line is SHAPED like a sealed record: standard
 // base64 that decodes to at least a nonce and an AEAD tag, which is the length
 // below which openLine answers ok=false without ever calling Open.
