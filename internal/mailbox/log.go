@@ -347,15 +347,15 @@ func (l *MessageLog) CorruptLines() int {
 // preservedLines is the two classes of unreadable line readAllSplit found,
 // kept apart because Trim's correct response to each is OPPOSITE.
 //
-//   unreadable -- SHAPED like a sealed record, and this key will not open it.
-//                 Cannot tell a rotated key from damage, so it is preserved
-//                 verbatim (or reclaimed if the operator armed that).
-//   unparsed   -- this key DID open it, and the plaintext is not a Message.
-//                 The bytes are provably good and the plaintext is available
-//                 NOW; only our reading of the record failed. Preserved
-//                 verbatim, ALWAYS, and never reclaimed: the reclaim flag is
-//                 documented against lines the key would not open, and these
-//                 opened. Nothing else on the box can recover them either.
+//	unreadable -- SHAPED like a sealed record, and this key will not open it.
+//	              Cannot tell a rotated key from damage, so it is preserved
+//	              verbatim (or reclaimed if the operator armed that).
+//	unparsed   -- this key DID open it, and the plaintext is not a Message.
+//	              The bytes are provably good and the plaintext is available
+//	              NOW; only our reading of the record failed. Preserved
+//	              verbatim, ALWAYS, and never reclaimed: the reclaim flag is
+//	              documented against lines the key would not open, and these
+//	              opened. Nothing else on the box can recover them either.
 //
 // Folding the two into one slice is what destroyed the recoverable class while
 // retaining the unrecoverable one.
@@ -475,6 +475,29 @@ func (r TrimReport) Preserved() bool {
 
 // String is the ONE rendering of a trim pass, so both daemon call sites state
 // the same facts in the same words. Every count appears even when zero.
+//
+// THAT SENTENCE WAS FALSE FOR A TENTH FIELD. The count line carried nine of
+// TrimReport's ten counters; `Unparsed` appeared in no clause at all.
+// MEASURED 2026-12-04 on DESKTOP-V52NF2O by driving the real Trim over a log
+// holding one live message and one line sealed with the SAME key whose
+// plaintext was `not-json-but-the-key-opened-it`:
+//
+//	TrimReport     Unparsed=1, Corrupt=1, Dropped=0, Unreadable=0
+//	rendered       "kept 1, rotted 0, undated 0, corrupt 1, dropped 0,
+//	                unreadable 0, reclaimed 0, future 0, reencrypted 0"
+//	bytes on disk  270 -> 270 (the line is PRESERVED verbatim)
+//
+// So the pass preserved a recoverable record and NOTHING on the operator's
+// one surface said so. That is ABSENT published as ZERO on the axis this
+// struct's own doc calls the reason it exists: Unparsed is the field that
+// separates "the key opened this line and the plaintext was not a message"
+// (recoverable -- keep the key, fix the reader) from "nothing could ever
+// recover this" (accept the loss). `Corrupt` counts BOTH classes, so a pass
+// that preserved a recoverable line rendered byte-identically to a pass that
+// destroyed everything.
+//
+// Zero still appears, as the doc promises, so a reader can tell "no such
+// lines" from "this build does not report the class".
 func (r TrimReport) String() string {
 	// EVERY COUNT APPEARS EVEN WHEN ZERO, and that sentence was FALSE until now.
 	// MEASURED 2026-12-08 at 6da88a9: TrimReport{Kept: 3}.String() rendered
@@ -490,9 +513,9 @@ func (r TrimReport) String() string {
 	// The doc comment above promises it and the pin cited it, but the arm checked
 	// four of the eight counts, so it could pass while three broke.
 	s := fmt.Sprintf("kept %d, rotted %d, undated %d, corrupt %d, dropped %d, unreadable %d, "+
-		"reclaimed %d, future %d, reencrypted %d",
+		"reclaimed %d, future %d, reencrypted %d, unparsed %d",
 		r.Kept, r.Rotted, r.Undated, r.Corrupt, r.Dropped, r.Unreadable,
-		r.Reclaimed, r.Future, r.Reencrypted)
+		r.Reclaimed, r.Future, r.Reencrypted, r.Unparsed)
 	if r.Future > 0 {
 		s += fmt.Sprintf(" (future: %d record(s) were stamped ahead of this "+
 			"machine's clock by more than %s, so no TTL could ever expire them; "+
@@ -521,6 +544,16 @@ func (r TrimReport) String() string {
 	if r.Dropped > 0 {
 		s += fmt.Sprintf(" (dropped: %d line(s) were neither a legacy plaintext record nor shaped like a sealed one, so nothing could ever have recovered them and they were REMOVED -- this is the only corrupt-line outcome that is a loss)",
 			r.Dropped)
+	}
+	if r.Unparsed > 0 {
+		// PRESERVED, and stated as its own outcome. These lines opened under
+		// this key, so the bytes are good and the READER is what failed:
+		// nothing was destroyed and nothing needs a new key.
+		s += fmt.Sprintf(" (unparsed: %d line(s) DECRYPTED under the key "+
+			"in force and their plaintext was not a message, so they were "+
+			"PRESERVED verbatim -- the bytes are recoverable and the fault is "+
+			"in the reader, not the key; this is a preservation, not a loss)",
+			r.Unparsed)
 	}
 	if r.Reclaimed > 0 {
 		s += fmt.Sprintf(" (reclaimed: %d sealed-shaped line(s) would not open under the key in force and were DESTROYED because reclaim-unreadable is on -- if that key was merely rotated, those bytes are now unrecoverable)",
