@@ -35,6 +35,25 @@ const DefaultLogTTL = 30 * 24 * time.Hour
 // message, it is a clock that moved, and Trim re-stamps it (see Future).
 const maxClockSkew = 5 * time.Minute
 
+// MaxClockSkew is maxClockSkew, exported, so a DISPLAY surface can state the
+// same bound the retention path enforces instead of restating the number and
+// drifting from it.
+const MaxClockSkew = maxClockSkew
+
+// FutureStamped reports whether receivedAt sits further ahead of now than any
+// real clock skew explains, which is the SAME test Trim applies before it
+// re-stamps a record (see Future), not a second spelling of it.
+//
+// It exists because that bound was enforced by retention and stated by nothing
+// else. MEASURED 2026-12-16 at 46fc7ac: with a record stamped a century ahead,
+// `receivedStamp` rendered "2126-11-10 03:04" -- an ordinary inbox date -- and
+// neither `mailbox list` nor `mailbox get` printed a word about it, so the one
+// record whose age can never expire read exactly like a normal one. Trim
+// repairing the stamp is not the same as the recipient being told it happened.
+func FutureStamped(receivedAt int64, now time.Time) bool {
+	return receivedAt > now.Add(maxClockSkew).Unix()
+}
+
 // MessageLog is the durable store of decrypted messages. Every line is
 // ENCRYPTED (XChaCha20-Poly1305, key derived from the mailbox's X25519 scalar
 // via HKDF, fresh random nonce per line) and base64-encoded — the on-disk log

@@ -711,12 +711,21 @@ func mailboxList(args []string) {
 	// by its absence -- the same shape as the corrupt clause below, which states
 	// what the rows are NOT rather than warning after the fact.
 	undated := 0
+	futureStamped := 0
+	now := time.Now()
 	for _, msg := range msgs {
 		if msg.ReceivedAt <= 0 {
 			undated++
+			continue
+		}
+		if mailbox.FutureStamped(msg.ReceivedAt, now) {
+			futureStamped++
 		}
 	}
 	if note := undatedRetentionNote(undated); note != "" {
+		fmt.Print("\n" + note)
+	}
+	if note := futureStampNote(futureStamped); note != "" {
 		fmt.Print("\n" + note)
 	}
 	// SAME SHAPE AS THE UNDATED NOTE ABOVE, for the same reason: a fact about
@@ -1092,6 +1101,16 @@ func printMessage(prefix string, msg mailbox.Message) {
 		undated = 1
 	}
 	if note := undatedRetentionNote(undated); note != "" {
+		fmt.Print(note)
+	}
+	// THE SAME SECOND FACT `list` STATES, from the same helper, because a record
+	// whose stamp is a century ahead is repaired by Trim and the recipient was
+	// never told either way.
+	futureStamped := 0
+	if msg.ReceivedAt > 0 && mailbox.FutureStamped(msg.ReceivedAt, time.Now()) {
+		futureStamped = 1
+	}
+	if note := futureStampNote(futureStamped); note != "" {
 		fmt.Print(note)
 	}
 }
