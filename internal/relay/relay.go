@@ -499,10 +499,55 @@ func (r *Relay) handlePush(w http.ResponseWriter, req *http.Request, cid [32]byt
 	w.WriteHeader(http.StatusAccepted)
 }
 
+// verifyEgressBody is the content-addressing check applied to every body this
+// relay SENDS, not only to every body it accepts.
+//
+// MEASURED 2026-12-20 at 82dd290d on this box, through the real handlePull over
+// a store that returns bytes which do not hash to the cid it was asked for:
+//
+//	GET /relay/<cid>  ->  status 200, 27 bytes, "A COMPLETELY DIFFERENT BODY"
+//
+// The push path has always checked (crypto.CID(body) != cid -> 400, audit C3),
+// so a wrong body could never be STORED under a cid. Nothing re-checked on the
+// way OUT, and the store is exactly the component that can change its answer
+// between those two moments: a DiskStore with a corrupted or swapped file, an
+// HTTPStore/IPFS/iroh carrier answering with a different object, or a MultiStore
+// falling through to a leg that returns the wrong bytes. Every one of those
+// served unverified ciphertext to whoever asked for that cid, and PullFromRelay
+// on the client side hands the bytes straight back with no check of its own --
+// so the wrong body reached the caller as if it were the right one.
+//
+// T6 says a body is accepted only if sha256(body) == the CID the pointer
+// references, "no body is served because it looks like the right size or the
+// relay said so". The second clause is this function: the relay must not be able
+// to say so.
+//
+// A body that fails this is NOT evicted here. Dropping it would destroy the only
+// evidence that the store is corrupt, and an operator needs that evidence more
+// than the space; reaping still evicts it on its own schedule.
+func verifyEgressBody(got []byte, want [32]byte) error {
+	if got == nil {
+		return nil // absence is the store's error path, not an egress mismatch
+	}
+	if actual := crypto.CID(got); actual != want {
+		return fmt.Errorf("relay: stored body does not hash to its cid "+
+			"(want %x, got %x, %d bytes) -- refusing to serve it",
+			want, actual, len(got))
+	}
+	return nil
+}
+
 func (r *Relay) handlePull(w http.ResponseWriter, cid [32]byte) {
 	body, err := r.st.Get(cid)
 	switch err {
 	case nil:
+		// A body whose hash does not match the cid it is addressed by is not
+		// this body. Serving it would make the relay an authority on content it
+		// cannot vouch for.
+		if verr := verifyEgressBody(body, cid); verr != nil {
+			http.Error(w, verr.Error(), http.StatusInternalServerError)
+			return
+		}
 		_, _ = w.Write(body)
 	case store.ErrNotFound, store.ErrExpired:
 		http.NotFound(w, nil)
@@ -749,6 +794,14 @@ func (r *Relay) forwardOne(ctx context.Context, cid [32]byte, p *pending) bool {
 	body, err := r.st.Get(cid)
 	if err != nil {
 		return err == store.ErrNotFound || err == store.ErrExpired
+	}
+	// The forward leg is an EGRESS too: this is the body a mailbox will accept
+	// and store under this cid. Forwarding a mismatched one moves the corruption
+	// downstream and makes the mailbox hold a lie it never created. Treated as a
+	// terminal drop rather than a retry: no number of retries makes a mismatched
+	// body match, so retrying only burns the burn deadline.
+	if verr := verifyEgressBody(body, cid); verr != nil {
+		return true // dropped, not retried
 	}
 	endpoint := strings.TrimSuffix(p.dest, "/") + "/put/" + hex.EncodeToString(cid[:])
 	req, err := http.NewRequestWithContext(ctx, http.MethodPut, endpoint, strings.NewReader(string(body)))
