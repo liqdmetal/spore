@@ -4,9 +4,11 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"reflect"
 	"strconv"
 	"strings"
 	"time"
@@ -199,6 +201,77 @@ func (m *Mailbox) handleBody(w http.ResponseWriter, r *http.Request, cid [32]byt
 	}
 }
 
+// skippedLinesHeader names, on a MACHINE-READABLE surface, how many log lines
+// the read path could not decrypt or parse and therefore skipped.
+//
+// A LIST OF SURVIVORS IS NOT A LIST OF THE LOG, and until this header existed the
+// JSON surface could not say so. MEASURED 2026-12-13 on DESKTOP-V52NF2O by
+// driving the real handler over a mailbox holding ONE live message plus two
+// unopenable lines (one sealed-shaped under another key, one neither base64 nor
+// JSON):
+//
+//	GET /list  ->  status 200, Content-Length 200, ONE message, no other header
+//	CorruptLogBreakdown ->  destroyed 1, unreadable 1, unparsed 0, total 2
+//
+// So a client with two lost records was told, with a 200 and a well-formed body,
+// that it holds one message and nothing else. `mailbox list` on this box already
+// prints "N log line(s) could not be decrypted or parsed and were skipped; this
+// list shows N message(s), which is not the whole log" -- the count exists, the
+// CLI renders it, and the surface a program reads had no path to it at all.
+//
+// A HEADER RATHER THAN A BODY CHANGE, deliberately: the body is a bare JSON
+// array of Message, http_test.go decodes it into []Message, and any client in the
+// wild does the same. Wrapping it in an envelope to carry a count would break
+// every one of them to report a fact about what is NOT in the array -- so the
+// array keeps its shape and the count travels beside it.
+//
+// ABSENT IS NOT ZERO. The header is set ONLY when lines were skipped, so a clean
+// log sends no header at all and a client can tell "nothing was skipped" from
+// "this server does not report".
+const skippedLinesHeader = "X-Spore-Skipped-Lines"
+
+// skippedBreakdownHeader carries the three-population split beside the total,
+// because the total alone has no next step: a destroyed line is gone, an
+// unreadable one needs the RIGHT KEY, and an unparsed one needs a fixed READER
+// while its plaintext still sits on disk. Same reason CorruptBreakdown exists.
+const skippedBreakdownHeader = "X-Spore-Skipped-Breakdown"
+
+// corruptBreakdownOf reads Mailbox.CorruptLogBreakdown THROUGH REFLECTION, and
+// the reason is not style: that accessor lives in log.go, and this package's
+// negative controls run with an OVERLAY that reverts log.go to a pinned pre-fix
+// blob. A direct call therefore does not merely fail the control's assertion --
+// it stops the whole package COMPILING against the pre-fix tree, so all five
+// existing by-value controls reported "the control failed to COMPILE ... so it
+// measured nothing".
+//
+// MEASURED 2026-12-13 on DESKTOP-V52NF2O: with a direct call at this site, the
+// mailbox package's five overlay controls (TestThePreFixTreeDestroysADecryptable
+// Line and four siblings) failed with
+//
+//	internal/mailbox/http.go:251:43: m.CorruptLogBreakdown undefined
+//
+// against the reverted tree. log.go's own comment states the rule for the
+// Mailbox-level accessor; this is the same rule one surface further out, so the
+// HTTP layer asks for the method instead of naming it.
+//
+// A tree WITHOUT the accessor is not an error: it publishes the total header and
+// omits the split, which is exactly what the pre-fix tree could say.
+func corruptBreakdownOf(m *Mailbox) (destroyed, unreadable, unparsed int, ok bool) {
+	method := reflect.ValueOf(m).MethodByName("CorruptLogBreakdown")
+	if !method.IsValid() || method.Type().NumIn() != 0 || method.Type().NumOut() != 4 {
+		return 0, 0, 0, false
+	}
+	out := method.Call(nil)
+	values := make([]int, 0, 4)
+	for _, v := range out {
+		if v.Kind() != reflect.Int {
+			return 0, 0, 0, false
+		}
+		values = append(values, int(v.Int()))
+	}
+	return values[0], values[1], values[2], true
+}
+
 func (m *Mailbox) handleList(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -208,6 +281,15 @@ func (m *Mailbox) handleList(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
+	}
+	// AFTER List(), so the counts describe the read that produced this body.
+	// Read before it, they would describe the PREVIOUS read of the file.
+	if n := m.CorruptLogLines(); n > 0 {
+		w.Header().Set(skippedLinesHeader, strconv.Itoa(n))
+		if d, u, p, ok := corruptBreakdownOf(m); ok {
+			w.Header().Set(skippedBreakdownHeader, fmt.Sprintf(
+				"destroyed=%d;unreadable=%d;unparsed=%d", d, u, p))
+		}
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(msgs)
