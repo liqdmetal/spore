@@ -295,9 +295,49 @@ func (m *Mailbox) handleList(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(msgs)
 }
 
+// handleGet is the FOURTH read surface over the same corruption-filtered
+// slice, and it was the last one still claiming a 404 speaks for the whole
+// log. Get walks MessageLog.All(), which SKIPS every line this key can
+// neither open nor parse -- deliberate, because a partial write must not
+// brick the mailbox. So a miss has two populations with opposite remedies:
+//
+//	not in the log at all   ask the sender to resend; nothing here changes it
+//	on disk, unreadable     it IS here -- remedy the RIGHT KEY (wrong or
+//	                        rotated) or the READER, and a trim preserves
+//	                        those bytes for both
+//
+// MEASURED 2026-12-16 on DESKTOP-V52NF2O with a log holding ONE line sealed
+// under a different key, the real handler driven over httptest:
+//
+//	GET /get/<id>  ->  status 404, X-Spore-Skipped-Lines ABSENT,
+//	                   X-Spore-Skipped-Breakdown ABSENT
+//	CorruptLogBreakdown ->  destroyed 0, unreadable 1, unparsed 0, total 1
+//
+// A client was told the message does not exist while its bytes sat on disk.
+// The CLI `mailbox get` was taught this in 7536f2c, `mailbox list` twice
+// before it, and /list in ff9e6cf; this is the same fact on the surface a
+// PROGRAM reads, and it reuses the same two headers so two surfaces cannot
+// describe one log two ways.
+//
+// THE VERDICT DOES NOT MOVE. The id is still absent from the readable log,
+// so this still answers 404 with the same empty body; what changes is that
+// the absence stops claiming to speak for the whole mailbox. ABSENT IS NOT
+// ZERO holds here too: the headers are set ONLY when lines were skipped, so
+// a clean log sends none and a client can tell "nothing was skipped" from
+// "this server does not report".
 func (m *Mailbox) handleGet(w http.ResponseWriter, id string) {
 	msg, err := m.Get(id)
 	if err == store.ErrNotFound {
+		// AFTER Get(), so the counts describe the read that produced this
+		// miss. Read before it, they would describe the PREVIOUS read.
+		// Set BEFORE http.NotFound, which writes the header itself.
+		if n := m.CorruptLogLines(); n > 0 {
+			w.Header().Set(skippedLinesHeader, strconv.Itoa(n))
+			if d, u, p, ok := corruptBreakdownOf(m); ok {
+				w.Header().Set(skippedBreakdownHeader, fmt.Sprintf(
+					"destroyed=%d;unreadable=%d;unparsed=%d", d, u, p))
+			}
+		}
 		http.NotFound(w, nil)
 		return
 	}
