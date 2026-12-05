@@ -2,6 +2,7 @@ package store
 
 import (
 	"encoding/hex"
+	"errors"
 	"io"
 	"net/http"
 	"strconv"
@@ -66,13 +67,69 @@ func (s *Server) Handler() http.Handler {
 				http.Error(w, "read", http.StatusBadRequest)
 				return
 			}
+			// A RETENTION REQUEST THIS HANDLER COULD NOT READ BECAME "KEEP IT FOR
+			// EVER" HERE TOO.
+			//
+			// The same defect was closed on the mailbox's own /put (measured
+			// 2026-12-09) and this handler -- the INBOX `spore daemon` actually
+			// serves (cmd/spore/main.go wires store.NewServer onto the listen
+			// address) -- kept the fail-open shape: `r.Header.Get` treated an
+			// absent header and an unreadable one identically, because only a
+			// successful ParseInt assigned a deadline.
+			//
+			// MEASURED 2026-12-20 on DESKTOP-V52NF2O through this real handler
+			// over a DiskStore, reading the deadline records off disk:
+			//
+			//   X-Burn-Deadline        PUT  .exp    reaped     GET /body
+			//   absent                 200  "0"     never      200 (stated)
+			//   "not-a-number"         200  "0"     never      200  THE DEFECT
+			//   "12x"                  200  "0"     never      200  THE DEFECT
+			//   ""                     200  "0"     never      200  THE DEFECT
+			//   "-9223372036854775808" 500  none    n/a        404
+			//
+			// A "0" in .exp is the store's never-expires sentinel, and
+			// DiskStore.Reap discovers candidates by globbing *.exp, so a sender's
+			// typo returned 200 and could never be reaped again -- the compost
+			// half of the at-rest bar falsified by one header on the surface that
+			// exists to hold ciphertext only until a stated burn. The 500 row is
+			// the other end: an unrepresentable deadline is the CLIENT's value,
+			// so blaming the server for it is a misattribution even though the
+			// refusal itself is correct.
+			//
+			// PRESENT and unreadable is now refused with its reason named; an
+			// ABSENT header still means "no deadline asked for", which is the
+			// documented Store contract and what every in-tree producer relies on
+			// (httpstore.go, relay/client.go, relay/relay.go,
+			// cmd/liveevmsend/main.go all format an integer, so no producer is
+			// broken by the refusal).
 			deadline := time.Time{}
-			if hdr := r.Header.Get("X-Burn-Deadline"); hdr != "" {
-				if sec, err := strconv.ParseInt(hdr, 10, 64); err == nil {
-					deadline = time.Unix(sec, 0)
+			if vals, present := r.Header[http.CanonicalHeaderKey("X-Burn-Deadline")]; present && len(vals) > 0 {
+				hdr := strings.TrimSpace(vals[0])
+				if hdr == "" {
+					http.Error(w, "X-Burn-Deadline is present but empty; omit the header "+
+						"to ask for no deadline, or send integer unix seconds",
+						http.StatusBadRequest)
+					return
 				}
+				sec, perr := strconv.ParseInt(hdr, 10, 64)
+				if perr != nil {
+					http.Error(w, "X-Burn-Deadline is not integer unix seconds; omit the "+
+						"header to ask for no deadline", http.StatusBadRequest)
+					return
+				}
+				deadline = time.Unix(sec, 0)
 			}
 			if err := s.store.Put(cid, body, deadline); err != nil {
+				// A DEADLINE THE STORE CANNOT HOLD IS A BAD REQUEST, NOT A SERVER
+				// FAULT -- the client chose the value and is the one party that can
+				// fix it. The refusal itself already existed on the store; only the
+				// status code misattributed it.
+				if errors.Is(err, ErrDeadlineUnrepresentable) {
+					http.Error(w, "X-Burn-Deadline is outside the range the retention "+
+						"records can hold; omit the header to ask for no deadline, or "+
+						"send a nearer unix-seconds value", http.StatusBadRequest)
+					return
+				}
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}
