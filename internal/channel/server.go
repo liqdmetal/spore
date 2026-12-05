@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 )
 
 // errBodyTooLarge marks a request whose body exceeded the ceiling the box is
@@ -77,7 +78,52 @@ func BoxRoutes(b *Box) http.Handler {
 
 	mux.HandleFunc("GET /lines", func(w http.ResponseWriter, r *http.Request) {
 		ch := r.URL.Query().Get("channel")
-		after, _ := strconv.ParseUint(r.URL.Query().Get("after"), 10, 64)
+		// AN ABSENT CURSOR AND AN UNREADABLE ONE ARE DIFFERENT CLAIMS.
+		//
+		// `after, _ := strconv.ParseUint(...)` discarded the parse error, so
+		// the zero value stood in for three unrelated inputs. MEASURED
+		// 2026-12-20 through this very handler (NewServer over a Box holding
+		// three lines in #r):
+		//
+		//   (no after)                    -> 200, lines 1,2,3
+		//   after=0                       -> 200, lines 1,2,3
+		//   after=garbage                 -> 200, lines 1,2,3
+		//   after=-5                      -> 200, lines 1,2,3
+		//   after=   (present, empty)     -> 200, lines 1,2,3
+		//   after=99999999999999999999999 -> 200, []   (uint64 overflow)
+		//
+		// Two opposite silent outcomes from one discarded error. A client whose
+		// cursor was corrupted re-read the ENTIRE room and could not tell it
+		// had been rewound -- a long-poll loop then re-delivers and re-charges
+		// every line it had already seen. A cursor that overflowed jumped to
+		// the end and delivered nothing, which reads exactly like "the room is
+		// quiet". Neither case names itself, so a peer that lost its cursor
+		// has no way to learn that from the wire.
+		//
+		// Absent still means "from the beginning" -- that is the documented
+		// default and every in-tree caller (client.Poll, client.PollOpen)
+		// formats the parameter with FormatUint, so refusing the unreadable
+		// case breaks no producer.
+		var after uint64
+		if vals, present := r.URL.Query()["after"]; present {
+			raw := ""
+			if len(vals) > 0 {
+				raw = strings.TrimSpace(vals[0])
+			}
+			if raw == "" {
+				http.Error(w, "after is present but empty; omit it to read the "+
+					"channel from the beginning, or send a decimal sequence number",
+					http.StatusBadRequest)
+				return
+			}
+			parsed, err := strconv.ParseUint(raw, 10, 64)
+			if err != nil {
+				http.Error(w, "after is not a decimal sequence number; omit it "+
+					"to read the channel from the beginning", http.StatusBadRequest)
+				return
+			}
+			after = parsed
+		}
 		writeJSON(w, b.Poll(ch, after))
 	})
 
