@@ -2,6 +2,7 @@ package store
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"io"
@@ -93,6 +94,44 @@ func (s *HTTPStore) Get(cid [32]byte) ([]byte, error) {
 		body, err := io.ReadAll(lr)
 		if err != nil {
 			return nil, fmt.Errorf("store: get %s: read: %w", resp.Status, err)
+		}
+		// A 200 IS NOT A PROOF THAT THESE ARE THE BYTES ASKED FOR. This is the
+		// ACCEPTING leg and it verified nothing: whatever arrived went to the
+		// caller, which then decrypts it.
+		//
+		// MEASURED 2026-12-21 on DESKTOP-V52NF2O by driving this client against
+		// a real store.Server over a real DiskStore:
+		//
+		//   client.Put(cid, good)  -> 200
+		//   the .body file at that address replaced underneath
+		//   client.Get(cid)        -> err=<nil>, bytes="A COMPLETELY DIFFERENT
+		//                             BODY", hashes_to_requested_cid=false
+		//
+		// Two more the same way through the shipped handler: a body PUT under a
+		// CID it does not hash to was answered 200 by the server and served back
+		// under that CID, so the wrong bytes were unfetchable by their own
+		// address and fetchable by a lie; and a 65,636-byte body came back as
+		// 65,537 bytes with err=<nil> because of the cap above.
+		//
+		// T6 in ROADMAP-PRODUCTION.md is the bar: "a body is accepted only if
+		// sha256(body) == the CID the pointer references. No body is served
+		// because it looks like the right size or the relay said so." Every
+		// other remote substrate here already holds that line on the read leg --
+		// ipfsstore.go:323, irohstore.go:328 and multistore.go:219 all compare
+		// the hash -- and this client, the one `spore send` uses to reach ANY
+		// mailbox URL, was the exception.
+		//
+		// CHECKED HERE AND NOT ONLY ON THE SERVER, because in this bar the server
+		// IS the untrusted party. A push-side check proves what was STORED, never
+		// what is SERVED, and a corrupted file, a swapped object or a host
+		// answering a different body all arrive through this call.
+		if len(body) > maxBody {
+			return nil, fmt.Errorf("store: get %s: %w (%d-byte body, %d-byte cap)",
+				resp.Status, ErrBodyTooLarge, len(body), maxBody)
+		}
+		if sum := sha256.Sum256(body); sum != cid {
+			return nil, fmt.Errorf("store: get %s: %w (want %x, got %x)",
+				resp.Status, ErrBodyMismatch, cid[:8], sum[:8])
 		}
 		return body, nil
 	case http.StatusNotFound:

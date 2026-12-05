@@ -27,6 +27,19 @@ var (
 	// expires the body before it was written. Neither is a retention choice the
 	// store is entitled to make, so it refuses and names the cause.
 	ErrDeadlineUnrepresentable = errors.New("store: deadline out of representable range")
+	// ErrBodyMismatch means a store SERVED bytes that do not hash to the
+	// address they were asked for. Not a missing body and not an expired one:
+	// the bytes arrived, and they are the wrong bytes -- which is what a
+	// corrupted, swapped or substituted object looks like from the caller's
+	// side. It is REFUSED rather than returned, because the caller's next move
+	// is to decrypt whatever it was handed.
+	ErrBodyMismatch = errors.New("store: served body does not hash to the requested cid")
+	// ErrBodyTooLarge means a store answer was longer than this client will
+	// hold. Named apart from ErrBodyMismatch deliberately: a TRUNCATED answer
+	// and a CORRUPTED one fail the same hash test and want opposite remedies
+	// (raise the cap versus change the store), so the count travels with the
+	// verdict instead of both collapsing into one word.
+	ErrBodyTooLarge = errors.New("store: served body exceeds the client read cap")
 )
 
 // Store is a content-addressed body store with bounded retention.

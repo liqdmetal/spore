@@ -2,6 +2,7 @@ package store
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"errors"
 	"net/http/httptest"
 	"testing"
@@ -21,8 +22,14 @@ func TestHTTPServerClientRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cid := [32]byte{1, 2, 3}
+	// THE CID IS DERIVED FROM THE BODY, not picked for convenience. A store only
+	// serves a body under the address that body hashes to, and the client now
+	// refuses anything else -- so a fixture that addressed `[32]byte{1,2,3}` with
+	// "ciphertext bytes" was asserting the content-addressing hole, not a round
+	// trip. Measured 2026-12-21: that CID does not hash, so this arm failed once
+	// the read leg started checking (want 0102030000000000, got 4b5670f23b2c9f05).
 	body := []byte("ciphertext bytes")
+	cid := sha256.Sum256(body)
 	deadline := time.Now().Add(time.Hour)
 	if err := client.Put(cid, body, deadline); err != nil {
 		t.Fatal(err)
