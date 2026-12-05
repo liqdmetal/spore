@@ -4,6 +4,7 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -216,6 +217,18 @@ func (m *Mailbox) handlePut(w http.ResponseWriter, r *http.Request, cid [32]byte
 		deadline = time.Unix(sec, 0)
 	}
 	if err := m.st.Put(cid, body, deadline); err != nil {
+		// A DEADLINE THE STORE CANNOT HOLD IS A BAD REQUEST, NOT A SERVER FAULT.
+		// Returning 500 would blame the mailbox for a value the CLIENT chose,
+		// and the client is the one party that can fix it. MEASURED through
+		// this handler before the store grew the refusal: `X-Burn-Deadline:
+		// -9223372036854775808` answered 200, and `GET /body` then answered 200
+		// for ever -- a request to burn immediately stored immortal ciphertext.
+		if errors.Is(err, store.ErrDeadlineUnrepresentable) {
+			http.Error(w, "X-Burn-Deadline is outside the range the retention "+
+				"records can hold; omit the header to ask for no deadline, or "+
+				"send a nearer unix-seconds value", http.StatusBadRequest)
+			return
+		}
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}

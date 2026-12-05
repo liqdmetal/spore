@@ -89,6 +89,48 @@ func (s *DiskStore) expPathMS(cid [32]byte) string {
 func (s *DiskStore) Put(cid [32]byte, body []byte, deadline time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// A DEADLINE THAT DOES NOT SURVIVE THE MILLISECOND RECORD MUST NOT BE
+	// WRITTEN AT ALL.
+	//
+	// The layout has ONE never-expires sentinel: a `.expms` holding "0" (and a
+	// `.exp` holding "0"). `deadlineFor` reads `.expms` FIRST and returns early
+	// on that sentinel, so a ".expms == 0" record makes the seconds record
+	// unreachable -- the body is served for ever, whatever `.exp` says.
+	//
+	// `deadline.UnixMilli()` is a SIGNED 64-BIT MULTIPLICATION, so it overflows
+	// for |unix seconds| > MaxInt64/1000 (~9.22e15 s, about 292 million years).
+	// MEASURED 2026-12-18 on DESKTOP-V52NF2O by driving Put and then reading
+	// the records off disk:
+	//
+	//   deadline (unix s)       .exp                    .expms                  resolves to
+	//   -9223372036854775808    "-9223372036854775808"  "0"                     NEVER (ok=false)
+	//    9223372036854775807    "9223372036854775807"   "-1000"                 1970-01-01 00:00:00Z
+	//    67767976233532799     "67767976233532799"     "-6019000061305407464"  expired long ago
+	//
+	// The first row is the dangerous one and it is reachable from an untrusted
+	// client: `POST /put` parses the header with ParseInt, so a client asking
+	// for an IMMEDIATE burn got 200 from the handler and then a 200 from
+	// `GET /body` for ever -- measured through the real httptest handler, not
+	// inferred. That is the compost half of the data-at-rest bar falsified by
+	// one header value: nothing reports it, and no reaper can ever find the
+	// body, because Reap discovers candidates by globbing `*.exp` and
+	// `deadlineFor` answers "never expires".
+	//
+	// The third row is the opposite failure -- bytes retained for ever become
+	// bytes that expire before they are written -- and the SAME guard closes
+	// it, so this is one bound rather than a special case for one input.
+	//
+	// The check is a ROUND TRIP, not a magnitude test, because the bound is
+	// whatever the two records can jointly represent and a hand-rolled limit
+	// would be a second source of truth. `Unix()` is compared rather than the
+	// `Time` itself because Put's callers legitimately pass a zero-nanosecond
+	// deadline and only the second is persisted.
+	if !deadline.IsZero() {
+		ms := deadline.UnixMilli()
+		if time.UnixMilli(ms).Unix() != deadline.Unix() {
+			return ErrDeadlineUnrepresentable
+		}
+	}
 	// Write the deadline BEFORE the body, both via temp+rename so each half
 	// is atomic on its own. This ordering matters: expired() treats a
 	// missing .exp file as "never expires" (see below), so if a crash lands

@@ -19,6 +19,14 @@ var (
 	// ErrExpired means the body was present but has passed its deadline and
 	// was (or should be) evicted.
 	ErrExpired = errors.New("store: expired")
+	// ErrDeadlineUnrepresentable means Put was handed a deadline the on-disk
+	// records cannot hold. Writing it anyway would store a DIFFERENT retention
+	// decision than the caller asked for -- measured both directions: an
+	// overflow of `UnixMilli()` to "0" turns a requested burn into the
+	// never-expires sentinel (immortal ciphertext), and any other overflow
+	// expires the body before it was written. Neither is a retention choice the
+	// store is entitled to make, so it refuses and names the cause.
+	ErrDeadlineUnrepresentable = errors.New("store: deadline out of representable range")
 )
 
 // Store is a content-addressed body store with bounded retention.
