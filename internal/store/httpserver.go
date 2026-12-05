@@ -3,6 +3,7 @@ package store
 import (
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strconv"
@@ -67,6 +68,54 @@ func (s *Server) Handler() http.Handler {
 			body, err := io.ReadAll(lr)
 			if err != nil {
 				http.Error(w, "read", http.StatusBadRequest)
+				return
+			}
+			// AN OVER-CAP BODY WAS REFUSED FOR THE WRONG CAUSE, AND A BODY ONE
+			// BYTE OVER THE CAP WAS KEPT.
+			//
+			// `io.LimitReader(r.Body, maxBody+1)` silently stops at maxBody+1
+			// bytes, so a longer body arrived TRUNCATED and then failed the hash
+			// check below -- this handler answered "body sha256 != cid",
+			// blaming the client's arithmetic for a cut the SERVER made. And
+			// because the limit is maxBody+1, a body of EXACTLY maxBody+1 bytes
+			// was read in full, hashed to the cid the client supplied, and was
+			// STORED: the stated 64 KiB cap was really 65,537.
+			//
+			// MEASURED 2026-12-21 on DESKTOP-V52NF2O through this real handler
+			// over a MemStore, every request carrying the HONEST cid for the
+			// body it sent:
+			//
+			//   body bytes   status   what the store kept
+			//   65536        200      65536          (correct)
+			//   65537        200      65537   <- OVER THE STATED CAP
+			//   65538        400 "body sha256 != cid"  <- wrong cause
+			//   102400       400 "body sha256 != cid"  <- wrong cause
+			//   204800       400 "body sha256 != cid"  <- wrong cause
+			//
+			// So an honest sender over the cap was told its hash was wrong and
+			// had no way to learn the real limit, while a sender exactly one
+			// byte over was accepted. Content addressing is this store's
+			// integrity story and the cap is its resource story; answering one
+			// question with the other question's error is the class this file
+			// keeps closing.
+			//
+			// 413, not 400: the request is well-formed and the client chose
+			// the cid and the body correctly -- it is the SIZE that cannot be
+			// served, and 413 is the status that says so.
+			//
+			// "AT LEAST", NOT "IS": the reader stopped at maxBody+1, so a
+			// longer body reached this point already truncated and the true
+			// length is not knowable here. My first wording said "body is %d
+			// bytes" and this package's own pin caught it -- for a 65,538-byte
+			// body it reported 65,537, a fabricated exact figure. The limit is
+			// the number the sender needs in order to comply, and that one IS
+			// exact.
+			if len(body) > maxBody {
+				http.Error(w, fmt.Sprintf(
+					"body exceeds this store's limit of %d bytes per body "+
+						"(at least %d bytes arrived)",
+					maxBody, len(body)),
+					http.StatusRequestEntityTooLarge)
 				return
 			}
 			// A BODY THAT DOES NOT HASH TO ITS OWN ADDRESS IS NOT A BODY THIS
