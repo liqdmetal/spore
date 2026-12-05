@@ -164,10 +164,56 @@ func (m *Mailbox) handlePut(w http.ResponseWriter, r *http.Request, cid [32]byte
 		return
 	}
 	deadline := time.Time{}
-	if hdr := r.Header.Get("X-Burn-Deadline"); hdr != "" {
-		if sec, err := strconv.ParseInt(hdr, 10, 64); err == nil {
-			deadline = time.Unix(sec, 0)
+	// A PRESENT, UNREADABLE RETENTION REQUEST IS NOT AN ABSENT ONE.
+	//
+	// This block read the header with `Get` and then `if err == nil`, so every
+	// state it could not parse FELL THROUGH to the zero time -- and a zero
+	// deadline is the store's "never burns" record (`PutBody` documents it: "If
+	// deadline is zero the body never burns"). A sender's typo therefore
+	// promoted a reaped body into permanent storage, silently, with a 200.
+	//
+	// MEASURED 2026-12-09 on DESKTOP-V52NF2O by driving this real handler over a
+	// fresh mailbox dir and reading the store's own deadline records off disk:
+	//
+	//   X-Burn-Deadline        status  .exp written  (re)ap
+	//   absent                 200     "0"           never  <- stated policy
+	//   "not-a-number"         200     "0"           never  <- THE DEFECT
+	//   "   "                  200     "0"           never  <- THE DEFECT
+	//   "0"                    200     "0"           never  <- asked for
+	//   "-1"                   200     "-1"          immediately expired
+	//   "4102444800" (year 2100) 200  "4102444800"  74 years out, uncapped here
+	//
+	// So the surface that exists to hold ciphertext until a stated burn could be
+	// handed a retention request it did not understand and answered by keeping
+	// the bytes for ever. That falsifies the compost half of the data-at-rest
+	// bar: nothing in the tree ever reports it, and no reaper can ever find the
+	// body again, because `Reap` discovers candidates by globbing `*.exp` and a
+	// "0" there means no deadline.
+	//
+	// The two states are now separated the way this file separates every other
+	// pair: an ABSENT header still means no deadline asked for (the documented
+	// `PutBody` contract, unchanged), and a header that is PRESENT and cannot be
+	// read is REFUSED with the reason named, because "I could not read your
+	// retention request" must never become "I will keep it for ever".
+	//
+	// Reachability: every in-tree producer formats an integer
+	// (`relay/client.go`, `relay/relay.go`, `cmd/liveevmsend/main.go` all use
+	// FormatInt/FormatUint), so no caller is broken by the refusal.
+	if vals, present := r.Header[http.CanonicalHeaderKey("X-Burn-Deadline")]; present && len(vals) > 0 {
+		hdr := strings.TrimSpace(vals[0])
+		if hdr == "" {
+			http.Error(w, "X-Burn-Deadline is present but empty; omit the header "+
+				"to ask for no deadline, or send integer unix seconds",
+				http.StatusBadRequest)
+			return
 		}
+		sec, perr := strconv.ParseInt(hdr, 10, 64)
+		if perr != nil {
+			http.Error(w, "X-Burn-Deadline is not integer unix seconds; omit the "+
+				"header to ask for no deadline", http.StatusBadRequest)
+			return
+		}
+		deadline = time.Unix(sec, 0)
 	}
 	if err := m.st.Put(cid, body, deadline); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
