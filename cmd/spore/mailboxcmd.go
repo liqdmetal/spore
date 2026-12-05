@@ -776,7 +776,41 @@ func mailboxGet(args []string) {
 	check(err)
 	msg, err := m.Get(fs.Arg(0))
 	if errors.Is(err, store.ErrNotFound) {
+		// AN ABSENCE FROM THE READABLE LOG IS NOT PROOF THE MESSAGE NEVER
+		// ARRIVED, and this command used to say it was.
+		//
+		// Get walks `MessageLog.All()`, which tolerates corruption by
+		// SKIPPING every line this key can neither open nor parse -- that is
+		// deliberate, because a partial write must not brick the mailbox. The
+		// consequence is that a miss here has two populations with OPPOSITE
+		// remedies, and the pre-fix output named neither:
+		//
+		//      not in the log at all   ask the sender to resend; nothing here
+		//                              can change it
+		//      on disk, unreadable     it IS here -- the remedy is the RIGHT KEY
+		//                              (wrong or rotated) or the READER, and a
+		//                              trim preserves those bytes for both
+		//
+		// MEASURED 2026-12-13 on DESKTOP-V52NF2O over a mailbox holding two
+		// readable messages and one line sealed under a DIFFERENT key: Get ->
+		// store.ErrNotFound, CorruptLogLines() -> 1, and the command printed
+		// `no message with id "<id>"` alone. The recipient was told the mail
+		// never came when the bytes were sitting on disk.
+		//
+		// THE VERDICT DOES NOT MOVE. The id is still absent from the readable
+		// log, so this still exits 1 with the same sentence; what changes is
+		// that the absence stops claiming to speak for the whole mailbox.
+		// `mailbox list` was taught this twice (empty case, then non-empty);
+		// this is the third surface reading the same filtered slice, rendered
+		// through the SAME breakdown helper so two surfaces cannot describe
+		// one log two ways.
 		fmt.Fprintf(os.Stderr, "no message with id %q\n", fs.Arg(0))
+		if n := m.CorruptLogLines(); n > 0 {
+			fmt.Fprintf(os.Stderr, "but %d log line(s) could not be read, so this "+
+				"lookup covered only the readable ones -- the message may be on "+
+				"disk\n", n)
+			printCorruptBreakdown(m)
+		}
 		os.Exit(1)
 	}
 	check(err)
