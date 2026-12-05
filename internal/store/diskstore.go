@@ -131,6 +131,30 @@ func (s *DiskStore) Put(cid [32]byte, body []byte, deadline time.Time) error {
 			return ErrDeadlineUnrepresentable
 		}
 	}
+	// A STALE MILLISECOND RECORD USED TO SURVIVE A RE-ADDRESS. `deadlineFor`
+	// reads .expms FIRST and returns on it, so the refinement was consulted
+	// in preference to the floor that Put had just rewritten. Put only ever
+	// WROTE .expms when a deadline was asked for; it never REMOVED one, so
+	// re-Putting the same ciphertext with no X-Burn-Deadline left the old
+	// deadline live and the new "no deadline" unreachable.
+	//
+	// MEASURED 2026-12-19 the same way, two Puts of one cid in one dir:
+	//
+	//   deadline 1st  deadline 2nd  .exp after  .expms after  GET /body
+	//   "-1"          absent        "0"         "-1000"       410 EXPIRED
+	//   "4102444800"  absent        "0"         "4102444800000" 200 (till 2100)
+	//
+	// Row one is the failure that matters: a peer re-pushing a body it has
+	// just been asked to hold without limit got a 200 from /put and a 410
+	// from /body, so the moss persisted NOTHING it had just acknowledged.
+	// Removing the refinement before the floor is rewritten means a crash
+	// mid-sequence falls back to the seconds record -- a stated deadline
+	// rather than a stale millisecond one, which is the conservative side.
+	if deadline.IsZero() {
+		if err := os.Remove(s.expPathMS(cid)); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+	}
 	// Write the deadline BEFORE the body, both via temp+rename so each half
 	// is atomic on its own. This ordering matters: expired() treats a
 	// missing .exp file as "never expires" (see below), so if a crash lands
