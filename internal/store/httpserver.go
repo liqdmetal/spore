@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/liqdmetal/spore/internal/crypto"
 )
 
 // Server exposes a Store over HTTP with automatic TTL reaping. It is the
@@ -65,6 +67,37 @@ func (s *Server) Handler() http.Handler {
 			body, err := io.ReadAll(lr)
 			if err != nil {
 				http.Error(w, "read", http.StatusBadRequest)
+				return
+			}
+			// A BODY THAT DOES NOT HASH TO ITS OWN ADDRESS IS NOT A BODY THIS
+			// STORE MAY KEEP, and this handler -- the one `spore daemon` wires onto
+			// the listen address -- accepted whatever arrived.
+			//
+			// This is the same defect closed on the READING leg in HTTPStore.Get
+			// (371e593: a store that answers 200 is not proof the body is the one
+			// asked for), left open on the WRITING leg of the server that GET
+			// talks to. The mailbox's own /put has verified the hash since it
+			// existed (`crypto.CID(body) != cid` -> 400, internal/mailbox/http.go);
+			// this handler had no such check and no import of crypto at all.
+			//
+			// MEASURED 2026-12-21 on DESKTOP-V52NF2O through this real handler
+			// over a MemStore:
+			//
+			//   PUT wrong body under a fresh cid -> 200
+			//   GET that cid                     -> 200, 27 bytes,
+			//                                       "A COMPLETELY DIFFERENT BODY"
+			//   hashes to the requested cid?     -> false
+			//
+			// So a body was fetchable at an address it does not own, and the
+			// recipient's pointer would resolve to bytes the sender never
+			// committed to. Content addressing IS this store's integrity story --
+			// the off-chain body store stands in for the DHT -- so nothing
+			// downstream re-derives the address and nothing else would catch it.
+			//
+			// 400, not 500: the client chose both the cid and the body, and it is
+			// the one party that can reconcile them.
+			if crypto.CID(body) != cid {
+				http.Error(w, "body sha256 != cid", http.StatusBadRequest)
 				return
 			}
 			// A RETENTION REQUEST THIS HANDLER COULD NOT READ BECAME "KEEP IT FOR

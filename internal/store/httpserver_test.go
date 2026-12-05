@@ -60,8 +60,12 @@ func TestHTTPServerExpired(t *testing.T) {
 	defer ts.Close()
 
 	client, _ := NewHTTPStore(ts.URL)
-	cid := [32]byte{9}
-	_ = client.Put(cid, []byte("x"), time.Now().Add(-time.Second))
+	// The CID is the body's own address: store.Server now refuses a PUT whose
+	// body does not hash to it (2026-12-21), so a literal cannot express this
+	// fixture. Deriving it keeps the arm about EXPIRY, which is what it pins.
+	body := []byte("x")
+	cid := sha256.Sum256(body)
+	_ = client.Put(cid, body, time.Now().Add(-time.Second))
 
 	if _, err := client.Get(cid); !errors.Is(err, ErrExpired) {
 		t.Fatalf("want ErrExpired, got %v", err)

@@ -41,6 +41,7 @@ package store
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -62,9 +63,24 @@ const preFixHTTPServerGoBlob = "ee8b4ac7772910097fad774b21a2c8543ca9dd6a"
 // inboxRetentionGuardName is the guard the overlay control re-runs by name.
 const inboxRetentionGuardName = "TestAnUnreadableInboxRetentionRequestIsRefusedNotEmpty"
 
-// inboxTestCIDHex is any 32-byte address; DiskStore names bodies by it and does
-// not hash the payload, so a literal keeps the pin about the deadline alone.
+// inboxTestCIDHex is a literal 32-byte address used ONLY where the store is
+// driven directly (DiskStore names bodies by the cid and never hashes the
+// payload, so a literal is honest there).
+//
+// IT IS NOT USED FOR THE HANDLER any more. Server.Handler now refuses a PUT
+// whose body does not hash to its cid (2026-12-21), so a request built with
+// this literal answered 400 and three arms here failed for a reason unrelated
+// to the deadline they pin. Those arms derive the cid through inboxCIDHex(body)
+// below.
 const inboxTestCIDHex = "abababababababababababababababababababababababababababababababab"
+
+// inboxCIDHex is the cid of a body: sha256(body), which is what the handler
+// now demands. Kept beside the literal so it is obvious which call site is
+// which.
+func inboxCIDHex(body []byte) string {
+	sum := sha256.Sum256(body)
+	return hex.EncodeToString(sum[:])
+}
 
 // inboxPut is what one PUT did, plus what it left on disk. The disk half is the
 // point: a status code alone let this defect through for months.
@@ -82,7 +98,8 @@ type inboxPut struct {
 // empty" at all -- that state is one of the four the defect collapsed.
 func driveInboxPut(t *testing.T, srv *Server, dir string, body []byte, header *string) inboxPut {
 	t.Helper()
-	req := httptest.NewRequest(http.MethodPut, "/body/"+inboxTestCIDHex, bytes.NewReader(body))
+	cidHex := inboxCIDHex(body)
+	req := httptest.NewRequest(http.MethodPut, "/body/"+cidHex, bytes.NewReader(body))
 	if header != nil {
 		req.Header.Set("X-Burn-Deadline", *header)
 	}
@@ -90,14 +107,14 @@ func driveInboxPut(t *testing.T, srv *Server, dir string, body []byte, header *s
 	srv.Handler().ServeHTTP(rec, req)
 
 	var cid [32]byte
-	raw, err := hex.DecodeString(inboxTestCIDHex)
+	raw, err := hex.DecodeString(cidHex)
 	if err != nil || len(raw) != 32 {
-		t.Fatalf("test CID %q is not 32 bytes of hex: %v", inboxTestCIDHex, err)
+		t.Fatalf("test CID %q is not 32 bytes of hex: %v", cidHex, err)
 	}
 	copy(cid[:], raw)
 
 	out := inboxPut{status: rec.Code}
-	base := filepath.Join(dir, inboxTestCIDHex)
+	base := filepath.Join(dir, cidHex)
 	if raw, err := os.ReadFile(base + ".exp"); err == nil {
 		out.exp, out.expFound = string(raw), true
 	}

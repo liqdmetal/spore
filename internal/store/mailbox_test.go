@@ -1,6 +1,7 @@
 package store
 
 import (
+	"crypto/sha256"
 	"net/http/httptest"
 	"testing"
 	"time"
@@ -30,10 +31,15 @@ func TestMailboxPushIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	var cid [32]byte
-	copy(cid[:], []byte("deadbeefdeadbeefdeadbeefdeadbeef"))
+	// The cid IS the body's address: store.Server refuses a PUT whose body does
+	// not hash to it (2026-12-21). This fixture used to copy 16 literal bytes
+	// into a 32-byte array with a different body, which the handler now answers
+	// 400 -- so deriving it keeps this arm about the end-to-end push flow, which
+	// is what it proves.
+	body := []byte("encrypted body")
+	cid := sha256.Sum256(body)
 	deadline := time.Now().Add(time.Minute)
-	if err := sender.Put(cid, []byte("encrypted body"), deadline); err != nil {
+	if err := sender.Put(cid, body, deadline); err != nil {
 		t.Fatal(err)
 	}
 
