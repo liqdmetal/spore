@@ -425,10 +425,49 @@ func (r *Relay) handlePush(w http.ResponseWriter, req *http.Request, cid [32]byt
 		return
 	}
 	deadline := time.Now().Add(defaultRetention)
-	if hdr := req.Header.Get("X-Burn-Deadline"); hdr != "" {
-		if sec, perr := strconv.ParseInt(hdr, 10, 64); perr == nil {
-			deadline = time.Unix(sec, 0)
+	// PRESENT AND UNREADABLE IS NOT ABSENT.
+	//
+	// MEASURED 2026-12-20 at d3c94e64 on this box, through the real Handler()
+	// over a fresh Memory store, with X-Relay-Dest pointing at an allowlisted
+	// mailbox:
+	//
+	//   X-Burn-Deadline      status  held  deadline
+	//   "not-a-number"       202     yes   now+24h  THE DEFECT
+	//   "12x"                202     yes   now+24h  THE DEFECT
+	//   "0"                  202     yes   1970     (honoured, reaped)
+	//   "-5"                 202     yes   1970     (honoured, reaped)
+	//
+	// A sender that asked for a burn and mistyped the value got the relay's
+	// 24-hour DEFAULT and a 202 — the request was silently upgraded from
+	// "burn it soon" to "hold it a day," which is the opposite of what was
+	// asked and is exactly the arbitration H3's at-rest bar rests on. "0" is
+	// honoured as the epoch, so an integer that parses has always meant
+	// something precise; only the unparseable case fell through.
+	//
+	// The mailbox's own push handler was repaired for this at 7b82dd2 and the
+	// relay is the OTHER surface that terminates a sender's header: a body the
+	// relay holds is read back by PullFromRelay and forwarded to its
+	// destination, so a header refused at the mailbox but swallowed here still
+	// produced a held ciphertext with the wrong lifetime. An ABSENT header
+	// still means the documented default hold — every in-tree producer
+	// (client.go, cmd/, httpstore.go) formats an integer, so none is broken by
+	// refusing the unreadable case.
+	if vals, present := req.Header[http.CanonicalHeaderKey("X-Burn-Deadline")]; present && len(vals) > 0 {
+		hdr := strings.TrimSpace(vals[0])
+		if hdr == "" {
+			http.Error(w, "X-Burn-Deadline is present but empty; omit the header "+
+				"to accept the relay's default hold, or send integer unix seconds",
+				http.StatusBadRequest)
+			return
 		}
+		sec, perr := strconv.ParseInt(hdr, 10, 64)
+		if perr != nil {
+			http.Error(w, "X-Burn-Deadline is not integer unix seconds; omit the "+
+				"header to accept the relay's default hold",
+				http.StatusBadRequest)
+			return
+		}
+		deadline = time.Unix(sec, 0)
 	}
 	// Deadline cap (audit C3): a pusher can no longer set a years-out deadline
 	// that turns the relay into a permanent retry loop.
