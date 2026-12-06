@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/liqdmetal/spore/internal/crypto"
 	"github.com/liqdmetal/spore/internal/store"
 )
 
@@ -157,9 +158,56 @@ func (s *RelayStore) pull(ctx context.Context, cid [32]byte) ([]byte, error) {
 	defer resp.Body.Close()
 	switch resp.StatusCode {
 	case http.StatusOK:
-		body, err := io.ReadAll(io.LimitReader(resp.Body, int64(64<<10)+1))
+		const maxBody = 64 << 10 // 64 KiB hard cap per relay pull
+		lr := io.LimitReader(resp.Body, int64(maxBody)+1)
+		body, err := io.ReadAll(lr)
 		if err != nil {
 			return nil, fmt.Errorf("relay store: pull read: %w", err)
+		}
+		// A 200 FROM THE RELAY IS NOT PROOF THAT THESE ARE THE BYTES ASKED FOR.
+		//
+		// This is the ACCEPTING leg of the relay read path and it verified
+		// nothing: whatever the hop answered went straight back to the caller,
+		// whose next move is to decrypt it. The same bar was closed on
+		// HTTPStore.Get (371e593) and on the relay's own egress
+		// (verifyEgressBody in relay.go), and this client -- the leg an
+		// anonymous sender actually uses to verify a push, since its writes
+		// take the anonymous hop and its reads fall back to it -- was the
+		// remaining exception.
+		//
+		// MEASURED 2026-12-22 on DESKTOP-V52NF2O by driving this real Get
+		// against a real HTTP server answering /relay/<cid> with a different
+		// body than the one the cid addresses:
+		//
+		//   Get(cid of "the body the sender committed to")
+		//     -> err=<nil>, 27 bytes, "A COMPLETELY DIFFERENT BODY",
+		//        hashes_to_requested_cid=false
+		//
+		// So a caller asking for one body was handed another with no error at
+		// all, and the pointer's whole integrity story is that the address IS
+		// the content. T6 in ROADMAP-PRODUCTION.md is the bar: "a body is
+		// accepted only if sha256(body) == the CID the pointer references. No
+		// body is served because it looks like the right size or the relay
+		// said so." This function is the second clause.
+		//
+		// CHECKED HERE AND NOT ONLY AT THE HOP, because in this bar the hop IS
+		// an untrusted party: a hostile relay, a corrupted held copy or a
+		// concurrent forward that left a stale body in the store all arrive
+		// through this call. The hop's own verifyEgressBody proves what it
+		// SERVED from its store, never what reached this client.
+		//
+		// ErrBodyTooLarge is kept separate from ErrBodyMismatch deliberately: a
+		// TRUNCATED answer and a CORRUPTED one both fail the hash test and want
+		// opposite remedies (raise the cap versus change the hop), and the old
+		// code could not even tell them apart because the reader stopped at
+		// maxBody+1 and hashed a cut body.
+		if len(body) > maxBody {
+			return nil, fmt.Errorf("relay store: pull %s: %w (%d-byte body, %d-byte cap)",
+				s.relayBase, store.ErrBodyTooLarge, len(body), maxBody)
+		}
+		if sum := crypto.CID(body); sum != cid {
+			return nil, fmt.Errorf("relay store: pull %s: %w (want %x, got %x)",
+				s.relayBase, store.ErrBodyMismatch, cid[:8], sum[:8])
 		}
 		return body, nil
 	case http.StatusNotFound, http.StatusGone:
