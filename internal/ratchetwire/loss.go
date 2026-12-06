@@ -171,6 +171,43 @@ func (e *DurableEndpoint) loadGapLedger() error {
 	return nil
 }
 
+// decodeGapLedger is the integrity boundary for the loss ledger, so every
+// constraint it states must be one the WRITER can actually produce.
+//
+// A LEDGER CLAIMING ITS COUNT IS A FLOOR WHILE RECORDING NO LOSSES WAS
+// ACCEPTED. MEASURED 2026-12-05 on DESKTOP-V52NF2O against the shipped
+// decoder: `{"version":1,"lost":[],"lost_total":0,"lost_truncated":true}`
+// loaded cleanly, and the two consumers of that one report then published
+// OPPOSITE verdicts about the same file -- `GapReport.Empty()` returned true, so
+// the receive loop printed "e2 gaps: none -- every message accounted for",
+// while the status HUD's messageGapsCheck called the same report a warning
+// whose "count above is a LOWER BOUND".
+//
+// THE OLD SHAPE CHECK ASKED THE QUESTION IN ONE DIRECTION ONLY:
+//
+//	!ledger.LostTruncated && ledger.LostTotal != uint64(len(ledger.Lost))
+//
+// i.e. "if you are NOT truncated, your total must match your enumeration". The
+// converse was unguarded, so truncation was a FREE ASSERTION: setting the flag
+// made the consistency constraint vacuous instead of making it binding. That is
+// the absent-as-zero shape on the integrity axis -- a claim of "there is more"
+// is accepted without anything backing it.
+//
+// WHAT BACKS THE FLAG, stated exactly. `LostTruncated` means the enumerated
+// view is capped or the persisted total has saturated, and `noteLost` plus
+// `persistGapLedgerLocked` only ever set it once `lostTotal` reaches
+// `maxRecordedLosses` -- so a ledger the writer produced pairs the flag with a
+// SATURATED TOTAL, every time. A total below the cap therefore cannot back a
+// truncation claim, and `LostTotal >= len(ledger.Lost)` is already enforced, so
+// requiring `LostTotal == maxRecordedLosses` is the exact writer shape and
+// refuses nothing legitimate.
+//
+// THE FIX IS HERE AND NOT IN `Empty()`. Teaching `Empty()` to read the flag
+// would make an unrepresentable report render as "loss exists" when the file
+// records none -- the opposite lie, and a worse one for an operator deciding
+// whether to run recovery. Refusing at the decoder keeps the flag meaning what
+// its comment says and makes the contradiction unreachable by construction
+// rather than by convention.
 func decodeGapLedger(protector *StateProtector, raw []byte) (persistedGapLedger, error) {
 	var ledger persistedGapLedger
 	plain, err := protector.Open(gapLedgerID, raw)
@@ -188,6 +225,11 @@ func decodeGapLedger(protector *StateProtector, raw []byte) (persistedGapLedger,
 	}
 	if ledger.Version != 1 || len(ledger.Lost) > maxRecordedLosses || ledger.LostTotal < uint64(len(ledger.Lost)) || ledger.LostTotal > maxRecordedLosses || (!ledger.LostTruncated && ledger.LostTotal != uint64(len(ledger.Lost))) {
 		return ledger, errors.New("ratchetwire: invalid gap ledger shape")
+	}
+	if ledger.LostTruncated && ledger.LostTotal != maxRecordedLosses {
+		return ledger, errors.New(
+			"ratchetwire: gap ledger claims a truncated (lower-bound) count without " +
+				"a saturated total, so the truncation claim is unbacked")
 	}
 	seen := make(map[string]bool, len(ledger.Lost))
 	for _, gap := range ledger.Lost {
