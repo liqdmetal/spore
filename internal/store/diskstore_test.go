@@ -5,18 +5,24 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/liqdmetal/spore/internal/crypto"
 )
 
+// TestDiskStoreRoundTrip: the address is DERIVED from the body, because Get
+// now refuses a body that does not hash to the cid it was asked for. A fixture
+// that named a body by an unrelated literal measured the store's file I/O and
+// would now measure the guard by accident.
 func TestDiskStoreRoundTrip(t *testing.T) {
 	dir := t.TempDir()
 	s, err := NewDiskStore(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var cid [32]byte
-	copy(cid[:], []byte("0123456789abcdef0123456789abcdef"))
+	body := []byte("hello body")
+	cid := crypto.CID(body)
 	deadline := time.Now().Add(time.Hour)
-	if err := s.Put(cid, []byte("hello body"), deadline); err != nil {
+	if err := s.Put(cid, body, deadline); err != nil {
 		t.Fatal(err)
 	}
 	got, err := s.Get(cid)
@@ -45,8 +51,8 @@ func TestDiskStoreFromURLRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewDiskStoreFromURL(%q): %v", uri, err)
 	}
-	cid := [32]byte{9}
 	body := []byte("peer ciphertext")
+	cid := crypto.CID(body)
 	if err := s.Put(cid, body, time.Now().Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +92,7 @@ func TestDiskStoreDeleteAndNotFound(t *testing.T) {
 
 func TestDiskStoreReapExpired(t *testing.T) {
 	s, _ := NewDiskStore(t.TempDir())
-	a, b := [32]byte{1}, [32]byte{2}
+	a, b := crypto.CID([]byte("a")), crypto.CID([]byte("b"))
 	s.Put(a, []byte("a"), time.Now().Add(-time.Minute)) // already expired
 	s.Put(b, []byte("b"), time.Now().Add(time.Hour))    // still live
 	if n := s.Reap(time.Now()); n != 1 {
@@ -169,7 +175,7 @@ func TestDiskStoreReadsMaximumE2Frame(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := make([]byte, (16<<20)+4096+30) // max E2 message + handshake + frame header
-	cid := [32]byte{8}
+	cid := crypto.CID(body)
 	if err := s.Put(cid, body, time.Now().Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}

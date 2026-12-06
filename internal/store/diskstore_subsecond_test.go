@@ -11,13 +11,16 @@ import (
 	"strconv"
 	"testing"
 	"time"
+
+	"github.com/liqdmetal/spore/internal/crypto"
 )
 
-func msCid(b byte) [32]byte {
-	var cid [32]byte
-	cid[0] = b
-	cid[31] = b
-	return cid
+// msCid is the address OF THE BODY, never an arbitrary literal. Get now re-derives
+// sha256(bytes) and refuses a body that does not hash to the cid it was asked
+// for, so a synthetic address here would make every arm below fail on the guard
+// instead of on the deadline it pins.
+func msCid(body []byte) [32]byte {
+	return crypto.CID(body)
 }
 
 func writeHolds(t *testing.T, s *DiskStore, cid [32]byte, body []byte, sec, ms int64) {
@@ -89,8 +92,8 @@ func spinPastDeadline(t *testing.T, deadline time.Time) {
 // seconds-only logic got wrong (it would serve for up to another second).
 func TestDiskStoreSubSecondExpiryEnforcedAtRead(t *testing.T) {
 	s, _ := NewDiskStore(t.TempDir())
-	cid := msCid(7)
 	body := []byte("mid-second body")
+	cid := msCid(body)
 
 	// Still servable: anchored far out so setup cannot eat the margin.
 	far := mintFaraway()
@@ -113,8 +116,8 @@ func TestDiskStoreSubSecondExpiryEnforcedAtRead(t *testing.T) {
 // rollover.
 func TestDiskStoreSubSecondReapPromptness(t *testing.T) {
 	s, _ := NewDiskStore(t.TempDir())
-	cid := msCid(8)
 	body := []byte("reap me mid-second")
+	cid := msCid(body)
 
 	// Not reapable yet: anchored far out so setup cannot eat the margin.
 	far := mintFaraway()
@@ -140,9 +143,10 @@ func TestDiskStoreSubSecondReapPromptness(t *testing.T) {
 // after the floor, .expms absent.
 func TestDiskStoreSecondsOnlyHoldStillWorks(t *testing.T) {
 	s, _ := NewDiskStore(t.TempDir())
-	cid := msCid(9)
+	old := []byte("old-format body")
+	cid := msCid(old)
 	past := time.Now().Add(-time.Minute)
-	writeHolds(t, s, cid, []byte("old-format body"), past.Unix(), 0) // no .expms
+	writeHolds(t, s, cid, old, past.Unix(), 0) // no .expms
 
 	if _, err := s.Get(cid); err != ErrExpired {
 		t.Fatalf("seconds-only expired get err = %v, want ErrExpired", err)
@@ -158,9 +162,10 @@ func TestDiskStoreSecondsOnlyHoldStillWorks(t *testing.T) {
 // a downgrade errs toward COMPOSTING EARLY, never serving longer.
 func TestDiskStoreDowngradeNeverMisreadsMsHold(t *testing.T) {
 	s, _ := NewDiskStore(t.TempDir())
-	cid := msCid(10)
+	future := []byte("future body")
+	cid := msCid(future)
 	deadline := time.Now().Add(time.Hour)
-	writeHolds(t, s, cid, []byte("future body"), deadline.Unix(), deadline.UnixMilli())
+	writeHolds(t, s, cid, future, deadline.Unix(), deadline.UnixMilli())
 
 	// The downgrade contract: the floor in .exp is parseable and in the
 	// future (this binary would keep serving), and the ms record is >= the
@@ -188,14 +193,14 @@ func TestDiskStoreDowngradeNeverMisreadsMsHold(t *testing.T) {
 // expires); Delete removes both records.
 func TestDiskStorePutWritesMsRecordAndZeroDeadlineSkipsIt(t *testing.T) {
 	s, _ := NewDiskStore(t.TempDir())
-	live := msCid(11)
+	live := crypto.CID([]byte("x"))
 	if err := s.Put(live, []byte("x"), time.Now().Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(s.expPathMS(live)); err != nil {
 		t.Fatalf("real deadline must write .expms: %v", err)
 	}
-	never := msCid(12)
+	never := crypto.CID([]byte("y"))
 	if err := s.Put(never, []byte("y"), time.Time{}); err != nil {
 		t.Fatal(err)
 	}
@@ -221,8 +226,8 @@ func TestDiskStorePutWritesMsRecordAndZeroDeadlineSkipsIt(t *testing.T) {
 // reapable; after it, it is refused and reapable on the same pass.
 func TestDiskStoreServedAndReapedAgreeOnMidSecondBoundary(t *testing.T) {
 	s, _ := NewDiskStore(t.TempDir())
-	cid := msCid(13)
 	body := []byte("boundary body")
+	cid := msCid(body)
 
 	// The pre-deadline half is anchored far out: whether the body is still
 	// servable must not depend on how long the setup took. Reap judges the

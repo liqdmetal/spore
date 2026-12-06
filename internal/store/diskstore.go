@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/liqdmetal/spore/internal/crypto"
 )
 
 // DiskStore is a Store that persists bodies as files in a directory. It is
@@ -268,6 +270,44 @@ func (s *DiskStore) Get(cid [32]byte) ([]byte, error) {
 	}
 	if s.expired(cid) {
 		return nil, ErrExpired
+	}
+	// A BODY SERVED FROM DISK IS STILL A BODY SOMEONE HANDS YOU, and this
+	// store — the durable substrate behind `spore daemon`, the mailbox, the
+	// relay and peerstore — was the last reader in the package that took the
+	// bytes on arrival.
+	//
+	// Every other substrate here holds the line on its read leg
+	// (httpstore.go:134, ipfsstore.go:323, irohstore.go:328,
+	// multistore.go:219), and the two transport surfaces that terminate a
+	// sender's bytes verify too (store.Server's PUT at d18ae83, the mailbox's
+	// /put). This one verified NOTHING: the filename is the address and the
+	// contents were never re-derived from it.
+	//
+	// MEASURED 2026-12-22 on DESKTOP-V52NF2O, through the real DiskStore and
+	// then through the real store.Server.Handler over it:
+	//
+	//   Put(cid, good)                      -> ok
+	//   <cid>.body overwritten on disk
+	//   DiskStore.Get(cid)                  -> err=<nil>,
+	//                                          "A COMPLETELY DIFFERENT BODY",
+	//                                          hashes_to_cid=false
+	//   HTTP GET /body/<cid>                -> 200, the same wrong bytes
+	//
+	// So ciphertext that no longer hashes to its own address was served to the
+	// recipient, and the recipient's next move is to DECRYPT it. Corrupt-at-rest
+	// is the ordinary way this happens (bit rot, a partial restore, another tool
+	// in the dir, an attacker with write access) and it is the exact class the
+	// roadmap's T6 names: "a body is accepted only if sha256(body) == the CID
+	// the pointer references. No body is served because it looks like the right
+	// size or the relay said so."
+	//
+	// ErrBodyMismatch, NOT a generic error, and the bytes are NOT returned: a
+	// refusal that hands back the body it refused is not a refusal, and the
+	// caller needs to tell a substituted body from a missing or expired one
+	// (they want opposite remedies — change the store vs. retry elsewhere).
+	if sum := crypto.CID(raw); sum != cid {
+		return nil, fmt.Errorf("diskstore: body %x: %w (want %x, got %x)",
+			cid, ErrBodyMismatch, cid[:8], sum[:8])
 	}
 	return raw, nil
 }

@@ -47,6 +47,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/liqdmetal/spore/internal/crypto"
 )
 
 //: A literal BLOB id read with `git cat-file blob`. Never `HEAD~1`, never
@@ -56,12 +58,12 @@ const preFixDiskstoreRePutSHA = "5a6e084d0e12c831a91c5650d44236afda15541d"
 //: The guard this control re-runs by name, in its own subprocess.
 const rePutGuardName = "TestARePutWithNoDeadlineClearsTheStaleMillisecondRecord"
 
-func rePutCid(b byte) [32]byte {
-	var cid [32]byte
-	cid[0] = b
-	cid[1] = b ^ 0x5a
-	cid[31] = 0xEE
-	return cid
+// rePutCid is the address OF THE BODY it is given, never an arbitrary literal.
+// DiskStore.Get now re-derives sha256(bytes) and refuses a body that does not
+// hash to the cid it was asked for, so a synthetic address would make every arm
+// below fail on the integrity guard instead of on the deadline it pins.
+func rePutCid(body []byte) [32]byte {
+	return crypto.CID(body)
 }
 
 func newRePutStore(t *testing.T) (*DiskStore, string) {
@@ -90,8 +92,8 @@ func msRecord(t *testing.T, ds *DiskStore, cid [32]byte) (string, bool) {
 // after a re-Put with no deadline, the body must behave as never-burning.
 func TestARePutWithNoDeadlineClearsTheStaleMillisecondRecord(t *testing.T) {
 	ds, _ := newRePutStore(t)
-	cid := rePutCid(0x11)
 	body := []byte("ciphertext-held-until-withdrawn")
+	cid := rePutCid(body)
 
 	// First the body is given a deadline that has already passed.
 	if err := ds.Put(cid, body, time.Now().Add(-time.Minute)); err != nil {
@@ -134,8 +136,8 @@ func TestARePutWithNoDeadlineClearsTheStaleMillisecondRecord(t *testing.T) {
 // the sender withdrew, which no read can detect because the body is served.
 func TestARePutNeverResurrectsTheDeadlineItReplaced(t *testing.T) {
 	ds, _ := newRePutStore(t)
-	cid := rePutCid(0x22)
 	body := []byte("ciphertext-with-future-burn")
+	cid := rePutCid(body)
 
 	future := time.Now().Add(72 * time.Hour)
 	if err := ds.Put(cid, body, future); err != nil {
@@ -160,9 +162,10 @@ func TestARePutNeverResurrectsTheDeadlineItReplaced(t *testing.T) {
 // fix from passing by never writing .expms at all.
 func TestARealDeadlineStillWritesItsOwnMillisecondRecord(t *testing.T) {
 	ds, _ := newRePutStore(t)
-	cid := rePutCid(0x33)
+	ct := []byte("ct")
+	cid := rePutCid(ct)
 	dl := mintDeadline()
-	if err := ds.Put(cid, []byte("ct"), dl); err != nil {
+	if err := ds.Put(cid, ct, dl); err != nil {
 		t.Fatalf("Put: %v", err)
 	}
 	ms, ok := msRecord(t, ds, cid)
@@ -181,13 +184,14 @@ func TestARealDeadlineStillWritesItsOwnMillisecondRecord(t *testing.T) {
 // presence of a record must not be mistaken for the record being current.
 func TestARePutWithADifferentDeadlineReplacesTheRecord(t *testing.T) {
 	ds, _ := newRePutStore(t)
-	cid := rePutCid(0x44)
+	ct := []byte("ct")
+	cid := rePutCid(ct)
 	first := time.Now().Add(time.Hour).Truncate(time.Second)
 	second := first.Add(48 * time.Hour)
-	if err := ds.Put(cid, []byte("ct"), first); err != nil {
+	if err := ds.Put(cid, ct, first); err != nil {
 		t.Fatalf("first Put: %v", err)
 	}
-	if err := ds.Put(cid, []byte("ct"), second); err != nil {
+	if err := ds.Put(cid, ct, second); err != nil {
 		t.Fatalf("second Put: %v", err)
 	}
 	d, ok := ds.deadlineFor(cid)
@@ -205,8 +209,9 @@ func TestARePutWithADifferentDeadlineReplacesTheRecord(t *testing.T) {
 // no-burn path, and it must not start failing.
 func TestAZeroDeadlineOnAFreshBodyIsSilent(t *testing.T) {
 	ds, _ := newRePutStore(t)
-	cid := rePutCid(0x55)
-	if err := ds.Put(cid, []byte("ct"), time.Time{}); err != nil {
+	ct := []byte("ct-never-burns")
+	cid := rePutCid(ct)
+	if err := ds.Put(cid, ct, time.Time{}); err != nil {
 		t.Fatalf("a first Put with no deadline failed: %v", err)
 	}
 	if _, err := ds.Get(cid); err != nil {
@@ -221,8 +226,8 @@ func TestAZeroDeadlineOnAFreshBodyIsSilent(t *testing.T) {
 // deadline in agreement, which is the property the store exists to keep.
 func TestServedAndReapedAgreeAfterAWithdrawnDeadline(t *testing.T) {
 	ds, _ := newRePutStore(t)
-	cid := rePutCid(0x66)
 	body := []byte("ct-agreement")
+	cid := rePutCid(body)
 	if err := ds.Put(cid, body, time.Now().Add(-time.Hour)); err != nil {
 		t.Fatalf("first Put: %v", err)
 	}

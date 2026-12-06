@@ -226,11 +226,14 @@ func TestEveryAcceptedDeadlineSurvivesTheRoundTrip(t *testing.T) {
 		1 << 40, -(1 << 40),
 		9223372036854775, -9223372036854775, // just under the second boundary
 	} {
-		var cid [32]byte
-		cid[0] = byte(sec)
-		cid[1] = byte(sec >> 8)
-		cid[2] = byte(sec >> 16)
-		putErr := ds.Put(cid, []byte("x"), time.Unix(sec, 0))
+		// THE ADDRESS IS DERIVED FROM THE BODY, and the body is derived from the
+		// deadline so each iteration is still a DISTINCT address. DiskStore.Get now
+		// re-derives sha256(bytes) and refuses a body that does not hash to the cid
+		// it was asked for, so a synthetic cid here would make this arm fail on the
+		// integrity guard instead of on the deadline round-trip it exists to pin.
+		body := []byte(fmt.Sprintf("round-trip body for deadline %d", sec))
+		cid := crypto.CID(body)
+		putErr := ds.Put(cid, body, time.Unix(sec, 0))
 		if putErr != nil {
 			if !errors.Is(putErr, store.ErrDeadlineUnrepresentable) {
 				t.Fatalf("Put(%d) -> %v, want nil or ErrDeadlineUnrepresentable", sec, putErr)
@@ -238,11 +241,11 @@ func TestEveryAcceptedDeadlineSurvivesTheRoundTrip(t *testing.T) {
 			continue
 		}
 		accepted++
-		body, getErr := ds.Get(cid)
+		got, getErr := ds.Get(cid)
 		if getErr != nil && getErr != store.ErrExpired {
 			t.Fatalf("accepted deadline %d but Get -> %v", sec, getErr)
 		}
-		_ = body
+		_ = got
 	}
 	if accepted == 0 {
 		t.Fatalf("every deadline was refused, so this arm measured nothing")

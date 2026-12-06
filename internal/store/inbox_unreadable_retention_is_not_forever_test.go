@@ -54,6 +54,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/liqdmetal/spore/internal/crypto"
 )
 
 // preFixHTTPServerGoBlob is a literal BLOB id of internal/store/httpserver.go
@@ -257,16 +259,17 @@ func TestAnUnrepresentableInboxDeadlineIsTheClientsFault(t *testing.T) {
 // which is what made an unparseable header a promotion to permanent storage
 // rather than a harmless default.
 func TestTheNeverBurnsRecordIsWhyTheInboxFallThroughWasPermanence(t *testing.T) {
-	var cid [32]byte
-	raw, err := hex.DecodeString(inboxTestCIDHex)
-	if err != nil || len(raw) != 32 {
-		t.Fatalf("test CID is not 32 bytes of hex: %v", err)
-	}
-	copy(cid[:], raw)
+	// THE ADDRESS IS DERIVED FROM THE BODY. This arm drives DiskStore directly,
+	// and DiskStore.Get now re-derives sha256(bytes) and refuses a body that does
+	// not hash to the cid it was asked for — so the old literal here would make
+	// the arm fail on the integrity guard instead of on the never-burns record
+	// it exists to pin.
+	body := []byte("ct-never-burns")
+	cid := crypto.CID(body)
 
 	srv, _ := freshInbox(t)
 	defer srv.Stop()
-	if err := srv.store.Put(cid, []byte("ct-never-burns"), time.Time{}); err != nil {
+	if err := srv.store.Put(cid, body, time.Time{}); err != nil {
 		t.Fatalf("put with zero deadline: %v", err)
 	}
 	if n := srv.store.Reap(time.Now().Add(365 * 24 * time.Hour)); n != 0 {
