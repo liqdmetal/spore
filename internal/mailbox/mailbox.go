@@ -556,11 +556,48 @@ func encodeSigPub(pub []byte) string {
 	return hex.EncodeToString(pub)
 }
 
+// keyOf answers a message's DELIVERY KEY: the one fact that says "this is the
+// same message as the one already stored". Deduplication, Has(), and every
+// index rebuild key on it, so the choice of key IS the definition of "same".
+//
+// A LONG BODY IS IDENTIFIED BY ITS CID, NOT BY THE TXID THAT CARRIED THE
+// POINTER. A long message arrives in two pieces: the ciphertext body (named by
+// the sha256 CID) and a tiny pointer-whisper posted on a chain (named by the
+// chain txid). The SAME body can be referenced by more than one pointer -- a
+// sender whose first post looked stuck re-posts the pointer, a relay or a
+// reorg surfaces it again, and any scanner that sees both sees two txids for
+// one body. Preferring the txid therefore made the two deliveries look like
+// two different messages.
+//
+// MEASURED 2026-12-22 at f746703c, driving the real Mailbox over one body and
+// one in-memory transport:
+//
+//	deliver(pointer, "tx-first")  -> 1 message stored,  count 1
+//	deliver(pointer, "tx-second") -> 1 message stored,  count 2
+//	List()                          two "long" records, same cid, same text,
+//	                                txid tx-first and tx-second
+//
+// So the recipient was handed the same message twice, which is the delivery
+// integrity bug roadmap P0-3 names: "the mailbox could hand out the same
+// message to the same recipient more than once". The re-post also reached the
+// notify callback a second time, because Deliver returned a message.
+//
+// The CID is the stronger identity for a long body because it is a function of
+// the BYTES: two pointers to one body cannot disagree, while two posts of one
+// body routinely disagree on txid. A short text whisper has no body and no CID,
+// so the chain txid remains the only identity it has and the fallback keeps
+// working unchanged.
+//
+// This does NOT weaken the noSenderLog promise: the surrogate replaces TxID
+// because a txid resolves to a sender on a public explorer, and that reasoning
+// is about the RETAINED field, not about which field keys the index. The
+// record still holds an opaque surrogate rather than the chain txid, and a
+// long record now keys on the CID, which never named a sender.
 func keyOf(m Message) string {
-	if m.TxID != "" {
-		return m.TxID
+	if m.CID != "" {
+		return m.CID
 	}
-	return m.CID
+	return m.TxID
 }
 
 // Deliver decodes one incoming on-chain payload with codec and, if it is a
