@@ -785,10 +785,17 @@ func (r *Relay) ForwardOnce(ctx context.Context) (forwarded, dropped int) {
 		if !p.nextTry.IsZero() && now.Before(p.nextTry) {
 			continue
 		}
-		if r.forwardOne(ctx, cid, p) {
+		switch r.forwardOneOutcome(ctx, cid, p) {
+		case forwardDelivered:
 			r.drop(cid)
 			forwarded++
-		} else {
+		case forwardDropped:
+			// TERMINAL, AND NOT A FORWARD. This arm used to fall into the
+			// `forwarded` counter above, so a relay that dropped every body at
+			// the door published the same total as one that delivered them.
+			r.drop(cid)
+			dropped++
+		default:
 			r.backoff(cid)
 		}
 	}
@@ -834,14 +841,80 @@ func (r *Relay) backoff(cid [32]byte) {
 	r.persistIndexLocked()
 }
 
-// forwardOne attempts one hop: push the held body to the destination mailbox's
-// /put/{cid} route. Any 2xx counts as success. store.ErrNotFound / ErrExpired
-// mean the body is already gone, which the caller treats as a drop.
+// forwardOutcome is what ONE forward attempt produced.
+//
+// IT IS A NAMED TYPE BECAUSE A BOOL FOLDED THREE OUTCOMES INTO ONE, and the one
+// that mattered to an operator -- "did the body actually reach the mailbox" --
+// was the one the bool could not distinguish.
+//
+// MEASURED 2026-12-22 on DESKTOP-V52NF2O through the real `ForwardOnce` over the
+// shipped store, one held body, its destination allowlist tightened AFTER
+// acceptance -- the exact case the defence-in-depth check below names ("a body
+// accepted under one policy can never be forwarded under a stricter one"):
+//
+//	ForwardOnce -> forwarded=1 dropped=0 held=0
+//	destination received: NOTHING
+//
+// The relay reported one body forwarded and sent zero requests. The same bool is
+// `true` for a MISSING body and for a body that failed its own egress hash
+// check, so the k REPORTS: forwarded counts bodies that were never sent, and an
+// operator reading it cannot tell a working relay from one dropping everything
+// at the door. `a_corrupt_held_body_is_terminal_test.go` named this conflation
+// and deliberately left it ("a counting defect on an operator-visible total, not
+// a delivery defect ... left for its own change"); this is that change.
+type forwardOutcome int
+
+const (
+	// forwardRetry: nothing was accepted by the destination and a later attempt
+	// could succeed. The body stays held and a backoff is scheduled.
+	forwardRetry forwardOutcome = iota
+	// forwardDelivered: the destination answered 2xx. The one outcome that is a
+	// forward.
+	forwardDelivered
+	// forwardDropped: TERMINAL and nothing was sent -- a body that is gone, that
+	// does not match its own cid, or a destination the policy no longer allows.
+	// No number of retries changes any of those.
+	forwardDropped
+)
+
+// String makes a wrong expectation in a failure message readable rather than a
+// bare integer.
+func (o forwardOutcome) String() string {
+	switch o {
+	case forwardDelivered:
+		return "delivered"
+	case forwardDropped:
+		return "dropped"
+	default:
+		return "retry"
+	}
+}
+
+// forwardOne is the ORIGINAL two-way face of one forward attempt, kept for the
+// callers and pins that ask the one question a bool can answer: "should this body
+// be retried?" It is a thin wrapper so the arity never changes -- a by-value
+// control that overlays this file with the pre-fix blob must still compile
+// against every test file in the package, and `egress_cid_verification_test.go`
+// names this method.
+//
+// MEANING PRESERVED EXACTLY: `true` means DO NOT RETRY. Under the pre-fix tree
+// that included a terminal drop, and it still does -- which is why the wrapper
+// tests `!= forwardRetry` rather than `== forwardDelivered`. The fix is that
+// `ForwardOnce` no longer reads its counters through this bool; it calls
+// `forwardOneOutcome` and keeps delivered and dropped apart.
 func (r *Relay) forwardOne(ctx context.Context, cid [32]byte, p *pending) bool {
+	return r.forwardOneOutcome(ctx, cid, p) != forwardRetry
+}
+
+// forwardOneOutcome attempts one hop: push the held body to the destination
+// mailbox's /put/{cid} route. Any 2xx counts as forwardDelivered. store.ErrNotFound
+// / ErrExpired / ErrBodyMismatch mean the body is already gone or unusable, which
+// is terminal, and the caller counts it as a DROP rather than a forward.
+func (r *Relay) forwardOneOutcome(ctx context.Context, cid [32]byte, p *pending) forwardOutcome {
 	// Defense in depth: re-check the allowlist at forward time too, so a body
 	// accepted under one policy can never be forwarded under a stricter one.
 	if !r.destAllowed(p.dest) {
-		return true // treat as dropped: never forward to a non-allowed dest
+		return forwardDropped // never forward to a non-allowed dest
 	}
 	body, err := r.st.Get(cid)
 	if err != nil {
@@ -869,9 +942,14 @@ func (r *Relay) forwardOne(ctx context.Context, cid [32]byte, p *pending) bool {
 		// enforced on both legs: a mismatched body is a TERMINAL drop, because
 		// no number of retries makes it match, and retrying only burns the
 		// deadline while the relay holds bytes it will never deliver.
-		return errors.Is(err, store.ErrNotFound) ||
+		if errors.Is(err, store.ErrNotFound) ||
 			errors.Is(err, store.ErrExpired) ||
-			errors.Is(err, store.ErrBodyMismatch)
+			errors.Is(err, store.ErrBodyMismatch) {
+			return forwardDropped
+		}
+		// Any OTHER read error is transient as far as this leg can tell, so the
+		// body stays held. That is the pre-fix behaviour, kept deliberately.
+		return forwardRetry
 	}
 	// The forward leg is an EGRESS too: this is the body a mailbox will accept
 	// and store under this cid. Forwarding a mismatched one moves the corruption
@@ -879,12 +957,12 @@ func (r *Relay) forwardOne(ctx context.Context, cid [32]byte, p *pending) bool {
 	// terminal drop rather than a retry: no number of retries makes a mismatched
 	// body match, so retrying only burns the burn deadline.
 	if verr := verifyEgressBody(body, cid); verr != nil {
-		return true // dropped, not retried
+		return forwardDropped // dropped, not retried
 	}
 	endpoint := strings.TrimSuffix(p.dest, "/") + "/put/" + hex.EncodeToString(cid[:])
 	req, err := http.NewRequestWithContext(ctx, http.MethodPut, endpoint, strings.NewReader(string(body)))
 	if err != nil {
-		return false
+		return forwardRetry
 	}
 	req.Header.Set("Content-Type", "application/octet-stream")
 	if !p.deadline.IsZero() {
@@ -901,11 +979,14 @@ func (r *Relay) forwardOne(ctx context.Context, cid [32]byte, p *pending) bool {
 	}
 	resp, err := r.client.Do(req)
 	if err != nil {
-		return false
+		return forwardRetry
 	}
 	io.Copy(io.Discard, resp.Body)
 	resp.Body.Close()
-	return resp.StatusCode >= 200 && resp.StatusCode < 300
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		return forwardDelivered
+	}
+	return forwardRetry
 }
 
 // ForwardLoop reaps expired bodies and retries forwarding every interval until
