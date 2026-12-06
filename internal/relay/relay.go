@@ -580,8 +580,19 @@ func verifyEgressBody(got []byte, want [32]byte) error {
 
 func (r *Relay) handlePull(w http.ResponseWriter, cid [32]byte) {
 	body, err := r.st.Get(cid)
-	switch err {
-	case nil:
+	// errors.Is ALIGNMENT, NOT A MEASURED DEFECT: absence is never wrapped by
+	// any store in this tree today, so this leg already answered 404 correctly
+	// and a first draft of this comment claimed otherwise. MEASURED 2026-12-06
+	// on the shipped DiskStore -- `DiskStore.Get(miss)` returns the bare
+	// `ErrNotFound`, and `GET /relay/<cid>` for a cid nobody holds returned
+	// HTTP 404 on the PRE-FIX tree as well. The equality form was correct by
+	// luck rather than by contract (nothing forbids a store adding context
+	// with %w, and `DiskStore.Get` already does exactly that for
+	// ErrBodyMismatch one branch away), and every other consumer in this tree
+	// -- peerstore, mailbox, relaystore -- already uses errors.Is. This makes
+	// the fourth one match rather than leaving the odd one out.
+	switch {
+	case err == nil:
 		// A body whose hash does not match the cid it is addressed by is not
 		// this body. Serving it would make the relay an authority on content it
 		// cannot vouch for.
@@ -590,7 +601,7 @@ func (r *Relay) handlePull(w http.ResponseWriter, cid [32]byte) {
 			return
 		}
 		_, _ = w.Write(body)
-	case store.ErrNotFound, store.ErrExpired:
+	case errors.Is(err, store.ErrNotFound) || errors.Is(err, store.ErrExpired):
 		http.NotFound(w, nil)
 	default:
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -834,7 +845,33 @@ func (r *Relay) forwardOne(ctx context.Context, cid [32]byte, p *pending) bool {
 	}
 	body, err := r.st.Get(cid)
 	if err != nil {
-		return err == store.ErrNotFound || err == store.ErrExpired
+		// A CORRUPT BODY WAS RETRIED UNTIL ITS BURN DEADLINE, which is the
+		// exact thing the comment below says must not happen.
+		//
+		// MEASURED 2026-12-06 on DESKTOP-V52NF2O through the real `ForwardOnce`
+		// over the shipped DiskStore, one held body, its file corrupted on disk
+		// in place (`relay run -dir` is this path):
+		//
+		//   DiskStore.Get -> diskstore: body 7348733a...: store: served body
+		//                    does not hash to the requested cid (want ..., got ...)
+		//   ForwardOnce   -> forwarded=0 dropped=0 stillPending=true attempts=1
+		//
+		// So the body stayed pending and `backoff` scheduled another attempt,
+		// and would keep doing so until the deadline. The reason is this
+		// equality test: `DiskStore.Get` has ALREADY refused the mismatched
+		// body and wrapped `ErrBodyMismatch` with %w, so the error is not ==
+		// to either sentinel, the function returns false, and the caller reads
+		// false as "retry". The egress check twenty lines down -- written
+		// specifically to catch this -- is never reached, because the store
+		// refused first.
+		//
+		// The rule the comment below states is the right one and is now
+		// enforced on both legs: a mismatched body is a TERMINAL drop, because
+		// no number of retries makes it match, and retrying only burns the
+		// deadline while the relay holds bytes it will never deliver.
+		return errors.Is(err, store.ErrNotFound) ||
+			errors.Is(err, store.ErrExpired) ||
+			errors.Is(err, store.ErrBodyMismatch)
 	}
 	// The forward leg is an EGRESS too: this is the body a mailbox will accept
 	// and store under this cid. Forwarding a mismatched one moves the corruption
