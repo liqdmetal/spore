@@ -982,13 +982,41 @@ func unattributedDeliveryNote(unattributed, withheld int) string {
 			"(a pin polices signed envelopes, so it has no signer to check here).\n",
 			unattributed, plural(unattributed, "carries", "carry"),
 			plural(unattributed, "it", "them"), plural(unattributed, "it", "them"))
-		fmt.Fprintf(&b, "(on DERO a native whisper carries no envelope signer at "+
-			"all, which is this shape; `mailbox get` states attribution per record)\n")
+		// THIS COUNTER HOLDS TWO POPULATIONS WITH OPPOSITE REMEDIES, so the
+		// sentence must name both rather than assert one.
+		//
+		// MEASURED 2026-12-22 through the real attributionTally: a record with
+		// NoEnvelope=true (a DERO native whisper, encrypted by the wallet itself,
+		// so no envelope and no signer can exist) and an INJECTED unsigned payload
+		// on a public chain both land in `unattributed`. The sentence here used to
+		// read "on DERO a native whisper ... which is THIS SHAPE", so an
+		// EVM/Solana inbox holding only injected payloads was told its mail was a
+		// DERO native whisper. The first needs no action (it is the chain's own
+		// format); the second is an attack attempt. A tally that cannot separate
+		// them has to say so instead of picking one.
+		fmt.Fprintf(&b, "(a signer-less record here is EITHER this chain's own "+
+			"native format -- a DERO native whisper carries no envelope signer at "+
+			"all -- OR an unsigned payload somebody injected; this tally counts them "+
+			"together and cannot tell you which, so `mailbox get` states attribution "+
+			"per record)\n")
 	}
 	if withheld > 0 {
-		fmt.Fprintf(&b, "%d further message(s) %s signed, and this mailbox %s the "+
-			"signer withheld by its -privacy policy: %s were authenticated at "+
-			"delivery and are NOT part of the count above.\n",
+		// THE SAME COLLISION ONE COUNTER OVER, and this clause stated the
+		// authenticated half as if it were the only one.
+		//
+		// sanitize() sets SignerWithheld and THEN blanks SenderSigPub, so the
+		// honest shape is an empty key beside a true flag. A record carrying BOTH
+		// a retained key value and the flag cannot come from that producer and is
+		// MALFORMED -- printMessage says exactly that for the same record -- yet it
+		// counts here, where this sentence told the operator it "was authenticated
+		// at delivery". MEASURED 2026-12-22: that shape rendered "1 further
+		// message(s) was signed ... they were authenticated at delivery" beside
+		// `mailbox get`'s "malformed" for the same bytes.
+		fmt.Fprintf(&b, "%d further message(s) %s signed but de-identified: this "+
+			"mailbox %s the signer withheld under its -privacy policy, which the "+
+			"sanitizer sets only after a signature verified at delivery, and %s are "+
+			"NOT part of the count above. A record that ALSO retains a key value is "+
+			"malformed rather than authenticated, and `mailbox get` names it.\n",
 			withheld, plural(withheld, "was", "were"),
 			plural(withheld, "keeps", "keep"),
 			plural(withheld, "they", "they"))
