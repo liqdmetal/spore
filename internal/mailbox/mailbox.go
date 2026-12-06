@@ -804,8 +804,42 @@ func (m *Mailbox) Get(id string) (*Message, error) {
 // for every message stored so a headless `mailbox run` can report arrivals. It
 // returns when ctx is done; transient chain/delivery errors are logged through
 // errc and the loop continues.
+//
+// AutoBurn IS APPLIED PER DELIVERY HERE, NOT BY chain.Watch.
+//
+// `opts.AutoBurn` asks for compost: erase the on-chain copy once the recipient
+// has the message. `chain.Watch` implements that by burning the instant it
+// EMITS a payload -- which is correct for a caller that has already got the
+// message, and wrong for this one, because emission here is followed by an
+// asynchronous fetch that can FAIL. `ScanHub` has burned only after acceptance
+// since it was written ("Only an ACCEPTING subscriber may burn"); this path
+// handed the flag straight through and inherited the emitter's timing.
+//
+// MEASURED 2026-12-22 at 90c53d96 on DESKTOP-V52NF2O by driving the real
+// RunScanner with AutoBurn armed over one pointer payload carrying BurnKey
+// "slot-7" and a fetch returning a transient 503, the exact miss the E2 retry
+// queue exists for:
+//
+//	burns=[slot-7]  stored=0  delivered=0
+//
+// The on-chain slot was erased and no message was ever stored, so the sender's
+// copy was gone and the recipient's did not yet exist -- the delivery was
+// destroyed by the act of receiving it, which is the opposite of compost. The
+// fetch failing is not exotic: the body store is a remote node, and a body
+// fetched after its pointer is burned is unrecoverable if the pointer carried
+// the only address.
+//
+// So the flag is stripped before the watcher sees it and re-applied below, once
+// Deliver has returned at least one stored message. An empty result ("not our
+// payload") burns nothing, and a failed fetch now leaves the slot INTACT so the
+// next poll retries -- the same best-effort contract as chain.Watch, moved to
+// the point where it becomes true.
 func (m *Mailbox) RunScanner(ctx context.Context, c chain.Chain, codec whisper.Codec, opts chain.WatchOpts, fetch FetchFunc, on func(Message), errc chan<- error) {
+	// The watcher must never burn on our behalf; see the doc comment.
+	wantBurn := opts.AutoBurn
+	opts.AutoBurn = false
 	in, werr := chain.Watch(ctx, c, opts)
+	burner, canBurn := c.(chain.Burner)
 	for {
 		select {
 		case inc, ok := <-in:
@@ -824,6 +858,20 @@ func (m *Mailbox) RunScanner(ctx context.Context, c chain.Chain, codec whisper.C
 			for _, msg := range msgs {
 				if on != nil {
 					on(msg)
+				}
+			}
+			// COMPOST ONLY WHAT WAS ACTUALLY DELIVERED. A payload that is not
+			// ours (no messages) is not consumed by us, and a burn there would
+			// erase another mailbox's mail.
+			if wantBurn && len(msgs) > 0 && inc.BurnKey != "" && canBurn {
+				// Best-effort: a failed burn never re-delivers or blocks, it
+				// just means chain state did not rot on schedule.
+				if berr := burner.Burn(ctx, inc.BurnKey); berr != nil {
+					select {
+					case errc <- fmt.Errorf("mailbox: burn %s: %v", inc.TxID, berr):
+					case <-ctx.Done():
+						return
+					}
 				}
 			}
 		case err, ok := <-werr:
