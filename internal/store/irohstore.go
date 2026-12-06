@@ -326,7 +326,36 @@ func (s *IrohStore) GetWithLocator(cid [32]byte, locator [32]byte) ([]byte, erro
 		return nil, errors.New("irohstore: fetched body size does not match local index")
 	}
 	if sha256.Sum256(out) != cid {
-		return nil, errors.New("irohstore: INTEGRITY FAILURE: fetched body digest mismatch")
+		// ErrBodyMismatch, NOT a bare error. Same repair as ipfsstore's read leg and
+		// as MultiStore's "CORRUPTION IS NOT ABSENCE", applied where the bytes came
+		// from.
+		//
+		// MEASURED 2026-12-06: this branch already refused the bytes, so T6 held --
+		// and it returned the refusal without the sentinel store.go defines for
+		// exactly this fact, so `errors.Is(err, store.ErrBodyMismatch)` was FALSE for
+		// a sidecar that served different content than we stored. The branches that
+		// depend on the sentinel are opposite: internal/relay/relay.go:947 treats a
+		// mismatch as a TERMINAL drop because no number of retries makes bytes
+		// match, and every other read error as transient, so a relay holding this
+		// substrate would have retried a substitution until the burn deadline.
+		//
+		// REACHABLE ON THE REMOTE-RECEIVER PATH SPECIFICALLY: with `known == false`
+		// the size check above is skipped entirely, so this hash comparison is the
+		// ONLY integrity guard on a body fetched by portable locator -- which is the
+		// documented "a lying provider is caught immediately" case. That was the one
+		// case where the refusal could not be told from a timeout.
+		//
+		// "INTEGRITY FAILURE" stays: an operator needs to know WHICH mirror lied,
+		// and irohstore_locator_test.go pins that wording.
+		//
+		// LEFT OPEN ON PURPOSE, recorded rather than silently widened: the
+		// `len(out) != entry.Size` branch above fires BEFORE this one, so a
+		// substituted body of a different length still reports a size disagreement
+		// rather than ErrBodyMismatch. That is the same terminal-drop question on a
+		// different check, and whether a size disagreement should inherit the
+		// mismatch sentinel or its own is a call this file makes now -- an arm in
+		// the pin below records it as open rather than letting it look closed.
+		return nil, fmt.Errorf("irohstore: INTEGRITY FAILURE: fetched body digest mismatch: %w", ErrBodyMismatch)
 	}
 	return out, nil
 }

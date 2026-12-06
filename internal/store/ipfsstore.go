@@ -321,8 +321,25 @@ func (s *IPFSStore) Get(cid [32]byte) ([]byte, error) {
 		return nil, err
 	}
 	if got := sha256.Sum256(raw); got != cid {
-		return nil, fmt.Errorf("ipfsstore: INTEGRITY FAILURE for %s: fetched bytes hash to %s (the node returned different content than we stored)",
-			key, hex.EncodeToString(got[:]))
+		// ErrBodyMismatch, NOT a bare error, and the wording is kept.
+		//
+		// MEASURED 2026-12-06 at 17d8ade: this line already refused the bytes -- the
+		// T6 rule held here -- and returned them without the sentinel store.go
+		// defines for exactly this fact. So `errors.Is(err, store.ErrBodyMismatch)`
+		// was FALSE for an IPFS node that served a corrupted object, while the same
+		// predicate was TRUE for DiskStore, HTTPStore and MultiStore. That is one
+		// fact with two classifications depending on which substrate was consulted,
+		// and the branches are opposite: internal/relay/relay.go:947 treats a
+		// mismatch as a TERMINAL drop (no number of retries makes bytes match) and
+		// every other read error as transient, so a relay holding this substrate
+		// would have retried a substitution until the burn deadline.
+		//
+		// This is the same repair MultiStore already received ("CORRUPTION IS NOT
+		// ABSENCE"), applied one layer down where the bytes actually came from.
+		// "INTEGRITY FAILURE" stays in the message: an operator still needs to know
+		// WHICH mirror served garbage, and a test pins that wording.
+		return nil, fmt.Errorf("ipfsstore: INTEGRITY FAILURE for %s: fetched bytes hash to %s (the node returned different content than we stored): %w",
+			key, hex.EncodeToString(got[:]), ErrBodyMismatch)
 	}
 	return raw, nil
 }
