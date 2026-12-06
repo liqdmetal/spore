@@ -354,7 +354,7 @@ func (s *Subscription) run(ctx context.Context) {
 }
 
 func (s *Subscription) handle(ctx context.Context, inc chain.Incoming) {
-	msgs, err := s.mbox.Deliver(ctx, inc, s.codec, s.fetch)
+	out, err := s.mbox.deliverOutcome(ctx, inc, s.codec, s.fetch)
 	if err != nil {
 		s.report(ctx, fmt.Errorf("mailbox: deliver tx %s: %w", inc.TxID, err))
 		return
@@ -363,7 +363,12 @@ func (s *Subscription) handle(ctx context.Context, inc chain.Incoming) {
 	// ACCEPTING subscriber may burn: burning at hub level would erase the
 	// on-chain slot after the first mailbox saw it and break every other
 	// mailbox on this node.
-	if len(msgs) == 0 {
+	// NOT ACCEPTED is the only reason to stop here. "Accepted but stored
+	// nothing new" is a RE-POST of a body this mailbox already holds, and
+	// it must still compost: the slot on chain is the remaining copy.
+	// Gating on the message count made the safe half of the decision
+	// ("not ours") swallow the honest half ("ours, already held").
+	if !out.accepted {
 		return
 	}
 	s.mu.Lock()
@@ -380,7 +385,7 @@ func (s *Subscription) handle(ctx context.Context, inc chain.Incoming) {
 			}
 		}
 	}
-	for _, msg := range msgs {
+	for _, msg := range out.msgs {
 		if s.on != nil {
 			s.on(msg)
 		}

@@ -605,36 +605,22 @@ func keyOf(m Message) string {
 // stores the plaintext durably. It returns the messages stored (empty when the
 // payload is not ours). A body that is burned (store- or deadline-expired)
 // yields an error and is NOT stored.
+//
+// Deliver is a THIN WRAPPER over deliverOutcome (see deliver_outcome.go). It
+// keeps this exact signature on purpose: every pre-fix overlay control in this
+// package compiles against it, and a signature change would make each one die of
+// a build error -- a control that dies of a build error has measured nothing.
+//
+// The empty result below is ambiguous by the OLD contract -- it means either "not
+// ours" or "ours, already held" -- and those two have OPPOSITE burn consequences.
+// A caller that has to decide whether to compost must use deliverOutcome, which
+// names the difference.
 func (m *Mailbox) Deliver(ctx context.Context, inc chain.Incoming, codec whisper.Codec, fetch FetchFunc) ([]Message, error) {
-	text, sigPub, textCause := decodeTextCause(codec, inc.Payload)
-	if textCause == whisper.RefusalNone {
-		msg := Message{
-			Kind:         "text",
-			TxID:         inc.TxID,
-			Sender:       inc.Sender,
-			SenderSigPub: encodeSigPub(sigPub),
-			TopoHeight:   inc.TopoHeight,
-			ReceivedAt:   time.Now().Unix(),
-			Size:         len(text),
-			Text:         text,
-		}
-		msg.NoEnvelope = envelopeFacts(codec, inc.Payload)
-		m.sanitize(&msg)
-		if err := m.log.Add(msg); err != nil {
-			return nil, err
-		}
-		return []Message{msg}, nil
+	out, err := m.deliverOutcome(ctx, inc, codec, fetch)
+	if err != nil {
+		return nil, err
 	}
-	eph, cid, ptrSigPub, ptrCause := decodePointerCause(codec, inc.Payload)
-	if ptrCause == whisper.RefusalNone {
-		return m.receiveLong(ctx, inc, &longmsg.Pointer{EphemeralPub: eph, CID: cid}, ptrSigPub, fetch, codec)
-	}
-	// ONE payload is ONE refusal. Both passes run unwrapSenderCause over the
-	// same bytes, so they normally agree; when they do not, prefer the pass
-	// that got past the envelope and only failed at the inner codec, because
-	// that is the more specific fact about these bytes.
-	m.recordRefusal(refusalToRecord(textCause, ptrCause))
-	return nil, nil
+	return out.msgs, nil
 }
 
 // refusalToRecord picks the ONE cause to count for a payload both decode passes
@@ -846,7 +832,7 @@ func (m *Mailbox) RunScanner(ctx context.Context, c chain.Chain, codec whisper.C
 			if !ok {
 				return
 			}
-			msgs, err := m.Deliver(ctx, inc, codec, fetch)
+			out, err := m.deliverOutcome(ctx, inc, codec, fetch)
 			if err != nil {
 				select {
 				case errc <- fmt.Errorf("mailbox: deliver tx %s: %w", inc.TxID, err):
@@ -855,7 +841,7 @@ func (m *Mailbox) RunScanner(ctx context.Context, c chain.Chain, codec whisper.C
 				}
 				continue
 			}
-			for _, msg := range msgs {
+			for _, msg := range out.msgs {
 				if on != nil {
 					on(msg)
 				}
@@ -863,7 +849,16 @@ func (m *Mailbox) RunScanner(ctx context.Context, c chain.Chain, codec whisper.C
 			// COMPOST ONLY WHAT WAS ACTUALLY DELIVERED. A payload that is not
 			// ours (no messages) is not consumed by us, and a burn there would
 			// erase another mailbox's mail.
-			if wantBurn && len(msgs) > 0 && inc.BurnKey != "" && canBurn {
+			// COMPOST ON ACCEPTED, NOT ON "STORED A NEW ROW". Two opposite
+			// outcomes both returned no messages and only one may burn: "not
+			// ours" (the slot belongs to whoever CAN read it) and "ours,
+			// already held" (the body is durably here, so the chain copy is
+			// exactly the scrap P0-5 is about). MEASURED 2026-12-22 at
+			// 59eebef5: one body referenced by two pointers gave
+			// stored=1 burns=[slot-first] and left slot-second on chain for
+			// ever. A failed fetch is still NOT accepted, so the f4835f4 fix
+			// (slot survives a transient 503) is untouched.
+			if wantBurn && out.accepted && inc.BurnKey != "" && canBurn {
 				// Best-effort: a failed burn never re-delivers or blocks, it
 				// just means chain state did not rot on schedule.
 				if berr := burner.Burn(ctx, inc.BurnKey); berr != nil {
