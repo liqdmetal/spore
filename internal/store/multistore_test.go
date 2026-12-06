@@ -181,8 +181,17 @@ func TestAllSubstratesLyingIsReportedAsCorruption(t *testing.T) {
 	if err == nil {
 		t.Fatal("corrupted reads succeeded")
 	}
-	if !errors.Is(err, ErrNotFound) {
-		t.Fatalf("error should wrap ErrNotFound: %v", err)
+	// THIS ARM PINNED THE DEFECT IT WAS NAMED FOR. It read
+	// `if !errors.Is(err, ErrNotFound)` under the comment above, "not as 'not
+	// found'" -- so the guard that says corruption is not absence asserted
+	// that corruption IS absence, and it ran green for as long as the defect
+	// existed. The sentinel is now the one store.go defines for exactly this
+	// shape: "the bytes arrived, and they are the wrong bytes".
+	if !errors.Is(err, ErrBodyMismatch) {
+		t.Fatalf("error should wrap ErrBodyMismatch: %v", err)
+	}
+	if errors.Is(err, ErrNotFound) {
+		t.Fatalf("corruption must not carry the ABSENCE sentinel, but it does: %v", err)
 	}
 	// And it must name the offending substrates, not just fail vaguely.
 	if !contains(err.Error(), "DID NOT MATCH") {

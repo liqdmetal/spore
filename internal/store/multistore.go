@@ -228,8 +228,39 @@ func (m *MultiStore) Get(cid [32]byte) ([]byte, error) {
 	case !anyAttempts:
 		return nil, ErrNotFound
 	case len(corrupted) > 0:
+		// CORRUPTION IS NOT ABSENCE, and this returned ErrNotFound.
+		//
+		// MEASURED 2026-12-06 at bc291474 by driving the real `MultiStore.Get`
+		// over two substrates that both serve bytes which do not hash to the
+		// requested CID:
+		//
+		//   err.Error()                       "store: no substrate returned a
+		//                                     valid body; 2 served CONTENT THAT
+		//                                     DID NOT MATCH THE CID [a b]: store:
+		//                                     not found"
+		//   errors.Is(err, ErrNotFound)       true
+		//   errors.Is(err, ErrBodyMismatch)   false
+		//
+		// The sentence says corruption and the SENTINEL says absence, so every
+		// caller that switches on the sentinel took the wrong branch. The
+		// branches are opposite: `cmd/spore/mailboxcmd.go:610` and
+		// `internal/peerstore/sporepeer.go:289` both treat ErrNotFound as
+		// DEFINITIVE ("stop, don't mask with local state") and stop asking,
+		// where a CID mismatch is exactly the fact that says the substrate is
+		// lying and a retry elsewhere is owed. `internal/peerstore/server.go:188`
+		// answers a peer with "404 not found" -- a claim that the body does not
+		// exist -- for a body that EXISTS and is CORRUPT.
+		//
+		// The existing test was named for the fix it did not make:
+		// `TestAllSubstratesLyingIsReportedAsCorruption` asserted
+		// `errors.Is(err, ErrNotFound)` under a comment reading "not as 'not
+		// found'". So the guard was there, ran green, and pinned the defect.
+		// The substrate names and the CID-mismatch wording are kept -- an
+		// operator still needs to know WHICH mirrors are serving garbage --
+		// and only the sentinel changes, to the one `store.go` already defines
+		// for precisely this: "the bytes arrived, and they are the wrong bytes".
 		return nil, fmt.Errorf("store: no substrate returned a valid body; %d served CONTENT THAT DID NOT MATCH THE CID [%s]: %w",
-			len(corrupted), strings.Join(corrupted, " "), ErrNotFound)
+			len(corrupted), strings.Join(corrupted, " "), ErrBodyMismatch)
 	case sawExpired:
 		return nil, ErrExpired
 	case lastErr != nil:
