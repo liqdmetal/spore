@@ -646,6 +646,35 @@ func (m *MailDB) Purge(before time.Time) (int, error) {
 		}
 		kept = append(kept, mm)
 	}
+	// A REFUSED SAVE MUST LEAVE THE VIEW EXACTLY AS IT FOUND IT, in memory as
+	// well as on disk. This is the same rule `RecordMessage` already states for
+	// its own append, and `Purge` was the one writer that did not keep it: it
+	// assigned `m.messages = kept` and rewrote every thread counter BEFORE
+	// `saveLocked`, so a refused save returned with the process describing an
+	// emptied mailbox while the store still held every message.
+	//
+	// The index half is worse than the message half, because the rebuild below
+	// runs only on the path that got PAST the error return. A refused purge
+	// therefore left `m.idx` holding positions for messages no longer in
+	// `m.messages`, and the NEXT append landed at a different position in each
+	// -- so a message that exists, is in the view, and contains the token became
+	// unsearchable.
+	//
+	// MEASURED 2026-12-06 on DESKTOP-V52NF2O through the real `Purge`, two runs
+	// differing ONLY in whether the save could succeed (the failing one points
+	// the store at a directory that does not exist):
+	//
+	//   control  purge ok      messages=1 idxN=1  search(delta)=[tx4]
+	//   subject  purge refused messages=1 idxN=4  search(delta)=[]   <- DEFECT
+	//
+	// Same message count, same on-disk store (reopened from the real path it
+	// held tx4 and `search(delta)` found it), and the live process could not.
+	// The index size is the fingerprint: 4 entries for 1 message.
+	prevMessages := m.messages
+	prevThreads := make(map[string]Thread, len(m.threads))
+	for id, t := range m.threads {
+		prevThreads[id] = t
+	}
 	m.messages = kept
 	if removed > 0 {
 		// Rebuild thread counters from the surviving messages so counts and
@@ -670,7 +699,13 @@ func (m *MailDB) Purge(before time.Time) (int, error) {
 			}
 		}
 		if err := m.saveLocked(); err != nil {
-			return removed, err
+			// Undo the mutation, so a caller that ignores the error and keeps
+			// using this handle sees the mailbox it actually has. The index is
+			// untouched here on purpose: it was built from `prevMessages`, which
+			// is what the view goes back to, so restoring the view realigns it.
+			m.messages = prevMessages
+			m.threads = prevThreads
+			return 0, err
 		}
 	}
 	if removed > 0 {
