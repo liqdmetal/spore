@@ -12,6 +12,38 @@ import (
 	"github.com/liqdmetal/spore/internal/ratchet"
 )
 
+// sayEmptyRead states WHY a read subcommand printed no rows.
+//
+// The store's own shape decides the sentence, never the row count alone: a row
+// count of zero is the OUTCOME, and deriving the reason from the outcome is how
+// this tree has repeatedly printed the wrong one. state.StoreExisted is the only
+// field that separates "wrong path" from "quiet store", so it is stated FIRST --
+// a reader who stops at the first clause still has the distinction that matters.
+//
+// The sentence goes to stdout, not stderr: rc is 0 in every case here, so a
+// caller reading only stderr would still see nothing -- and "nothing" is exactly
+// what this function exists to stop being ambiguous.
+func sayEmptyRead(sub string, state maildb.ReadState, dbPath string) {
+	if !state.StoreExisted {
+		fmt.Printf("mail %s: no rows, and NO STORE EXISTS at %s -- nothing has ever "+
+			"been written there, so this is not evidence the mailbox is quiet\n",
+			sub, dbPath)
+		return
+	}
+	if state.StoreIsEmpty() {
+		fmt.Printf("mail %s: no rows, and the store at %s exists and holds nothing "+
+			"(0 contacts, 0 threads, 0 messages) -- a real answer, not a missing file\n",
+			sub, dbPath)
+		return
+	}
+	// The store holds data and this read still matched none of it. The shape is
+	// stated so both causes -- a filter too narrow, or data living on an axis
+	// this subcommand does not read -- are visible without a second command.
+	fmt.Printf("mail %s: no rows matched, and the store at %s is NOT empty "+
+		"(%d contacts, %d threads, %d messages) -- the QUERY is empty, not the store\n",
+		sub, dbPath, state.Contacts, state.Threads, state.Messages)
+}
+
 // msgMail groups the local mail-store commands (address book + allowlist,
 // conversation/thread view, and local search over indexed decrypted
 // messages). Everything is endpoint-local: the maildb JSON lives on your
@@ -156,12 +188,16 @@ func msgMail(args []string) {
 		}
 		fmt.Printf("contact %s added\n", *addr)
 	case "list":
-		for _, c := range db.Contacts() {
+		contacts := db.Contacts()
+		for _, c := range contacts {
 			flag := " "
 			if c.Blocked {
 				flag = "X"
 			}
 			fmt.Printf("%s %-40s %s %s\n", flag, c.Address, c.Nickname, c.Pinned)
+		}
+		if len(contacts) == 0 {
+			sayEmptyRead("list", db.ReadState(), *dbPath)
 		}
 	case "block":
 		if *addr == "" {
@@ -195,8 +231,16 @@ func msgMail(args []string) {
 		}
 		fmt.Printf("contact %s unblocked\n", *addr)
 	case "threads":
-		for _, t := range db.Threads() {
+		threads := db.Threads()
+		for _, t := range threads {
 			fmt.Printf("%s peer=%s msgs=%d last=%d\n", t.SessionID, t.Peer, t.Count, t.LastAt)
+		}
+		// AN EMPTY LISTING MUST SAY WHICH EMPTINESS IT IS. Printing nothing
+		// for both is the absent-vs-zero class on the read axis: a wrong -db
+		// path and a store that has simply seen no traffic produced the same
+		// rc 0 and the same silent stdout.
+		if len(threads) == 0 {
+			sayEmptyRead("threads", db.ReadState(), *dbPath)
 		}
 	case "search":
 		// Remaining args (rest) are the query tokens after the subcommand
@@ -237,8 +281,15 @@ func msgMail(args []string) {
 		if q.Phrase != "" {
 			terms = append(terms, q.Phrase)
 		}
-		for _, m := range db.Search(q) {
+		hits := db.Search(q)
+		for _, m := range hits {
 			fmt.Printf("%s %s %s: %s\n", m.TxID, m.Peer, m.SessionID, db.Highlight(m.Snippet, terms))
+		}
+		// "the query matched nothing" and "there is nothing to match
+		// against" are different answers with different next moves, and both
+		// printed nothing at all.
+		if len(hits) == 0 {
+			sayEmptyRead("search", db.ReadState(), *dbPath)
 		}
 	case "purge":
 		if *olderThan <= 0 {
