@@ -488,6 +488,47 @@ func (r *Relay) handlePush(w http.ResponseWriter, req *http.Request, cid [32]byt
 	}
 	r.mu.Unlock()
 	if err := r.st.Put(cid, body, deadline); err != nil {
+		// A DEADLINE THE STORE CANNOT HOLD IS A BAD REQUEST, NOT A
+		// SERVER FAULT.
+		//
+		// MEASURED 2026-12-22 through the real Handler() over a fresh
+		// DiskStore, with X-Relay-Dest pointing at an allowlisted
+		// mailbox:
+		//
+		//   X-Burn-Deadline       status  body
+		//   -9223372036854775808  500     "store: deadline out of ..."
+		//    9223372036854775807  500     "store: deadline out of ..."
+		//   -1                    202     (honoured)
+		//    0                    202     (honoured)
+		//
+		// Two things were wrong with the 500 rows and they are
+		// separate. The STATUS blamed the relay for a value the SENDER
+		// chose: a 5xx invites the pusher to retry the identical
+		// request, and the identical request can never succeed, so the
+		// retry loop is the opposite of the remedy. Every other
+		// client-chosen malformation here already gets 400 (empty
+		// header, non-integer header, cid mismatch, body too large), so
+		// this was the one place where "I could not read your request"
+		// was answered as "I am broken".
+		//
+		// And the BODY echoed the store's internal error string over the
+		// wire -- a substrate detail the pusher cannot act on, naming
+		// which backend this relay runs. The mailbox's push handler was
+		// repaired for exactly this shape and states the remedy in the
+		// operator's terms; this is the OTHER surface that terminates a
+		// sender's deadline, so it gets the same answer.
+		//
+		// Every in-tree producer formats an integer (relay/client.go and
+		// cmd/liveevmsend/main.go use FormatInt/FormatUint) and the
+		// deadline is additionally clamped above by maxDeadline, so no
+		// working caller is broken by the refusal.
+		if errors.Is(err, store.ErrDeadlineUnrepresentable) {
+			http.Error(w, "X-Burn-Deadline is outside the range the retention "+
+				"records can hold; omit the header to accept the relay's "+
+				"default hold, or send a nearer unix-seconds value",
+				http.StatusBadRequest)
+			return
+		}
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
