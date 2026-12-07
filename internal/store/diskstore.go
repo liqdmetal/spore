@@ -312,23 +312,69 @@ func (s *DiskStore) Get(cid [32]byte) ([]byte, error) {
 	return raw, nil
 }
 
+// Delete removes a body and then its retention records, in that order, and
+// refuses to report success it did not achieve.
+//
+// THE BODY REMOVAL MUST SUCCEED BEFORE THE RECORDS ARE TOUCHED, and this
+// function used to break its own layout contract in the one direction that is
+// unrecoverable. It removed the body and both markers under a `rm` closure that
+// SWALLOWED every error with a comment promising "caller sees the primary error
+// below" -- and there was no primary error below, because the body's own
+// os.Remove was routed through that same closure. So a refused removal
+// returned nil.
+//
+// MEASURED 2026-12-15 on DESKTOP-V52NF2O by holding an open handle across the
+// call (Windows os.Open omits FILE_SHARE_DELETE, which is what an antivirus
+// scan, a backup agent or a concurrent reader all produce):
+//
+//   Delete(cid)          -> nil            (reported success)
+//   .body still on disk  -> TRUE           (nothing was removed)
+//   .exp still present   -> FALSE          (the marker WAS removed anyway)
+//   Get(cid)             -> the body       (still served, no deadline record)
+//   Orphans()            -> 1              (the state this store documents)
+//   Reap(+48h)           -> 0 removed      (can never find it again)
+//
+// That is the exact state the layout's own comment above calls out: "deadlineFor
+// reads a missing .exp as 'no deadline = never expires', so that body can never
+// be reaped again ... silent permanent retention of ciphertext -- the exact
+// failure this store exists to prevent." A user who asked for a body to be
+// erased was told it was, the ciphertext kept being served, and no reaper could
+// ever reach it. Reap's own loop already refuses to drop a marker until the
+// payload is gone, for the identical reason; Delete was the leg that had not
+// been measured.
+//
+// So the order here is now Reap's: remove the payload first, and DROP THE
+// MARKERS ONLY ONCE IT IS GONE. A refused body removal leaves .exp and .expms
+// exactly where they were, which keeps the body inside the reaper's discovery
+// set (it globs *.exp) so the next pass retries it, and returns the error so
+// the caller learns the erase did not happen. os.IsNotExist on the payload is
+// still success: the body is gone, which is what was asked for.
 func (s *DiskStore) Delete(cid [32]byte) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	rm := func(p string) {
-		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
-			// best-effort; caller sees the primary error below
-		}
-	}
 	if _, err := os.Stat(s.bodyPath(cid)); err != nil {
 		if os.IsNotExist(err) {
 			return ErrNotFound
 		}
 		return err
 	}
-	rm(s.bodyPath(cid))
-	rm(s.expPath(cid))
-	rm(s.expPathMS(cid))
+	// The payload is the commit point. If it will not go, stop here and leave
+	// the retention records in place so the body stays discoverable by Reap.
+	if err := os.Remove(s.bodyPath(cid)); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("diskstore: body %x was not deleted (%w); its retention "+
+			"records are left in place so a reap can retry it", cid[:8], err)
+	}
+	// Only now can the markers go. A failure here is NOT swallowed either: a
+	// dangling marker over an absent body is harmless (Get answers ErrNotFound
+	// and Reap removes the orphan), but reporting success over an error we could
+	// not act on is the habit this function is being repaired for.
+	for _, p := range []string{s.expPathMS(cid), s.expPath(cid)} {
+		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("diskstore: body %x was deleted but its retention "+
+				"record %s was not (%w); the record is orphaned and a reap will "+
+				"remove it", cid[:8], filepath.Base(p), err)
+		}
+	}
 	return nil
 }
 
