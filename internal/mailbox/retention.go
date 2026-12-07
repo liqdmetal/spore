@@ -56,4 +56,3 @@ import (
 func RetentionText(ttl time.Duration) string {
 	return RetentionTextFor(ttl, false)
 }
-

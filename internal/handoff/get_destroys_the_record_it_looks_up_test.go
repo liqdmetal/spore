@@ -234,7 +234,7 @@ func TestControlThePreFixBlobDestroysTheRecordAndConflates(t *testing.T) {
 	// Pre-fix `Get` delegated to `List`, which is the mutation. If that shape is
 	// gone from the pin, the pin is wrong.
 	if !bytes.Contains(blob, []byte("func (s *Store) Get(id string, now time.Time) (Record, error) {\n\trows, err := s.List(now)")) {
-		t.Fatalf("the pinned blob does not have the pre-fix Get-through-List "+
+		t.Fatalf("the pinned blob does not have the pre-fix Get-through-List " +
 			"shape, so this control is not measuring the defect")
 	}
 

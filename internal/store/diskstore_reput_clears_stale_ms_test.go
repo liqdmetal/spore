@@ -51,11 +51,11 @@ import (
 	"github.com/liqdmetal/spore/internal/crypto"
 )
 
-//: A literal BLOB id read with `git cat-file blob`. Never `HEAD~1`, never
-//: `HEAD`: the subject is this file at the commit before THIS fix.
+// : A literal BLOB id read with `git cat-file blob`. Never `HEAD~1`, never
+// : `HEAD`: the subject is this file at the commit before THIS fix.
 const preFixDiskstoreRePutSHA = "5a6e084d0e12c831a91c5650d44236afda15541d"
 
-//: The guard this control re-runs by name, in its own subprocess.
+// : The guard this control re-runs by name, in its own subprocess.
 const rePutGuardName = "TestARePutWithNoDeadlineClearsTheStaleMillisecondRecord"
 
 // rePutCid is the address OF THE BODY it is given, never an arbitrary literal.

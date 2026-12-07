@@ -31,9 +31,9 @@ import "github.com/liqdmetal/spore/internal/chain"
 // MEASURED 2026-12-14 with the shipping binary, a mailbox dir whose
 // refusals.json held {"sender_not_pinned": 2, "totally_invented_cause": 999}:
 //
-//     spore.exe mailbox list -dir <that dir>
-//     1001 payload(s) were dropped and never reached this inbox:
-//         sender_not_pinned=2 totally_invented_cause=999
+//	spore.exe mailbox list -dir <that dir>
+//	1001 payload(s) were dropped and never reached this inbox:
+//	    sender_not_pinned=2 totally_invented_cause=999
 //
 // The real number was TWO. A record this build cannot have written reported
 // 999 phantom refusals on the surface whose whole purpose is telling an

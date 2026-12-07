@@ -189,7 +189,7 @@ func TestControlThePreFixTextNamedOneRemedy(t *testing.T) {
 			"control is not reproducing the defect:\n%s", block)
 	}
 	if strings.Contains(block, "cannot tell") || strings.Contains(block, "inseparable") {
-		t.Fatalf("the pinned revision already states the inseparability, so it "+
+		t.Fatalf("the pinned revision already states the inseparability, so it " +
 			"is not the pre-fix text")
 	}
 }

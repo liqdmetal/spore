@@ -6,9 +6,9 @@
 // cause into m.refusals (an in-memory map), RefusalCounts() returned a copy of
 // it, and NOTHING in the tree outside the package's own test ever read it. So:
 //
-//      mailbox run  (process A) refuses an unpinned signer -> {sender_not_pinned:1}
-//      mailbox list (process B, same -dir)                 -> "no messages", no cause
-//      mailbox run  restarted                              -> {} again
+//	mailbox run  (process A) refuses an unpinned signer -> {sender_not_pinned:1}
+//	mailbox list (process B, same -dir)                 -> "no messages", no cause
+//	mailbox run  restarted                              -> {} again
 //
 // Three shapes of silence for a fact that has ONE cause and ONE remedy (pin that
 // signer if you trust them). Bar 5's open half is that pinning ships unarmed;

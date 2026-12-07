@@ -1264,33 +1264,33 @@ func msgRecv(args []string) {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	log.Printf("msg recv on %s: listening for spore messages", c.Name())
-		// A payload the codec REFUSED is no longer silent. internal/whisper's
-		// refusal.go calls RefusalUnpinned "the one cause that must never be
-		// silent", and MEASURED 2026-12-09 at 61042ed this path said nothing at
-		// all: it ranged over delivered messages only, so an operator running
-		// `msg recv -pin <alice>` who received mail from Mallory saw no error, no
-		// count and no line. Enforcement was working and could not be told from
-		// an empty inbox.
-		//
-		// FIRST OCCURRENCE OF EACH CAUSE IS SAID, the rest are counted and
-		// summed on exit. Logging every refusal would flood a public chain, where
-		// every payload addressed to somebody else is undecryptable; staying
-		// silent is the defect being fixed. This keeps both properties.
-		refusalCounts := map[whisper.RefusalCause]int{}
-		refusalSaid := map[whisper.RefusalCause]bool{}
-		defer func() {
-			if len(refusalCounts) == 0 {
-				return
-			}
-			total := 0
-			var parts []string
-			for cause, n := range refusalCounts {
-				total += n
-				parts = append(parts, fmt.Sprintf("%s=%d", cause, n))
-			}
-			log.Printf("msg recv: %d payload(s) refused in total (%s)", total, strings.Join(parts, " "))
-		}()
-		ch, errc, refusals := whisper.RecvChainObservingRefusals(ctx, c, codec, chain.WatchOpts{MinHeight: *minHeight, Interval: *interval, AutoBurn: *autoBurn}, nil)
+	// A payload the codec REFUSED is no longer silent. internal/whisper's
+	// refusal.go calls RefusalUnpinned "the one cause that must never be
+	// silent", and MEASURED 2026-12-09 at 61042ed this path said nothing at
+	// all: it ranged over delivered messages only, so an operator running
+	// `msg recv -pin <alice>` who received mail from Mallory saw no error, no
+	// count and no line. Enforcement was working and could not be told from
+	// an empty inbox.
+	//
+	// FIRST OCCURRENCE OF EACH CAUSE IS SAID, the rest are counted and
+	// summed on exit. Logging every refusal would flood a public chain, where
+	// every payload addressed to somebody else is undecryptable; staying
+	// silent is the defect being fixed. This keeps both properties.
+	refusalCounts := map[whisper.RefusalCause]int{}
+	refusalSaid := map[whisper.RefusalCause]bool{}
+	defer func() {
+		if len(refusalCounts) == 0 {
+			return
+		}
+		total := 0
+		var parts []string
+		for cause, n := range refusalCounts {
+			total += n
+			parts = append(parts, fmt.Sprintf("%s=%d", cause, n))
+		}
+		log.Printf("msg recv: %d payload(s) refused in total (%s)", total, strings.Join(parts, " "))
+	}()
+	ch, errc, refusals := whisper.RecvChainObservingRefusals(ctx, c, codec, chain.WatchOpts{MinHeight: *minHeight, Interval: *interval, AutoBurn: *autoBurn}, nil)
 	for {
 		select {
 		case m, ok := <-ch:
@@ -1302,19 +1302,19 @@ func msgRecv(args []string) {
 			} else {
 				fmt.Printf("msg %s [%s]: long-pointer (cid %x)\n", shortTx(m.TXID), signerTag(m.SenderSigPub), m.BodyCID)
 			}
-			case cause, ok := <-refusals:
-				if !ok {
-					// Closed: a nil channel blocks forever, so a closed one is retired
-					// rather than selected again.
-					refusals = nil
-					continue
-				}
-				refusalCounts[cause] += 1
-				if !refusalSaid[cause] {
-					refusalSaid[cause] = true
-					log.Printf("msg recv: REFUSED a payload that did not decode: cause=%s "+
-						"(first of this cause; further ones are counted and totalled on exit)", cause)
-				}
+		case cause, ok := <-refusals:
+			if !ok {
+				// Closed: a nil channel blocks forever, so a closed one is retired
+				// rather than selected again.
+				refusals = nil
+				continue
+			}
+			refusalCounts[cause] += 1
+			if !refusalSaid[cause] {
+				refusalSaid[cause] = true
+				log.Printf("msg recv: REFUSED a payload that did not decode: cause=%s "+
+					"(first of this cause; further ones are counted and totalled on exit)", cause)
+			}
 		case err := <-errc:
 			log.Printf("recv error: %v", err)
 		case <-ctx.Done():
@@ -1482,14 +1482,14 @@ func secureRecvCodec(fs *flag.FlagSet, chainType string) whisper.Codec {
 		// envelopes and cannot reach the rest. That is the operator-visible
 		// difference between this chain and evm/xmr/solana, and it was the one
 		// fact the old "IGNORED on chain dero" warning was reaching for.
-			if len(pins) > 0 {
-				log.Printf("msg recv: note — DERO native whispers carry no envelope "+
-					"signer, so the %d pinned key(s) refuse any envelope signed by "+
-					"someone else but CANNOT cover non-envelope DERO mail, which "+
-					"still decodes", sc.PinnedKeyCount())
+		if len(pins) > 0 {
+			log.Printf("msg recv: note — DERO native whispers carry no envelope "+
+				"signer, so the %d pinned key(s) refuse any envelope signed by "+
+				"someone else but CANNOT cover non-envelope DERO mail, which "+
+				"still decodes", sc.PinnedKeyCount())
 		} else {
-			log.Printf("msg recv: note — on chain dero a pin would cover only "+
-				"signed ENVELOPES; DERO native (non-envelope) whispers carry no "+
+			log.Printf("msg recv: note — on chain dero a pin would cover only " +
+				"signed ENVELOPES; DERO native (non-envelope) whispers carry no " +
 				"signer, so they decode with or without a pin")
 		}
 		return sc

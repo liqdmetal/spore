@@ -37,11 +37,11 @@ package main
 // they exist.
 
 import (
+	"context"
 	"io"
 	"os"
 	"strings"
 	"testing"
-	"context"
 
 	"github.com/liqdmetal/spore/internal/chain"
 	"github.com/liqdmetal/spore/internal/crypto"

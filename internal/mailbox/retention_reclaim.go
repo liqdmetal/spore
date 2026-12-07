@@ -32,12 +32,12 @@ import (
 // MEASURED 2026-12-15 at 68bbbbc, driving the real Trim over a log holding one
 // live message and two sealed-shaped unopenable lines:
 //
-//| ttl   | reclaim | Reclaimed | Unreadable | shaped lines left |
-//|-------|---------|-----------|------------|-------------------|
-//| 720h  | false   | 0         | 2          | 2  (forever)      |
-//| 720h  | true    | 2         | 2          | 0                 |
-//| 0     | false   | 0         | 2          | 2  (forever)      |
-//| 0     | true    | 2         | 2          | 0                 |
+// | ttl   | reclaim | Reclaimed | Unreadable | shaped lines left |
+// |-------|---------|-----------|------------|-------------------|
+// | 720h  | false   | 0         | 2          | 2  (forever)      |
+// | 720h  | true    | 2         | 2          | 0                 |
+// | 0     | false   | 0         | 2          | 2  (forever)      |
+// | 0     | true    | 2         | 2          | 0                 |
 //
 // and all four rows rendered the IDENTICAL RetentionText string, which mentions
 // the class zero times. The disabled branches were worse than silent: they said
