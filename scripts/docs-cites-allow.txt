@@ -43,7 +43,11 @@ FigdcZH8Kf9HP9a1vDGUNU32HrxjFSArRxemyXJ5X3Wf	an example address in solana-progra
 GbNWrvkTgRgPp8n1BPoh9Erp47fVFDNtoX6f1FKBraAs	an example address in LIVE_NODES.md and solana-program/README.md, not a constant in code
 
 # --- planned work, named before it exists ------------------------------------
-internal/routing	planned module, listed under CLOSE-FREE-ROUTING.md's "Later" — the doc says so on the same line
+
+# --- external APIs and directives, cited as identifiers but owned elsewhere ---
+getMasterchainInfo	toncenter REST method; an external RPC, not code in this repository (ONBOARDING.md Tor table)
+SocksPort	Tor's torrc directive; configuration of the Tor daemon, not this repository (ONBOARDING.md)
+getHealth	Solana JSON-RPC method; an external RPC, not code in this repository (RELEASES.md)
 
 # --- produced at tag time, by design ----------------------------------------
 release-designs/v0.9.0-tag-message-final.txt	written by scripts/release-tag-message.sh --write at tag time; never committed (NOT_YET in scripts/release-designs-check.sh)
