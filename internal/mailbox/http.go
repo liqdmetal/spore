@@ -239,18 +239,60 @@ func (m *Mailbox) handleBody(w http.ResponseWriter, r *http.Request, cid [32]byt
 	switch r.Method {
 	case http.MethodGet:
 		body, err := m.st.Get(cid)
-		switch err {
-		case nil:
+		// A SUBSTRATE THAT ANSWERS IS NOT A SUBSTRATE THAT ANSWERED CORRECTLY.
+		//
+		// This leg wrote whatever the store returned. The /put leg above has
+		// always checked `crypto.CID(body) != cid` (400), and every remote
+		// substrate verifies on its own read leg, but the surface a peer
+		// actually pulls from did not -- so the one path a recipient uses to
+		// collect its mail was the one path that never checked the bytes
+		// against the cid it asked for.
+		//
+		// MEASURED 2026-12-06 on DESKTOP-V52NF2O through the real mb.Handler()
+		// with a MemStore swapped in (MemStore verifies nothing on Put or Get):
+		//
+		//   store contents for cid C   GET /body/C           hashes_to_cid
+		//   the true body              200 + the true body  true
+		//   a body written under C    200 + THE LIE         false
+		//
+		// A recipient that accepts a body not hashing to the cid it requested
+		// is trusting storage to be honest about identity, which is the one
+		// thing content addressing exists to remove. The refusal is 500, not
+		// 404: the pointer exists and the store answered, so the fault is ours
+		// (or the substrate's), and the caller's remedy -- fetch again, ask
+		// another peer -- is not "this message never existed".
+		if err == nil {
+			if actual := crypto.CID(body); actual != cid {
+				// The cause is named on a machine-readable surface for the
+				// same reason the skipped-lines header exists: a bare 500
+				// cannot tell a hash mismatch from a store fault, and the two
+				// have different remedies.
+				w.Header().Set("X-Spore-Cause", "body-mismatch")
+				http.Error(w, "stored body does not hash to its cid", http.StatusInternalServerError)
+				return
+			}
 			_, _ = w.Write(body)
-		case store.ErrNotFound:
+			return
+		}
+		// ERRORS ARE MATCHED BY IDENTITY HERE, AND A WRAPPED SENTINEL IS NOT
+		// THE SENTINEL. `switch err { case store.ErrNotFound: }` compares
+		// interface values, so a substrate that wraps the sentinel falls to
+		// default and reports a missing body as a server fault.
+		//
+		// MEASURED 2026-12-06 through the same handler with a store returning
+		// fmt.Errorf("%w", store.ErrNotFound): status 500,
+		// body="substrate: store: not found", where 404 is the contract. The
+		// sibling header path above already uses errors.Is; this leg did not.
+		switch {
+		case errors.Is(err, store.ErrNotFound):
 			http.NotFound(w, r)
-		case store.ErrExpired:
+		case errors.Is(err, store.ErrExpired):
 			http.Error(w, "expired", http.StatusGone)
 		default:
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 		}
 	case http.MethodDelete:
-		if err := m.st.Delete(cid); err != nil && err != store.ErrNotFound {
+		if err := m.st.Delete(cid); err != nil && !errors.Is(err, store.ErrNotFound) {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
