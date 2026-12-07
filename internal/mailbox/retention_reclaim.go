@@ -50,6 +50,19 @@ import (
 // destroyed at every pass. Mailbox.ReclaimsUnreadable exists to answer this and
 // had NO production caller before this change -- the control existed, the
 // announcement could not reach it.
+// unparsablePolicy is the clause that names the third preserved class -- a line
+// the key in force decrypted whose plaintext was not a message -- and says the
+// one thing an operator needs about it: no setting reaches it.
+//
+// It is a CONSTANT rather than three copies of the sentence, because there are
+// three branches below and this repository's whole retention history is one
+// branch learning a consequence the other two already stated.
+const unparsablePolicy = "; a line this key DID open and whose plaintext is not " +
+	"a message is ALSO KEPT FOR EVER -- the bytes are authenticated and its " +
+	"plaintext is readable right now, so nothing may destroy it, and " +
+	"-reclaim-unreadable does NOT reach it because that flag is for lines the " +
+	"key would not open; it is the one class with no bound and no control"
+
 func RetentionTextFor(ttl time.Duration, reclaim bool) string {
 	policy := "; a line shaped like a sealed record that will not open under " +
 		"the key in force is KEPT FOR EVER, so this log has no bound on those " +
@@ -60,6 +73,37 @@ func RetentionTextFor(ttl time.Duration, reclaim bool) string {
 			"-reclaim-unreadable is ON -- if the key was merely rotated, those " +
 			"bytes are unrecoverable"
 	}
+	// THE THIRD PRESERVED CLASS, AND THE ONLY ONE NO FLAG CAN REACH.
+	//
+	// Trim writes back three populations it could not turn into a message, and
+	// this surface named two of them. The unnamed one is the line the key in
+	// force DID open, whose plaintext is not a Message: AEAD authenticated it,
+	// so the bytes are provably good and the plaintext is available right now --
+	// only our READING of the record failed.
+	//
+	// MEASURED 2026-12-22 on DESKTOP-V52NF2O, driving the real Trim over a log
+	// holding one live message, one line sealed under this same key whose
+	// plaintext was `not-json-but-the-key-opened-it`, and one line sealed under a
+	// DIFFERENT key, at every ttl and every reclaim setting:
+	//
+	//      ttl    reclaim  Unparsed  Unreadable  Reclaimed  unparsable survives
+	//      0s     false    1         1           0          true
+	//      0s     true     1         1           1          true
+	//      720h   false    1         1           0          true
+	//      720h   true     1         1           1          true
+	//
+	// The unparsable line survives at EVERY setting, and all four rows rendered a
+	// string that mentioned it ZERO times. Reclaim is the only bound this log
+	// offers, and it does not reach this class by design (see the write-back in
+	// Trim: the flag is documented against lines the key would NOT open, and
+	// these opened, so destroying them would destroy the one corrupt class that
+	// is still recoverable). Design right, announcement missing: bar 4 says the
+	// retention must be EXPLICIT and bounded rather than indefinite, and this is
+	// the one class where the honest answer is "indefinite, and no flag moves
+	// it". An operator reading only the two named classes would believe
+	// -reclaim-unreadable bounds the log, when a log of decryptable-but-unreadable
+	// lines grows for ever with the control armed.
+	policy += unparsablePolicy
 	switch {
 	case ttl > 0:
 		// THE ENABLED BRANCH CARRIES THE SAME RESIDUE AS THE DISABLED ONES, and
