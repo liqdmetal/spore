@@ -110,6 +110,8 @@ became "keep it for ever" on three separate surfaces.
 
 
 
+## v0.13.0 — a holder's vault catches up from the inbox (2026-11-10)
+
 10 commits, 21 files, +2238/−17 vs `v0.12.0`. Continuity shipped as a file you
 carried to holders by hand, so a copy that fell behind kept releasing on a
 deadline the owner had already revoked. This release lets the owner's signed
