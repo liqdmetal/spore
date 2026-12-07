@@ -1,7 +1,6 @@
 package notify
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -47,6 +46,10 @@ type Outbox struct {
 	// growing identity-shaped trail, not merely a full disk.
 	maxPending int
 	maxAge     time.Duration
+	// truncatedTail counts a torn FINAL line this open tolerated (see
+	// readEvents). Published, never silent: one alert is gone, and a crash that
+	// leaves it must not render as a clean queue.
+	truncatedTail int
 	// Drops are counted APART from each other and never inferred from a
 	// shorter queue, because "the queue is empty" and "every alert in it aged
 	// out" are different facts about the product. A zero here means MEASURED
@@ -88,8 +91,14 @@ type RetentionStats struct {
 	Pending    int
 	DroppedCap int
 	DroppedAge int
-	MaxPending int
-	MaxAge     time.Duration
+	// TruncatedTail counts a torn FINAL line the last open tolerated. It is a
+	// LOSS and it is counted apart from the two retention drops, because the
+	// remedies are opposite: a cap/age drop is the policy working, while a
+	// truncated tail is a crash mid-append and the alert it held is gone.
+	// A zero here means one was MEASURED NONE, never that nobody looked.
+	TruncatedTail int
+	MaxPending    int
+	MaxAge        time.Duration
 }
 
 // SetRetention applies a bound and prunes immediately, rewriting the queue
@@ -121,11 +130,12 @@ func (o *Outbox) RetentionStats() RetentionStats {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	return RetentionStats{
-		Pending:    len(o.pending),
-		DroppedCap: o.droppedCap,
-		DroppedAge: o.droppedAge,
-		MaxPending: o.maxPending,
-		MaxAge:     o.maxAge,
+		Pending:       len(o.pending),
+		DroppedCap:    o.droppedCap,
+		DroppedAge:    o.droppedAge,
+		TruncatedTail: o.truncatedTail,
+		MaxPending:    o.maxPending,
+		MaxAge:        o.maxAge,
 	}
 }
 
@@ -203,7 +213,7 @@ func NewOutbox(path string, dispatch *Dispatcher, retry time.Duration) (*Outbox,
 			return nil, fmt.Errorf("notify outbox: chmod: %w", err)
 		}
 	}
-	pending, err := readEvents(path)
+	pending, truncatedTail, err := readEvents(path)
 	if err != nil {
 		return nil, err
 	}
@@ -214,7 +224,8 @@ func NewOutbox(path string, dispatch *Dispatcher, retry time.Duration) (*Outbox,
 	o := &Outbox{path: path, dispatch: dispatch, retry: retry,
 		pending: pending, wake: make(chan struct{}, 1), done: make(chan struct{}),
 		maxPending: DefaultMaxPending, maxAge: DefaultMaxAge,
-		droppedCap: droppedCap, droppedAge: droppedAge}
+		droppedCap: droppedCap, droppedAge: droppedAge,
+		truncatedTail: truncatedTail}
 	// Applied at OPEN as well as on Enqueue: a queue written by an older build
 	// can already hold more than the bound, and waiting for the next arrival
 	// would leave the excess on disk forever for a mailbox nobody messages
@@ -469,28 +480,60 @@ func writeRetentionCounts(path string, droppedCap, droppedAge int) error {
 	return os.Rename(tmp, retentionPath(path))
 }
 
-func readEvents(path string) ([]Event, error) {
-	f, err := os.Open(path)
+// readEvents loads the queue, tolerating a TRUNCATED FINAL LINE.
+//
+// A crash (or a kill) between the append and the kernel's flush leaves a
+// partial last line: `{"txid":"abc","subj` with no closing brace and no
+// trailing newline. The pre-fix reader returned on the first unmarshal
+// failure, so NewOutbox refused to open AT ALL and every GOOD alert ahead of
+// the fragment became unreachable -- not merely the truncated one.
+//
+// MEASURED 2026-12-07 on DESKTOP-V52NF2O: a queue holding two enqueued events
+// (174 bytes) plus a 19-byte partial append from a simulated mid-write crash
+// made NewOutbox return `notify outbox: corrupt queue: unexpected end of JSON
+// input`, so the two recoverable alerts could never be delivered or pruned.
+// A file whose ONLY line was a fragment refused identically.
+//
+// The rule is the one internal/mailbox already applies to messages.log: a
+// partial write must not brick the store. The tolerance is NARROW on purpose,
+// so a genuinely corrupt queue cannot pass as a crash:
+//   - the tolerable line is the LAST one, AND
+//   - the file does not end with a newline.
+// Every append this package writes ends with '\n', so a malformed line that is
+// followed by more data, or that its own newline terminates, was not a torn
+// append and is still refused.
+//
+// The tolerated fragment is COUNTED and published, because one alert is gone
+// and a silent opener would render a crash as a clean queue.
+func readEvents(path string) ([]Event, int, error) {
+	raw, err := os.ReadFile(path)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	defer f.Close()
 	var out []Event
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
+	// Only a non-empty file whose last byte is not '\n' can carry a torn
+	// append. An empty file, and any file ending in its terminator, cannot.
+	torn := len(raw) > 0 && raw[len(raw)-1] != '\n'
+	lines := strings.Split(string(raw), "\n")
+	truncated := 0
+	for i, line := range lines {
+		if line == "" {
+			continue // the terminator of a previous line, or an empty file
+		}
 		var e Event
-		if err := json.Unmarshal(sc.Bytes(), &e); err != nil {
-			return nil, fmt.Errorf("notify outbox: corrupt queue: %w", err)
+		if err := json.Unmarshal([]byte(line), &e); err != nil {
+			if torn && i == len(lines)-1 {
+				truncated = 1 // the fragment a crash leaves; counted, not hidden
+				continue
+			}
+			return nil, 0, fmt.Errorf("notify outbox: corrupt queue: %w", err)
 		}
 		if err := validateEvent(e); err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		out = append(out, e)
 	}
-	if err := sc.Err(); err != nil {
-		return nil, err
-	}
-	return out, nil
+	return out, truncated, nil
 }
 
 func writeEvents(path string, events []Event) error {
