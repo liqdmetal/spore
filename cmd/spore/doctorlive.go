@@ -53,6 +53,7 @@ import (
 
 // doctorLiveOpts configures the self-tests. Store and RPC are the networked parts.
 type doctorLiveOpts struct {
+	Peer     string
 	Store    string // mailbox base URL, e.g. https://host/u/alice ("" = skip)
 	StoreTok string
 	Relay    string // anonymous relay hop base URL for body writes ("" = write straight to Store)
@@ -109,6 +110,9 @@ func paddedPayload0(ringPos byte, args anchor.Arguments) ([]byte, error) {
 // runLiveDoctorChecks executes the self-tests in order.
 func runLiveDoctorChecks(o doctorLiveOpts) []doctorCheck {
 	var out []doctorCheck
+	if o.Peer != "" {
+		out = append(out, checkDoctorPeer(o.Peer))
+	}
 
 	// 1. A real mainnet destination must validate. This is the single highest
 	// value assertion in the file: it fails on a corrupted Bech32 table, on a

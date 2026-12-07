@@ -115,6 +115,11 @@ func main() {
 			fmt.Fprintln(os.Stderr, "dao-review:", err)
 			os.Exit(1)
 		}
+	case "tournament":
+		if err := tournamentCmd(context.Background(), os.Args[2:], os.Stdout, os.Stderr); err != nil {
+			fmt.Fprintln(os.Stderr, "tournament:", err)
+			os.Exit(1)
+		}
 	case "work-order":
 		if err := workordercmd(os.Args[2:], os.Stdout, os.Stderr); err != nil {
 			fmt.Fprintln(os.Stderr, "work-order:", err)
@@ -162,6 +167,7 @@ func main() {
 func usage() {
 	fmt.Fprintln(os.Stderr, `usage:
   spore demo
+  spore tournament watch|inbox -policy FILE -dir DIR  (private Sap refund reminders; see tournament help)
   spore keygen
   spore provision -users DIR -name USER -tokens FILE -batch PUBLIC_BATCH.json [-notify-file FILE] [-email ADDRESS] [-sms E164] [-mailbox-url HTTPS_URL]
              (operator: provision blind mailbox, token, notification route, and public prekeys)

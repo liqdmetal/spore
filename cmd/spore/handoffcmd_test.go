@@ -291,7 +291,16 @@ func TestHandoffRealCLIPrivateRoundTrip(t *testing.T) {
 	}
 	run(true, "work-order", "handoff", "export", "-config", buyer.config, "-id", id, "-artifact", "result", "-out", export)
 	run(true, "work-order", "handoff", "decide", "-config", provider.config, "-id", id, "-accept")
+	acceptance := filepath.Join(root, "buyer-acceptance.json")
+	privateDelivery := filepath.Join(root, "provider-delivery.json")
+	run(true, "work-order", "handoff", "export", "-config", buyer.config, "-id", id, "-artifact", "acceptance", "-out", acceptance)
 	run(false, "work-order", "handoff", "decide", "-config", buyer.config, "-id", id, "-accept")
+	run(false, "work-order", "handoff", "export", "-config", buyer.config, "-id", id, "-artifact", "acceptance", "-out", acceptance)
+	run(false, "work-order", "handoff", "export", "-config", buyer.config, "-id", id, "-artifact", "delivery", "-out", privateDelivery)
+	bindings := []string{"-objective-id", work.ObjectiveID, "-buyer-pub", buyer.peer.Pinned, "-policy-hash", handoff.Commitment(policy), "-result-hash", handoff.Commitment(result)}
+	run(false, append([]string{"work-order", "handoff", "verify-acceptance", "-in", acceptance}, bindings...)...)
+	run(false, append([]string{"work-order", "handoff", "verify-delivery", "-in", privateDelivery, "-provider-pub", provider.peer.Pinned}, bindings...)...)
+	run(true, append([]string{"work-order", "handoff", "verify-delivery", "-in", privateDelivery, "-provider-pub", buyer.peer.Pinned}, bindings...)...)
 	flush(buyer, false)
 	mu.Lock()
 	decision := append([]byte{}, queued[len(queued)-1]...)

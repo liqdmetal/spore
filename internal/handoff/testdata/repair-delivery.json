@@ -1,0 +1,37 @@
+{
+  "domain": "spore/private-handoff/v1",
+  "message": {
+    "version": 1,
+    "terms": {
+      "id": "00000000000000000000000000000001",
+      "registration": {
+        "version": 1,
+        "relay_url": "http://127.0.0.1:8720",
+        "actor_id": "did:relay:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "objective": {
+          "objective_id": "repair:demo",
+          "owner_pseudonym": "actor:buyer",
+          "description_commitment": "sha256:2cc3ccf73d3841fb6e2d75974b64af1175f7216dd12d21b4132030a791f1dc54",
+          "policy_hash": "sha256:e8e8fbc551dd53b18756b6c264d772c27f5f7656262e2f5c1f1a0f87439467b5"
+        },
+        "observed_at": 1700000000
+      },
+      "buyer": {
+        "address": "buyer",
+        "pinned_sig": "d18cf6e92a14d7bc5edfd6be99ccb030a1e0daefb0d3330f47fbb629fc8ba224"
+      },
+      "provider": {
+        "address": "provider",
+        "pinned_sig": "7c5ad9b093ad568b0249d49f881d7569eb0defe7313cdbf3935477f7f0290697"
+      },
+      "expires_at": 1700604800
+    },
+    "event_id": "00000000000000000000000000000003",
+    "sequence": 2,
+    "previous": "sha256:dca8e8866ad1cb0b8ba00480e84c14bdfe3b06994fe0fae4fe705820077868e9",
+    "kind": "deliver",
+    "content": "UHVtcCBzZWFsIHJlcGxhY2VkOyBwcmVzc3VyZSB0ZXN0IHBhc3NlZC4K",
+    "result_hash": "sha256:054705fe87313a44674264ba63fedc5efba410622fc6c6456bb07124a142f505"
+  },
+  "signature": "1e9e46e36200d83bf450587bc0d4db8db66569262bf937739c28434df98ef4c2e14294ab5325d647101ef1f66df7fe5ac0378d318569906d2f67a2853454e808"
+}

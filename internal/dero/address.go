@@ -43,6 +43,24 @@ func ValidateAddress(input string) (string, error) {
 	return addr, nil
 }
 
+// ValidatePrimaryAddress checks an exact lowercase watch address for the selected
+// network. It never broadens the mainnet-only destination rules for sending.
+func ValidatePrimaryAddress(addr string, testnet bool) error {
+	want := "dero"
+	if testnet {
+		want = "deto"
+	}
+	hrp, data, err := decodeBech32(addr)
+	if err != nil || hrp != want || len(addr) != 66 || addr != strings.ToLower(addr) {
+		return fmt.Errorf("dero: invalid primary address for the selected network")
+	}
+	raw, err := convertBits(data, 5, 8, false)
+	if err != nil || len(raw) != 34 || raw[0] != 1 {
+		return fmt.Errorf("dero: invalid primary address payload")
+	}
+	return validateCompressedPoint(raw[1:])
+}
+
 // validateIntegratedArguments mirrors R153 rpc.Arguments.UnmarshalBinary for the
 // argument tail that follows the 33-byte key of an integrated (deroi) address:
 // the tail must decode as one CBOR map whose text keys are at least 2 bytes —
