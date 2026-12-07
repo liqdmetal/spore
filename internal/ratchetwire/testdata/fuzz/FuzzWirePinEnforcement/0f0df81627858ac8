@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("pinned\x02\x8ct\xf4Ω\x00 message")

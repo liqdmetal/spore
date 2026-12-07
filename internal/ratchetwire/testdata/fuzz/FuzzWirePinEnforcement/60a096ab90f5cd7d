@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("pi\x96Y֫\x11\x98^nned message")

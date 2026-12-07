@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("w\x92\x92\x92")
