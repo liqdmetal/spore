@@ -5,7 +5,7 @@ Release notes per tag, newest first. Binaries are stamped with
 
 ## v0.14.0 — sender authentication reaches the reader, and every store read leg checks its own bytes (2026-12-06)
 
-187 commits, 448 files, +49,895/−1,405 vs `v0.13.0`. No breaking change and no
+196 commits, 468 files, +52,159/−563 vs `v0.13.0`. No breaking change and no
 wire-format break: this is a range of fixes and features, not a redesign. Two
 things in it change what a user can actually observe.
 
