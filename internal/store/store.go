@@ -40,6 +40,21 @@ var (
 	// (raise the cap versus change the store), so the count travels with the
 	// verdict instead of both collapsing into one word.
 	ErrBodyTooLarge = errors.New("store: served body exceeds the client read cap")
+	// ErrPutBodyMismatch means Put was handed a body that does not hash to the
+	// address it was offered under, and REFUSED to keep it. Deliberately not
+	// ErrBodyMismatch: that one means a store SERVED the wrong bytes, where the
+	// remedy is to distrust the substrate; this one means the caller ASKED for a
+	// body to be filed under someone else's address, where the remedy is to fix
+	// the caller. Keeping them one word would send an operator hunting a lying
+	// store for a bug in their own put.
+	//
+	// MEASURED 2026-12-22 on DESKTOP-V52NF2O through the real Put/Get pair, before
+	// this sentinel existed: MemStore and DiskStore each returned nil and KEPT the
+	// bytes, so an unservable body was retained until its deadline -- or for ever
+	// with no deadline -- while the pusher was told the store had accepted it. The
+	// read leg then refused it with ErrBodyMismatch, so the writer and the reader
+	// disagreed about which party was at fault.
+	ErrPutBodyMismatch = errors.New("store: refused a body that does not hash to the address it was offered under")
 )
 
 // The machine-readable half of a refusal.

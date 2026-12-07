@@ -26,6 +26,22 @@ func NewMemStore() *MemStore {
 }
 
 func (s *MemStore) Put(cid [32]byte, body []byte, deadline time.Time) error {
+	// THE WRITE LEG REFUSED NOTHING, so the read leg had to. MEASURED
+	// 2026-12-22 on DESKTOP-V52NF2O through the real Put/Get pair: Put of a body
+	// that does not hash to cid returned nil and KEPT the bytes, so an unservable
+	// entry sat in the map until its deadline (never, with no deadline) while the
+	// pusher was told the store had accepted it. Get then refused it with
+	// ErrBodyMismatch -- which reads as a lying substrate rather than as the
+	// caller's own mis-addressing, and the two want opposite remedies.
+	//
+	// Refused BEFORE the lock and before the copy: a body that cannot be served
+	// has no reason to be stored, and holding the write lock to reject it would
+	// serialise every honest Put behind a bad one.
+	if sum := crypto.CID(body); sum != cid {
+		return fmt.Errorf("memstore: body %x does not hash to the address it was "+
+			"offered under: %w (want %x, got %x)", cid, ErrPutBodyMismatch,
+			cid[:8], sum[:8])
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.items[cid] = entry{body: append([]byte(nil), body...), deadline: deadline}

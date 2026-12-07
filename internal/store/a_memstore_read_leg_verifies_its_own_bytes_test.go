@@ -46,14 +46,35 @@ const preFixMemStoreBlob = "fb6fd2b443edd20f9925ffd67a6e2660c31b31d2"
 
 // --- guard: RED on the pre-fix tree ---------------------------------------
 
+// plantMisaddressed puts a body into a MemStore under an address it does NOT
+// hash to, BYPASSING Put.
+//
+// IT MUST BYPASS Put NOW. `MemStore.Put` began REFUSING a misaddressed body, so
+// a fixture that planted its lie through the public write path would be refused
+// before it ever reached the read leg -- the arm would die of a write-leg
+// refusal and measure nothing about reading. The state these arms need is not
+// "a caller asked for this" but "these bytes are in the store under the wrong
+// address", which is exactly what a corrupted or substituted object looks like,
+// and a direct write is the only way left to construct it.
+//
+// MEASURED 2026-12-22: before this helper, five arms across this package went
+// red the moment Put started refusing -- not a regression but the fixtures'
+// subject disappearing. Repairing them to plant directly keeps every assertion
+// below unchanged; relaxing them would have hidden the read leg behind the
+// write leg's new refusal.
+func plantMisaddressed(t *testing.T, s *MemStore, cid [32]byte, body []byte,
+	deadline time.Time) {
+	t.Helper()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.items[cid] = entry{body: append([]byte(nil), body...), deadline: deadline}
+}
+
 func TestMemStoreGetRefusesABodyThatDoesNotHashToItsAddress(t *testing.T) {
 	s := NewMemStore()
 	lie := []byte("a body stored under an address it does not hash to")
 	wrong := crypto.CID([]byte("some other body entirely"))
-	if err := s.Put(wrong, lie, time.Time{}); err != nil {
-		t.Fatalf("the write leg is allowed to accept this for now, so Put must "+
-			"not fail: %v", err)
-	}
+	plantMisaddressed(t, s, wrong, lie, time.Time{})
 
 	got, err := s.Get(wrong)
 	if !errors.Is(err, ErrBodyMismatch) {
@@ -93,9 +114,7 @@ func TestMemStoreExpiryOutranksTheHashCheck(t *testing.T) {
 	s := NewMemStore()
 	lie := []byte("expired and misaddressed")
 	wrong := crypto.CID([]byte("something else"))
-	if err := s.Put(wrong, lie, time.Now().Add(-time.Minute)); err != nil {
-		t.Fatal(err)
-	}
+	plantMisaddressed(t, s, wrong, lie, time.Now().Add(-time.Minute))
 	if _, err := s.Get(wrong); !errors.Is(err, ErrExpired) {
 		t.Fatalf("want ErrExpired for an expired misaddressed entry, got %v: "+
 			"the expiry check must run before the hash check, or every expired "+

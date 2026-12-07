@@ -278,9 +278,13 @@ func TestMemStoreRefusesAMisaddressedBody(t *testing.T) {
 	m := NewMemStore()
 	lie := []byte("a body stored under an address it does not hash to")
 	wrong := crypto.CID([]byte("some other body entirely"))
-	if err := m.Put(wrong, lie, time.Time{}); err != nil {
-		t.Fatal(err)
-	}
+	// Planted DIRECTLY, not through Put. MemStore.Put now REFUSES a misaddressed
+	// body, so a fixture that went through the write path would be stopped there
+	// and this arm would never reach the read leg it exists to measure. The state
+	// it needs -- bytes in the store under the wrong address -- is what a
+	// corrupted or substituted object looks like, and a direct write is the only
+	// way to construct it now.
+	plantMisaddressed(t, m, wrong, lie, time.Time{})
 	got, err := m.Get(wrong)
 	if !errors.Is(err, ErrBodyMismatch) {
 		t.Fatalf("MemStore served a body that does not hash to the requested "+

@@ -36,9 +36,14 @@ func TestPutGet(t *testing.T) {
 
 func TestExpired(t *testing.T) {
 	s := NewMemStore()
-	cid := [32]byte{2}
+	body := []byte("x")
+	// A FIXTURE MUST STORE A BODY UNDER THE ADDRESS IT HASHES TO. `[32]byte{2}`
+	// was never that address, so once MemStore.Put began refusing a misaddressed
+	// body this arm failed for the FIXTURE's reason and not the code's. Derived
+	// rather than relaxed: every assertion below is unchanged.
+	cid := crypto.CID(body)
 	deadline := time.Now().Add(-time.Second) // already past
-	if err := s.Put(cid, []byte("x"), deadline); err != nil {
+	if err := s.Put(cid, body, deadline); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.Get(cid); !errors.Is(err, ErrExpired) {
@@ -74,8 +79,13 @@ func TestReap(t *testing.T) {
 
 func TestDelete(t *testing.T) {
 	s := NewMemStore()
-	cid := [32]byte{3}
-	_ = s.Put(cid, []byte("x"), time.Now().Add(time.Hour))
+	// Derived, not a synthetic address: see TestExpired above for why the write
+	// leg now refuses a body filed under an address it does not hash to.
+	body := []byte("x")
+	cid := crypto.CID(body)
+	if err := s.Put(cid, body, time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.Delete(cid); err != nil {
 		t.Fatal(err)
 	}
