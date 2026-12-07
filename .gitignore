@@ -76,3 +76,5 @@ Thumbs.db
 
 # local fuzz-soak state, ledger and raw logs (scripts/fuzz-soak.sh)
 .fuzz-soak/
+# Hermes local mission state
+.mission.json
