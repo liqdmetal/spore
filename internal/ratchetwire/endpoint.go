@@ -1,6 +1,7 @@
 package ratchetwire
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"time"
@@ -162,25 +163,53 @@ func (e *Endpoint) ReceiveFirstFromOPKPool(identity, spk []byte, pool *OPKPool, 
 	})
 }
 
+// sendLocked encrypts plaintext and stores it as this session's next frame. The
+// caller holds the session lock.
+func (e *Endpoint) sendLocked(id [8]byte, s *ratchet.Session, plaintext []byte, deadline time.Time) (Pointer, error) {
+	msg, err := s.Encrypt(plaintext)
+	if err != nil {
+		return Pointer{}, err
+	}
+	frame, err := NewMessageFrame(id, msg, deadline)
+	if err != nil {
+		return Pointer{}, err
+	}
+	return PutFrame(e.Store, frame)
+}
+
 // SendNext encrypts a continuation, stores it under a fresh CID, and returns
 // the opaque chain pointer. State persistence must occur after this returns and
 // before the application acknowledges delivery.
+//
+// A continuation is padded only when both directions are known: the peer has
+// advertised (so it can unpad) and this endpoint has advertised to it (so the
+// opt-in frame reached the peer before this frame). The capability message
+// itself is never padded; sending it records the advertisement.
 func (e *Endpoint) SendNext(id [8]byte, plaintext []byte, deadline time.Time) (Pointer, []byte, error) {
 	if e == nil || e.Store == nil || e.Sessions == nil {
 		return Pointer{}, nil, errors.New("ratchetwire: incomplete endpoint")
 	}
+	advertise := bytes.Equal(plaintext, capMsg)
+	pad := !advertise && e.Sessions.hasReplyPad(id) && e.Sessions.hasAdvertised(id)
 	var ptr Pointer
 	err := e.Sessions.withSession(id, func(s *ratchet.Session) error {
-		msg, err := s.Encrypt(plaintext)
+		out := plaintext
+		if pad {
+			padded, err := padPlaintext(plaintext)
+			if err != nil {
+				return err
+			}
+			out = padded
+		}
+		p, err := e.sendLocked(id, s, out, deadline)
 		if err != nil {
 			return err
 		}
-		frame, err := NewMessageFrame(id, msg, deadline)
-		if err != nil {
-			return err
+		ptr = p
+		if advertise {
+			e.Sessions.setAdvertisedLocked(id)
 		}
-		ptr, err = PutFrame(e.Store, frame)
-		return err
+		return nil
 	})
 	if err != nil {
 		return Pointer{}, nil, err
@@ -199,10 +228,9 @@ func (e *Endpoint) ReceiveNext(p Pointer, now time.Time) ([]byte, error) {
 	if frame.Kind != FrameMessage {
 		return nil, errors.New("ratchetwire: expected continuation")
 	}
-	plaintext, err := e.Sessions.Decrypt(frame.SessionID, frame.Message, time.Unix(int64(frame.Deadline), 0))
+	framed, err := e.Sessions.Decrypt(frame.SessionID, frame.Message, time.Unix(int64(frame.Deadline), 0))
 	if err != nil {
 		return nil, err
 	}
-
-	return plaintext, nil
+	return e.receivePlain(frame.SessionID, framed)
 }

@@ -91,7 +91,7 @@ Vectors under `spore_peer_frame`:
 ASCII '4') and `0e00000001343034206e6f7420666f756e64` (error, "404 not found").
 The hardened server's two additional error strings (audit: the serve surface):
 `0e0000000134303020626164206672616d65` ("400 bad frame" — request frame was
-malformed or over the 64 KiB request cap) and `090000000134313020676f6e65`
+malformed or over the 4 KiB request cap) and `090000000134313020676f6e65`
 ("410 gone" — body existed but its burn deadline has passed; never served,
 ever reshaped into a 404).
 
@@ -192,7 +192,7 @@ Semantics:
 
 The fabric rides the §5 frame and socket unchanged (one socket, three verbs;
 RELAY_FABRIC.md design law 1). Verbs are JSON objects dispatched per-frame,
-served ONLY on nodes started with `-fabric`; others answer
+served ONLY on relay nodes that enable the fabric — the Rust `spore-peer`; this repo's Go binary is the client (`spore fabric subscribe`, `send-e2 -route-fabric`) and does not serve them. Others answer
 `0x01 + "501 fabric disabled"`. Requests carry `"verb"` — a `§5` `{"cid":…}`
 request never does, so the paths are disjoint.
 
@@ -285,7 +285,7 @@ handle's queue it is touching. Worst case on a crash-hard, never-drained
 handle: max_per_handle expired envelopes on disk, all bounded by the cap,
 all gone at the next touch of that handle.
 
-**Knobs:** `-fabric`, `--fabric-per-handle N` (queue cap, default 32),
+**Knobs (relay side):** `-fabric`, `--fabric-per-handle N` (queue cap, default 32),
 `--fabric-fput-rate N` (per-IP/s, default 60), `--fabric-max-regs N`
 (registry budget, default 50,000), `--fabric-max-lease SEC` (lease cap,
 default 7d).
@@ -353,11 +353,12 @@ Every parser this spec defines has a libFuzzer target in
 | `messageunmarshal_fuzzer` | ratchet message envelope + header |
 | `fabricrpc2frame_fuzzer` | §8 rpc2/CBOR fabric verbs (relay-facing) |
 
-**Continuous (retired):** the ClusterFuzzLite pipelines that ran a
-code-change fuzz on fuzzed-code PRs and a daily batch + prune on main were
-removed together with the repository's GitHub Actions workflows, so the
+**Continuous (retired):** the ClusterFuzzLite pipelines that ran a code-change
+fuzz on fuzzed-code PRs and a daily batch + prune on main were retired, so the
 `cfl-corpus` and `gh-pages` branches they fed are now static history and no
-coverage dashboard is published.
+coverage dashboard is published. The repository's only remaining workflow is
+the tag-release pipeline (`.github/workflows/release.yml`), which builds and
+publishes binaries and runs no fuzzers and no coverage.
 
 **Cross-binary:** spore-peer's Rust decoder (`src/p2p.rs`) is the second
 implementation of §5 and is fuzzed the same way on its side — its
@@ -368,14 +369,15 @@ Both decoders are pinned to the shared vectors in `docs/interop-vectors.json`,
 so neither can drift from this spec or from each other. The Rust cargo-fuzz
 target's corpus is seeded from those same vectors.
 
-**Local (now the only runner):** the pre-push gate (`scripts/gates.sh`)
-calls `scripts/fuzz-smoke.sh`, which drives every `wirefuzz` and
-`ratchetwire` target for a few seconds each, so a regression in any of them
-fails before it can be pushed. For a release pre-flight the same script takes
-`--deep` — 60 seconds per target, about nine minutes — which the pre-push gate
-deliberately never invokes. The OSS-Fuzz-shaped build recipe this whole
-pipeline descends from is preserved in the `projects/spore` integration of the
-oss-fuzz fork.
+**Local (now the only runner):** the pre-push gate (`scripts/gates.sh`) runs
+`scripts/fuzz-smoke.sh --check`, which proves every `wirefuzz` and `ratchetwire`
+target still exists and is still in the list — a list check, not a fuzz run.
+The same script with no flag drives each target for a few seconds, so a
+regression is reproducible before it is pushed; nothing runs that
+automatically. For a release pre-flight it takes `--deep` — 60 seconds per
+target, about nine minutes — which the pre-push gate deliberately never
+invokes. The OSS-Fuzz-shaped build recipe this whole pipeline descends from is
+preserved in the `projects/spore` integration of the oss-fuzz fork.
 
 **Corpus:** Go's fuzzer accumulates every input it finds interesting in
 `$GOCACHE/fuzz/…`, which compounds on one machine but dies with the build cache

@@ -18,6 +18,8 @@ one-shot message.
 | Bitcoin | `OP_RETURN` output, maximum 80 bytes | Off-chain TTL/reaping | Esplora-compatible indexer | Immutable; body-only compost | Carrier implementation |
 | Cosmos SDK chains | Configured memo/message field | Off-chain TTL/reaping | Configured LCD/RPC/indexer | Chain-specific; no generic burn claim | Configurable carrier seam |
 | TON | Configured comment/payload field | Off-chain TTL/reaping | Configured API/indexer | No generic burn claim | Configurable carrier seam |
+| Tron | Transfer memo (tx `data` field), V1 and V2 | Off-chain TTL/reaping | TronGrid/TronScan API | No primitive; transfer is immutable, body-only compost | Cheap-tier memo carrier (`internal/tron`), shipped in v0.11.0 |
+| LoRa | Radio frame via local modem bridge, V1 only (74 B / 100 chars) | Off-chain TTL/reaping | Bridge `/recv` frame log poll | No primitive; frame is immutable, body-only compost | Pager-tier carrier (`internal/lora`) behind a modem-bridge HTTP client (SX126x-class hardware or a Helium-like hotspot gateway owns the radio; no raw RF in Go; reference bridge + wire contract in `internal/lora/bridge.go` and `docs/LORA_BRIDGE.md`). V1-only: PointerV2 is refused outright (airtime budget), regional plans below 74 B maximum payload are refused rather than fragmented, and duty-exhausted sends are refused before transmission (client `/status` pre-flight + bridge 429) — bodies are fetched over IP, never fragmented over LoRa. Free airtime but duty-cycle limited (SF9 ~431 ms, SF10 780 ms per pointer per PointerAirtimeMS; ~46-84/hour at 1% duty, ~1,100-2,000/day sustained; public-network fair-use may lower the effective rate); minutes-scale latency (RX windows); lossy best-effort; NO sender anonymity on air (link-local addressing is visible to any receiver in range) |
 
 ## Carrier invariants
 
@@ -34,6 +36,14 @@ one-shot message.
 2. Bitcoin: strongest settlement/censorship-resistance anchor; develop on signet/testnet before mainnet, and enforce the 80-byte pointer ceiling.
 3. Cosmos: integrate one configured SDK chain through an explicit memo/message profile before claiming generic IBC-wide support.
 4. TON: integrate one explicit API/indexer and wallet sender profile before claiming universal TON transaction support.
+5. Tron: cheap-tier memo carrier — **shipped** (`internal/tron`, v0.11.0, so this
+   is the profile it was built to rather than a step still to take). Pin one
+   explicit TronGrid/TronScan profile (`BaseURL` + `PostPath`/`ListPath`/
+   `HeightPath`, request `visible=true` so addresses arrive base58) and a wallet
+   `Sender` before posting. Unlike TON, the carrier accepts both V1 (74 B /
+   100-char memo) and V2 (106 B / 144-char memo); both sit under the ~200 B memo
+   ceiling. No burn is claimed — a transfer memo is immutable, so delivered
+   pointers are composted only off-chain via the body TTL.
 
 Cosmos and TON are deliberately profiles/seams rather than invented universal backends. Each supported profile must document its exact transaction endpoint, message field, indexer query, fee behavior, and whether delivery is final.
 

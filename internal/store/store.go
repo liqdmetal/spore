@@ -42,6 +42,26 @@ var (
 	ErrBodyTooLarge = errors.New("store: served body exceeds the client read cap")
 )
 
+// The machine-readable half of a refusal.
+//
+// A REFUSAL'S STATUS CODE CANNOT CARRY ITS CAUSE ACROSS THIS BOUNDARY. The
+// server answers 500 both for "the body I hold does not hash to the address you
+// asked for" and for "my disk is failing", and the client is not supposed to
+// parse an error body to tell them apart. Those want OPPOSITE remedies --
+// replace or distrust the substrate, versus retry the server -- so the cause
+// travels as a header beside the status rather than as prose inside it.
+//
+// It is not a new disclosure: the 500 body has always carried err.Error(),
+// which names the same cause in words. This makes it readable by a program
+// instead of only by a human.
+const (
+	// CauseHeader is the response header naming a classified refusal.
+	CauseHeader = "X-Spore-Cause"
+	// CauseBodyMismatch is the value for a served body that does not hash to
+	// the requested CID -- corruption, substitution or a swap at the substrate.
+	CauseBodyMismatch = "body-mismatch"
+)
+
 // Store is a content-addressed body store with bounded retention.
 type Store interface {
 	// Put stores body under cid, retaining it until deadline.

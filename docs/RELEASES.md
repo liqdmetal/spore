@@ -3,6 +3,347 @@
 Release notes per tag, newest first. Binaries are stamped with
 `git describe --tags --always` at build time (`spore version` prints it).
 
+## v0.13.0 — a holder's vault catches up from the inbox (2026-11-10)
+
+10 commits, 21 files, +2238/−17 vs `v0.12.0`. Continuity shipped as a file you
+carried to holders by hand, so a copy that fell behind kept releasing on a
+deadline the owner had already revoked. This release lets the owner's signed
+check-ins travel over the thread they already use, and lets a holder adopt them
+on arrival.
+
+### A check-in a stale copy can adopt
+
+`continuity check-in -emit ENVELOPE` writes the owner-signed chain, and
+`continuity merge -vault V -checkins ENVELOPE` adopts it. The rules are the ones
+the vault itself enforces: same vault and owner key, a strictly forward sequence
+whose `prev` digest matches, a recomputed deadline, and every record's signature
+re-verified. Merging needs no private key, is atomic, and is idempotent — a
+replay reports "already current" and writes nothing, while a foreign vault, a
+broken chain or a bad signature is refused with the file left byte-identical.
+
+`continuity status -warn 6h -exit-code` turns staleness into an exit code a
+monitor can branch on: 10 due soon, 11 releasable.
+
+### The watcher adopts before it judges
+
+`continuity watch -checkins A[,B]` merges arriving envelopes *before* deciding
+whether the deadline passed, so a holder who receives the owner's proof while
+preparing a release no longer reports a deadline the owner already revoked.
+Adoption is forward-only and same-chain only, and a refused envelope does not
+move the watch state — the next genuine check-in still lands.
+
+### The envelope rides the thread
+
+`spore msg checkin -to HOLDER -session SID -checkins ENVELOPE` sends an envelope
+the owner already signed over an open ratchet session: no owner key, no new
+transport, nothing extra for the carrier to learn. `spore msg recv-e2 …
+-continuity-vault V` merges it as it arrives — one line, no file copying, no
+manual `merge` — with the same checks as `merge` and an atomic write.
+
+A message that claims the type but fails verification is reported as a refusal
+and changes nothing: not adopted, not recorded as a chat body. Without the flag
+the receiver still names the vault and sequence and says it did not adopt, so the
+artifact is visible before a copy exists. No chain or ratchet wire-format change:
+`spore/continuity-checkins/v1` rides inside the existing encrypted frame, and an
+older peer shows it as a message instead of adopting it.
+
+### Everything else in the range
+
+- `docs/PAY_IN_XMR.md` — the buyer walkthrough behind the v0.11.0 Monero work:
+one thread, one wallet payment, a dual-signed receipt, with the honest line first
+(`msg pay` does not move XMR; it refuses rather than print PAID over a transfer
+that never happened). It is anchored from ONBOARDING, and the `msg invoice`
+example in `MONERO_SETTLEMENT.md` now shows the real `-to -session` shape.
+- The provenance check v0.12.0's notes described landed just after that tag and now
+runs in the gate suite: `scripts/release-provenance-verify.sh` verifies the assets
+of the release the notes call current with `slsa-verifier`. A check that runs and
+fails is a failure; an absent tool or an unpublished tag is a named skip.
+- `scripts/rehearsal-continuity-checkin.sh` — the live rehearsal, with its own
+loopback ports and workspace: a simulated carrier, a real mailbox relay, two CLI
+identities and a running inbox.
+
+### What was verified, and what was not
+
+The continuity package tests cover the envelope parser, adoption, replay and
+refusal byte-identity; an ingestor test drives a real ratchet session through the
+same `ingest()` both transports call; the rehearsal ran green on Windows Git Bash
+and on WSL2 Ubuntu, where the holder's copy went `checkins=1 → 2 → 3`, verified
+and byte-identical to the owner's, with a foreign vault refused in between and
+ordinary chat unaffected.
+
+Honest limits: the rehearsal's carrier is the DERO wallet-RPC simulator, not the
+network, so fee and block-timing behaviour is untested; its vault is sealed to a
+throwaway recipient key because adoption needs no key, so release decryption is
+covered only by the continuity tests. `watch` remains metadata-only, and adoption
+proves the owner's chain forwarded — not that the owner is alive right now.
+
+No wire-format change.
+
+### Assets verified after publication
+
+All six binaries were downloaded from this release on 2026-11-10 and checked three
+ways: against `SHA256SUMS`, through
+`scripts/release-provenance-verify.sh --tag v0.13.0 --all` running `slsa-verifier`
+v2.7.1 against the tag's `multiple.intoto.jsonl`, and by executing the published
+`spore-windows-amd64.exe`, which prints `spore v0.13.0`.
+
+| Asset | SHA-256 |
+|---|---|
+| spore-darwin-amd64 | `e595e2abadebd313d365d72078f5dd44ede9e01d16208fc2043353f20510ce3e` |
+| spore-darwin-arm64 | `ed25b567c3b93c066c8c8663bf3cbd76df28a1df3a753010777f3d265c714875` |
+| spore-linux-amd64 | `d1c944f31395a954881693e0ad23bd40211f201edce99e51835a0ef50d3ef790` |
+| spore-linux-arm64 | `3b733d216c713cf1a929ff4d155e80e54a716a66d8493e442e7e447bb9c0a4a9` |
+| spore-windows-amd64.exe | `62b65d71580f3ac252f8cc6a6ac9ea4d72cb45b213d07ee7ef2eeaa0b470fd71` |
+| spore-windows-arm64.exe | `6df4697a4ece3335de8503d1c5c84ca8f22e7c80ce56f52af7fe5b7d43cb17fa` |
+
+Every `sha256sum -c SHA256SUMS` line reported `OK`, and the verifier reported each
+of the six assets `ok` with `--source-uri github.com/liqdmetal/spore --source-tag
+v0.13.0`. The tag itself was pushed with the pre-push hook's documented
+`--no-verify` hatch: a tag-only push carries no branch refs, so lefthook reports
+`no matching push files` and the fail-closed guard refuses to read that as a pass.
+The tagged commit had already run and passed the full gate suite
+(`ALL GATES GREEN — spore@2d76443`) before the tag existed, and the binaries'
+trust rests on the workflow's attestation verified above, not on that local run.
+
+## v0.12.0 — a Tor probe you can run yourself, with fallbacks that name themselves (2026-11-09)
+
+9 commits, 5 files, +803/−75 vs `v0.11.1`. The first release since v0.11.0 where the
+product itself moved, and it moves in the direction the docs kept promising: a claim
+you can test instead of one you have to trust.
+
+### `spore doctor -tor`
+
+`spore doctor -tor` dials every carrier row from ONBOARDING.md through a SOCKS5 proxy
+(Tor's SocksPort by default) and prints the payload each one returned: `chainId 0x2105`,
+`getHealth ok`, a real Tron block ID, an Esplora tip, Cosmos `node_info`, a TON
+masterchain seqno, the relay page, and — with `-store` — the mailbox route.
+
+- **Bodies, not status codes.** A 200 is often a Cloudflare challenge page, and
+  TronGrid answers 403 while working fine direct. Each row must show evidence or fail.
+- **The dialer is stdlib SOCKS5 CONNECT** — no new dependency — and there is no direct
+  fallback, because a probe that silently bypassed the proxy would report a green table
+  for traffic that never touched it.
+- **The circuit names itself.** An exit check reports the IP, and a SOCKS proxy that is
+  not Tor is labelled as such rather than presented as a Tor result.
+
+### Fallbacks that name themselves
+
+A carrier now lists its documented endpoint first and the public mirror behind it. The
+first endpoint that returns real evidence passes the row, and the note names it *plus*
+why the other failed: `fallback solana-rpc.publicnode.com answered: getHealth ok;
+api.mainnet-beta.solana.com: Your IP or provider is blocked from this endpoint`.
+
+Both alternatives were rejected on purpose. Hardcoding one endpoint made a working
+carrier a permanent red row (the official Solana RPC refuses Tor exits). A quiet
+fallback would have hidden that the documented endpoint stopped working. Measured on
+two circuits: TronGrid 403'd every user-agent from one and answered normally from
+another, which is why the row is a measurement and the table says so.
+
+### What the live runs changed in the docs
+
+Solana and Tron rows now name the `publicnode` endpoints and explain why. "What was
+measured" records the circuits and the per-exit caveat. And one failure was the probe's
+own: the Cosmos REST gateway returns `default_node_info`, which the check did not accept,
+so a healthy carrier failed — fixed with the real body shape pinned in a test.
+
+### A release that cannot half-land
+
+v0.11.1 shipped its notes while three install pins still said v0.11.0. A new gate now
+compares the newest RELEASES.md heading with the README release row, both README pins,
+the slsa `--source-tag`, and the ONBOARDING `vTAG`, failing on any disagreement or a pin
+that vanished. It runs pre-push and inside release-readiness.
+
+No wire-format change.
+
+### Assets verified after publication
+
+All six binaries were downloaded from this release on 2026-11-09 and checked four ways:
+against `SHA256SUMS`, against each asset's own `.sha256`, against the digests in
+`multiple.intoto.jsonl` from the tag run, and against that attestation's signature.
+
+| Asset | SHA-256 |
+|---|---|
+| spore-darwin-amd64 | `e89e4fbfec9d502e4b18dd78514cc49ae2cf0e908b74a237298d52bb688e1f3d` |
+| spore-darwin-arm64 | `adb633d33eac1ec5df079963c68e8440db4c1f5371950a3125d2168986ab3661` |
+| spore-linux-amd64 | `69cb5af2902018824c3563c308add9ab1675ad83072037553d12f5c61c8cf8e5` |
+| spore-linux-arm64 | `616576ee8805adee20e49c2160f653228bceb6a043186490d15cbe22f3fcd2a1` |
+| spore-windows-amd64.exe | `f770a1f4b6f86dfeae1205f324e0d627d379e79909615c64936a6f24589c72af` |
+| spore-windows-arm64.exe | `6b666fcd5122c6ace9618b58a5e18da0720b5d7cc8ae3b9739629a88300fe739` |
+
+Every `.sha256` file agreed with its asset, and every asset name appeared as a provenance
+subject with the same digest. The signature itself was then checked, not only the payload
+it covers: `slsa-verifier` v2.7.1 verified all six assets against `multiple.intoto.jsonl`
+with `--source-uri github.com/liqdmetal/spore --source-tag v0.12.0`, and `--all` reported
+each of them `ok`. The earlier digest comparison had decoded the DSSE payload, which shows
+the payload agrees with `SHA256SUMS` but not that this repository's release workflow signed
+it; the verifier run is what establishes that, so the gate suite now carries it
+(`scripts/release-provenance-verify.sh`, run against the release these notes call current).
+Where `slsa-verifier` is absent, the tag is unpublished, or GitHub is unreachable, that
+gate prints its reason and a skip — never a pass it did not earn.
+
+
+
+## v0.11.1 — Tails/Whonix onboarding, and Tor reachability measured (2026-11-09)
+
+6 commits, 7 files, +237/−81 vs `v0.11.0`. No product code changed: the binaries
+are built from the same source as v0.11.0, so behaviour is identical. What moved
+is who the client is for, and what the docs are allowed to claim.
+
+### An amnesic-client path
+
+[ONBOARDING.md](ONBOARDING.md) now has a Tails/Whonix section: no-root install,
+the `SPORE_HOME` choice between amnesia and Persistent Storage, the hosted-mailbox
+recipe, an onion-service recipe for `spore serve`, and a carrier-by-carrier Tor
+table. Every carrier has a Tor path except the UDP sidecars, which have none by
+construction.
+
+### Reachability that was measured, not guessed
+
+The table is filled from probes through a real Tor circuit (2026-11-09, exit
+`109.70.100.9`), sent with the client user-agent, checking response **bodies**:
+Base (`0x2105`), Solana `getHealth`, TronGrid and `tron-rpc.publicnode.com`,
+Blockstream Esplora, toncenter, Cosmos publicnode and the damus relay all
+answered. Three traps are recorded because they mislead: `mainnet.base.org`
+returns 200 with a Cloudflare challenge page, TronGrid 403s a bare `curl`
+user-agent while accepting the Go one, and `mempool.space` fails direct as well,
+so that one is not a Tor finding.
+
+### The rehearsal that was forcing the docs to lie
+
+The v0.9.0 release-day rehearsal applied its frozen patches to a moving `HEAD`, so
+every later docs commit read as a broken freeze and the cure each time was to
+re-derive the patch — the opposite of frozen. Worse, README and ONBOARDING could
+only keep matching while they called the Base EVM deployment "pending". Both
+rehearsal scripts now extract their tree from the patch base (`cb1e74c`,
+overridable with `SPORE_RELEASE_REHEARSAL_BASE`) and take the current tooling, and
+the original frozen patch is restored byte for byte.
+
+The EVM row stays at "deployment pending" on purpose: `KnownMailboxDeployments`
+ships empty until a Base deployment publishes its §3 receipt, and
+`TestDocClaimsMatchRegistryState` refuses a doc that flips first. No wire-format
+change.
+
+## v0.11.0 — Monero settles end to end, and a job becomes a signed receipt (2026-11-09)
+
+49 commits, 78 files, +13,951/−233 vs `v0.10.2`. This is the first release since
+v0.10.0 where the product itself moved, and both features are optional by
+design: a provider chooses whether a receipt exists at all, and Monero billing
+is still behind `-xmr-unverified`.
+
+### Monero settles through `bill watch`
+
+- **XMR is a money asset** — `2.5xmr` is billable beside `25dero`, with
+  piconero exactness: a sub-piconero amount is refused, not rounded.
+- **Per-order subaddresses** — `spore bill address` issues one fresh
+  subaddress per order, labels it, and records it in the ledger `bill watch`
+  reads back. Attribution no longer depends on a hand-written map.
+- **`bill watch -xmr-unverified`** — a confirmation floor, a hold on
+  unattributed payments, and the five guards in
+  [MONERO_SETTLEMENT.md](MONERO_SETTLEMENT.md) §5, with a mock-RPC test in the
+  shape `internal/xmr` uses.
+- **Digest, not Basic** — the wallet RPC refuses Basic outright. The poller
+  authenticates the way `internal/xmr` does; the live run found this, not a
+  mock.
+- **`bill reconcile`, and drift at startup** — the issued-address ledger is
+  diffed against the wallet's `get_address`, each proposal names the command
+  that adopts an address only the wallet knows, and `bill watch` reports drift
+  when it starts, so an unrecorded address is visible before a payment lands
+  on it.
+- **The live round trip is done** — one real payment carried through
+  provisioning into a receipt on the Hetzner wallet (MONERO_SETTLEMENT §8
+  step 5), recorded in [LIVE_NODES.md](LIVE_NODES.md).
+
+DERO bill watch no longer loses a payment held for a missing batch: its
+watermark pins the way the Monero branch does, instead of advancing past a
+payment it could not attribute.
+
+### Job receipts: a signed record of work
+
+[JOB_RECEIPT_V1.md](JOB_RECEIPT_V1.md) fixes the canonical record, and
+`spore sign receipt create|sign|verify` emits and verifies it with the role's
+fixed statement enforced — a signature asserting something else is refused.
+Two optional records ship beside it:
+
+- **spend** — a provider-blind accounting record with a salted commitment, so
+  a client can account for money spent without the provider's participation.
+- **export / tally** — the §9 rows with per-row evidence and a fixed sort, and
+  the §8 aggregation rules over a directory of job receipts; `tally -proofs`
+  verifies the optional `tx_proof` block that `bill watch` now attaches at
+  provisioning time.
+
+A published fixture vector and a test reproduce the §6 sign-and-verify
+sequence byte for byte. The gap is named in the doc rather than implied: there
+is no chain client, so `tally` can check that a receipt cites a txid you
+confirmed, never that the transaction exists.
+
+### Tron as a cheap E2 pointer carrier
+
+`internal/tron` carries an E2 pointer in a TRON memo on the cheap tier, and
+[CLOSE-FREE-ROUTING.md](CLOSE-FREE-ROUTING.md) is the carrier assessment that
+priced it against the alternatives.
+
+### The store stops losing bodies, and the tests stop lying
+
+- `spore store sweep` lists and reclaims `.body` files with no deadline
+  record, behind an age guard — the one state reap can never repair, because
+  reap discovers candidates by globbing `*.exp`. `WIRE_SPEC.md` now states the
+  store's concurrency contract: `Put`, `Reap` and `Delete` are serialized
+  against each other, which is what closed the window that produced those
+  orphans.
+- The reap ticker no longer drops expired bodies that arrive without an access
+  marker, with a regression test.
+- Golden-file generators write atomically and are opt-in
+  (`SPORE_REGEN_VECTORS=1`), so `go test ./...` can no longer rewrite
+  `interop-vectors.json` under a parallel run.
+- The sub-second and approval-timing tests anchor their windows instead of
+  racing their own setup, which is what made the full suite fail at random.
+
+No wire-format change: the `WIRE_SPEC.md` edits are the store contract above.
+
+### Arming a clone is one command, and a push cannot skip it
+
+- `scripts/setup.sh` installs the hooks and the credential guard, verifies
+  both, and exits non-zero naming the exact command to run; `--check` audits
+  without changing anything.
+- The pre-push shim fails closed: an empty diff range refuses instead of
+  skipping, and a same-tree force push (a reword) is recognised as nothing to
+  gate rather than reported as a bypass.
+- A duplicated GitHub account in the credential store is refused fast at push
+  time and reported at arm time — the ambiguity used to hang a push on a
+  picker no terminal can answer.
+- `--check` warns when `go`/`gofmt` are not on PATH, because the gates fail
+  closed and a push otherwise dies at `go build ./...` in 30 ms.
+
+### Gates that fail for real reasons
+
+- Gate runs are serialized: a busy machine reports itself instead of reading
+  as a slow gate, and the timings log keeps the history honest.
+- `-race` finds a C toolchain itself on Windows instead of dying on a bare
+  PATH, and the sepolia self-check names what failed instead of exiting in one
+  silent second.
+- The rehearsal cleanup trap can no longer fail an otherwise green run.
+- `scripts/defender-exclusions.ps1` excludes the Go build paths from Defender
+  real-time scanning: measured 58.5 → 21.4 Defender CPU-seconds per two `-race`
+  runs, and 55.5 s → 41.5 s for the gate under contention.
+
+### Artifacts
+
+All six targets (linux/darwin/windows × amd64/arm64) build on GitHub Actions
+from the tag, each with a `.sha256` sibling plus `SHA256SUMS`, and
+`multiple.intoto.jsonl` from the SLSA generic generator pinned at `v2.1.0`:
+
+```bash
+slsa-verifier verify-artifact spore-linux-amd64 \
+  --provenance-path multiple.intoto.jsonl \
+  --source-uri github.com/liqdmetal/spore --source-tag v0.11.0
+```
+
+Attestation attaches on tag-push runs; a manual workflow-dispatch rebuild of an
+existing tag skips it. As in v0.10.x this ships `cmd/spore` only — the in-repo
+Go `cmd/spore-peer` is built from source when needed.
+
+`spore version` reports `v0.11.0`.
+
 ## v0.10.2 — release notes come from the tag annotation (2026-10-25)
 
 No messenger code changed since v0.10.1. One pipeline fix, proven end to end.
@@ -24,6 +365,8 @@ slsa-verifier verify-artifact spore-linux-amd64 \
   --provenance-path multiple.intoto.jsonl \
   --source-uri github.com/liqdmetal/spore --source-tag v0.10.2
 ```
+
+Attestation attaches on tag-push runs; a manual workflow-dispatch rebuild of an existing tag skips it — check the release for `multiple.intoto.jsonl` before verifying.
 
 `spore version` reports `v0.10.2`. Behaviour is identical to v0.10.1.
 
@@ -81,7 +424,8 @@ amd64 and Linux amd64 on the same source.
 Two gaps, named rather than implied: this release has **no SLSA provenance**
 (v0.7.0–v0.8.6 shipped `multiple.intoto.jsonl`; this build is attested only by
 its workflow run and checksums), and it carries **no `spore-peer` binaries** —
-the peer and sidecar are Rust and are not built by that workflow.
+neither the in-repo Go `cmd/spore-peer` nor the historical Rust peer/sidecar are
+built by that workflow (build `cmd/spore-peer` from source when needed).
 
 It also settles the numbering: v0.10.0 supersedes `v0.9.0` (tagged, never
 released) and `v0.5.1` (a stray tag with no assets), and is a minor bump
@@ -337,3 +681,29 @@ CGO_ENABLED=0 go build -trimpath \
   -ldflags "-s -w -X main.version=$(git describe --tags --always)" \
   -o spore ./cmd/spore/
 ```
+
+## Earlier releases (v0.8.0 and older)
+
+This file starts at v0.8.1. Every tag before that was described in its tag
+annotation — the text the modern release pipeline uses for release notes — so
+the table keeps the whole tag history in one place. Dates are the tags' own;
+v0.1.0–v0.3.0 are lightweight tags, so their row shows the subject of the commit
+they point at.
+
+| Tag | Date | Description |
+|---|---|---|
+| [v0.8.0](https://github.com/liqdmetal/spore/releases/tag/v0.8.0) | 2026-09-27 | the EVM carrier readied for the wire |
+| [v0.7.0](https://github.com/liqdmetal/spore/releases/tag/v0.7.0) | 2026-09-23 | first release shipping the full stack for every platform |
+| [v0.6.0](https://github.com/liqdmetal/spore/releases/tag/v0.6.0) | 2026-09-18 | the relay fabric (roadmap #8): F1 verbs, F2 client + drain, F3 redundancy hardening, audited in [`AUDIT-RELAYFABRIC.md`](../AUDIT-RELAYFABRIC.md) |
+| [v0.5.1](https://github.com/liqdmetal/spore/releases/tag/v0.5.1) | 2026-10-22 | stray tag: repeats v0.5.0's description and carries no assets |
+| [v0.5.0](https://github.com/liqdmetal/spore/releases/tag/v0.5.0) | 2026-10-22 | production-ready E2 store path |
+| [v0.4.0](https://github.com/liqdmetal/spore/releases/tag/v0.4.0) | 2026-09-13 | anonymous relay hop for E2 body writes; settle CLI; green suite (37 packages) |
+| [v0.3.0](https://github.com/liqdmetal/spore/releases/tag/v0.3.0) | 2026-09-05 | `docs: FULL_PICTURE — the blockchain live pager system, end to end` |
+| [v0.2.1](https://github.com/liqdmetal/spore/releases/tag/v0.2.1) | 2026-09-05 | `feat: mycelium status — connection health HUD` |
+| [v0.2.0](https://github.com/liqdmetal/spore/releases/tag/v0.2.0) | 2026-09-05 | `chore: gofmt liveevmsend driver` |
+| [v0.1.0](https://github.com/liqdmetal/spore/releases/tag/v0.1.0) | 2026-09-05 | `feat: package mycelium v0.1.0 — version flag, peer setup guide, release binary` |
+
+The ordering is version order, not date order: v0.5.0 and v0.5.1 were tagged on
+2026-10-22 onto earlier commits, after v0.6.0 had already been cut. The v0.1.0–
+v0.3.0 subjects use the project's earlier name, mycelium, which still survives
+in identifiers such as the EVM mailbox contract.

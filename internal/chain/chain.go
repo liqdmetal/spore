@@ -92,6 +92,16 @@ type Chain interface {
 	ListIncoming(ctx context.Context, minHeight uint64) ([]Incoming, error)
 }
 
+// CursorResyncer is implemented by backends whose ListIncoming can
+// report a stale client cursor (e.g. a bounded retention log that has
+// evicted frames at or below the cursor). ResyncCursor reports the
+// cursor to resume from when err is one of the backend's eviction
+// errors; Watch uses it to resync from the oldest retained frame
+// instead of silently skipping the evicted range forever.
+type CursorResyncer interface {
+	ResyncCursor(err error) (uint64, bool)
+}
+
 // WatchOpts controls the receive poller.
 type WatchOpts struct {
 	MinHeight uint64
@@ -138,6 +148,21 @@ func Watch(ctx context.Context, c Chain, opts WatchOpts) (<-chan Incoming, <-cha
 			if err != nil {
 				if ctx.Err() != nil {
 					return
+				}
+				if resyncer, ok := c.(CursorResyncer); ok {
+					if next, ok := resyncer.ResyncCursor(err); ok {
+						// Stale cursor: frames below next are gone
+						// (never delivered, never will be). Surface
+						// the eviction once, then resume from the
+						// oldest retained frame instead of
+						// spinning on the dead cursor.
+						select {
+						case errc <- err:
+						default:
+						}
+						cursor = next
+						continue
+					}
 				}
 				select {
 				case errc <- err:

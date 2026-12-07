@@ -16,15 +16,19 @@ var ErrSessionExists = errors.New("ratchetwire: session already exists")
 // SessionTable serializes endpoint-local ratchet transitions. It is never
 // serialized into a mailbox, chain payload, or shared body store.
 type SessionTable struct {
-	mu       sync.Mutex
-	sessions map[[8]byte]*ratchet.Session
-	seenInit map[[8]byte][32]byte
+	mu         sync.Mutex
+	sessions   map[[8]byte]*ratchet.Session
+	seenInit   map[[8]byte][32]byte
+	replyPad   map[[8]byte]bool
+	advertised map[[8]byte]bool
 }
 
 func NewSessionTable() *SessionTable {
 	return &SessionTable{
-		sessions: make(map[[8]byte]*ratchet.Session),
-		seenInit: make(map[[8]byte][32]byte),
+		sessions:   make(map[[8]byte]*ratchet.Session),
+		seenInit:   make(map[[8]byte][32]byte),
+		replyPad:   make(map[[8]byte]bool),
+		advertised: make(map[[8]byte]bool),
 	}
 }
 
@@ -53,6 +57,56 @@ func (t *SessionTable) withSession(id [8]byte, fn func(*ratchet.Session) error) 
 		return err
 	}
 	return nil
+}
+
+// hasReplyPad reports whether the peer for this session advertised reply
+// padding. The flag lives with the session, so Erase removes it too.
+func (t *SessionTable) hasReplyPad(id [8]byte) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.replyPad[id]
+}
+
+// hasAdvertised reports whether this endpoint already sent its capability
+// message on the session. It is what keeps one advertisement per session, so a
+// restart cannot re-advertise and a sender cannot pad before advertising.
+func (t *SessionTable) hasAdvertised(id [8]byte) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.advertised[id]
+}
+
+// hasAdvertisedLocked is hasAdvertised for a caller already holding the table lock.
+func (t *SessionTable) hasAdvertisedLocked(id [8]byte) bool {
+	return t.advertised[id]
+}
+
+// setAdvertised records that this endpoint advertised reply padding on the
+// session.
+func (t *SessionTable) setAdvertised(id [8]byte) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.setAdvertisedLocked(id)
+}
+
+// setAdvertisedLocked marks the session advertised for a caller already holding
+// the table lock. Marking and sending must happen under that lock, or two
+// callers can both decide to advertise.
+func (t *SessionTable) setAdvertisedLocked(id [8]byte) {
+	if t.advertised == nil {
+		t.advertised = make(map[[8]byte]bool)
+	}
+	t.advertised[id] = true
+}
+
+// setReplyPad records that the peer for this session advertised reply padding.
+func (t *SessionTable) setReplyPad(id [8]byte) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.replyPad == nil {
+		t.replyPad = make(map[[8]byte]bool)
+	}
+	t.replyPad[id] = true
 }
 
 func (t *SessionTable) Get(id [8]byte) *ratchet.Session {
@@ -105,6 +159,8 @@ func (t *SessionTable) Erase(id [8]byte) bool {
 		s.Erase()
 		delete(t.sessions, id)
 		delete(t.seenInit, id)
+		delete(t.replyPad, id)
+		delete(t.advertised, id)
 	}
 	return ok
 }

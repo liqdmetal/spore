@@ -89,7 +89,12 @@ const boolCensusPinnedTrueDefaults = 3
 // "TLS terminates in front of this process" deployment. The flag is that way
 // through, and its own help text calls itself destructive to confidentiality so
 // an operator meets the cost at the moment they are asked.
-const boolCensusPinnedSites = 59
+// MEASURED 2026-12-06 on the origin/main merge: 60, up from 59 by ONE,
+// `-exit-code` on `continuity status`. It defaults to FALSE, so the default-on
+// population is untouched. It exists so a scheduler can branch on DUE SOON /
+// RELEASABLE without parsing human text; the census matched it the moment the
+// surface landed, which is the guard working as intended.
+const boolCensusPinnedSites = 60
 
 // justifiedTrueDefaults names every bool that is ON unless the user says
 // otherwise, with the reason its ON state is the safe one.

@@ -11,7 +11,8 @@
 # disagree with them: release-designs-check (integrity), release-tag-message
 # (the tag body), release-placeholders (markers that must not ship), the
 # registry's own state, and release-day-rehearsal --check (do both frozen
-# passes still land, in order).
+# passes still land, in order, and does the text they install resolve in the
+# tree they produce).
 #
 #   bash scripts/release-readiness.sh          # report; exit 1 while blocked
 #   bash scripts/release-readiness.sh --quiet  # exit status only
@@ -58,7 +59,8 @@ block() {
 }
 
 for tool in scripts/release-designs-check.sh scripts/release-tag-message.sh \
-  scripts/release-placeholders.sh scripts/release-day-rehearsal.sh; do
+  scripts/release-placeholders.sh scripts/release-day-rehearsal.sh \
+  scripts/release-version-check.sh; do
   [ -f "$tool" ] || {
     echo "release-readiness: $tool is missing — cannot check" >&2
     exit 2
@@ -111,19 +113,52 @@ case "$reg_line" in
   *) ok "the mailbox registry carries an entry" ;;
 esac
 
-# 6. both frozen passes still land, in the order release day applies them
-if bash scripts/release-day-rehearsal.sh --check >/dev/null 2>&1; then
-  ok "both frozen passes still apply to HEAD, flip before fees"
+# 6. both frozen passes still land, in the order release day applies them, and
+#    the text they install resolves in the tree they produce. One run answers
+#    both questions — the rehearsal applies the passes to the frozen base, then
+#    resolves the notes, the tag body and the patch additions against that
+#    result — and its citation answer is reported here rather than left inside
+#    the rehearsal's own output, because "the patches apply" and "the text they
+#    ship names things that exist there" are different reasons to be blocked.
+rehearsal_log=$(bash scripts/release-day-rehearsal.sh --check 2>&1)
+rehearsal_rc=$?
+cite_n=$(printf '%s\n' "$rehearsal_log" |
+  sed -n 's/^ *docs-cites-check: clean — \([0-9][0-9]*\) citation(s) resolve.*/\1/p' | head -1)
+if [ "$rehearsal_rc" -ne 0 ]; then
+  if printf '%s\n' "$rehearsal_log" | grep -q 'the release text names something the flipped tree does not have'; then
+    block "the text that ships names something the flipped tree does not have" \
+      "bash scripts/release-day-rehearsal.sh --check"
+  else
+    block "a frozen pass no longer applies (the docs moved under it)" \
+      "bash scripts/release-day-rehearsal.sh --check"
+  fi
+elif [ -n "${cite_n:-}" ]; then
+  ok "passes apply in order, and the text that ships resolves in the flipped tree ($cite_n citation(s))"
 else
-  block "a frozen pass no longer applies (the docs moved under it)" \
+  # Green passes with no citation line means the step vanished, not that it
+  # passed: report that as a blocker rather than as a quieter yes.
+  block "the rehearsal ran but reported no citation result — the step is missing" \
     "bash scripts/release-day-rehearsal.sh --check"
 fi
 
-# 7. the tag is still free to cut
+# 7. the tag is still free to cut. v0.9.0 is not: it was cut on 2026-10-16,
+#    pushed, and documented as superseded by v0.10.0 (docs/RELEASES.md says it
+#    was tagged and never released). "A local tag already exists" made that
+#    sound like a stray artifact to delete; the name is simply gone, and
+#    deleting the local ref would only re-appear on the next tag fetch.
 if [ -z "$(git tag -l 'v0.9.0' 2>/dev/null)" ]; then
-  ok "no local v0.9.0 tag yet"
+  ok "no local v0.9.0 tag"
 else
-  block "a local v0.9.0 tag already exists"
+  block "v0.9.0 is already tagged (2026-10-16, pushed) and superseded by v0.10.0 — this set cannot be cut again" \
+    "git for-each-ref refs/tags/v0.9.0; grep -n 'v0.9.0' docs/RELEASES.md"
+fi
+
+# 8. one version, everywhere it is pinned
+if bash scripts/release-version-check.sh --quiet >/dev/null 2>&1; then
+  ok "RELEASES.md, README.md and ONBOARDING.md name the same release version"
+else
+  block "the release version disagrees across RELEASES.md, README.md and ONBOARDING.md" \
+    "bash scripts/release-version-check.sh"
 fi
 
 # informational: a local comparison only, so it never blocks

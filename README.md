@@ -1,7 +1,7 @@
 # Spore — m³ · Multi-chain Private Messenger
 
 **In one line:** an E2E-encrypted, **forward-private, compostable** messenger
-that rides any of seven chains — you talk wallet-to-wallet, money and message
+that rides any of eight chains — you talk wallet-to-wallet, money and message
 in the same atomic transaction, and everything rots on your schedule. No
 central server. No VC. No token.
 
@@ -9,8 +9,14 @@ central server. No VC. No token.
 Two commands: `spore init` then `spore msg send-e2 …`. (`spore demo` runs with
 no chain and no wallet if you just want to see it work.)
 
-**Install (checksum-verified, `spore` + `spore-peer`, all of
-linux/macOS/Windows, amd64 + arm64):**
+**Install (checksum-verified `spore`; optional `spore-peer` when the selected
+release provides a matching asset):**
+
+The current Go release workflow targets linux/macOS/Windows, amd64 + arm64,
+for `spore` only. The installers skip a missing peer asset with a notice.
+`cmd/spore-peer` in this repo is a Go E2 direct-body server; it is distinct
+from the historical Rust transport and is not built by this workflow.
+The shared executable name does not establish protocol compatibility.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/liqdmetal/spore/main/scripts/install.sh | sh   # linux/macOS/WSL
@@ -20,22 +26,29 @@ irm https://raw.githubusercontent.com/liqdmetal/spore/main/scripts/install.ps1 |
 ```
 
 Then `spore demo` — the full send → receive → burn lifecycle, no wallet, no
-setup. Releases also carry SLSA keyless provenance
-(`multiple.intoto.jsonl`) verifiable with
+setup. Tag-push release runs are configured to attach SLSA keyless provenance;
+manual workflow-dispatch runs skip it. Check the selected release for
+`multiple.intoto.jsonl`, verifiable with
 [slsa-verifier](https://github.com/slsa-framework/slsa-verifier).
 
 ## Releases
 
 | Version | Date | Highlights |
 |---|---|---|
+| **[v0.13.0](https://github.com/liqdmetal/spore/releases/tag/v0.13.0)** | 2026-11-10 | **Continuity check-ins over the thread**: an owner's signed check-in envelope can ride an existing E2 session (`spore msg checkin`), and a holder's vault copy adopts it on arrival with `recv-e2 -continuity-vault` — same vault and owner key, forward-only sequence, verified chain, atomic and idempotent, with a foreign or tampered envelope refused and the file left byte-identical. `continuity merge` brings a stale copy current by hand, and `continuity watch -checkins` adopts before judging a deadline, so a proof that arrives while a release is being prepared is not ignored. Also the Monero buyer walkthrough (`docs/PAY_IN_XMR.md`) and the provenance gate whose verification v0.12.0 described. No wire-format change. Full history: docs/RELEASES.md |
+| [v0.12.0](https://github.com/liqdmetal/spore/releases/tag/v0.12.0) | 2026-11-09 | **A Tor probe you can run yourself**: `spore doctor -tor` dials every carrier through a SOCKS5 proxy and prints the payload each one returned — `chainId 0x2105`, `getHealth ok`, a real Tron block, an Esplora tip, Cosmos `node_info`, a TON masterchain seqno, the relay page — with each carrier's documented endpoint tried first and a named public mirror behind it, so a blocked official edge reads as a fallback instead of a dead carrier. Also the gate that stops a version bump half-landing. No wire-format change. Full history: docs/RELEASES.md |
+| [v0.11.1](https://github.com/liqdmetal/spore/releases/tag/v0.11.1) | 2026-11-09 | **An amnesic-client release**: `docs/ONBOARDING.md` gains a Tails/Whonix section — no-root install, the `SPORE_HOME` choice between amnesia and Persistent Storage, a hosted-mailbox recipe, an onion-service recipe for `spore serve`, and a carrier-by-carrier Tor table filled from measurements (Base, Solana, TronGrid, Blockstream Esplora, toncenter, Cosmos and Nostr all answered through a real Tor circuit; bodies checked, not status codes). Also pins the v0.9.0 release rehearsal to the patch base, so doc edits stop reading as broken freezes. No product code change: binaries behave as v0.11.0. Full history: docs/RELEASES.md |
+| [v0.11.0](https://github.com/liqdmetal/spore/releases/tag/v0.11.0) | 2026-11-09 | **Monero settles end to end** (`2.5xmr` billable, one fresh subaddress per order, Digest-authenticated wallet polling, `bill reconcile` plus a startup drift check, proven with a real payment on the live wallet), and **a job becomes a signed receipt** (`spore sign receipt create|sign|verify|spend|export|tally`, role statements enforced, optional chain-proof block). Also the orphan-body sweep, serialized `Put`/`Reap`, a TRON memo carrier for E2 pointers, and gates that can no longer skip or hang. No wire-format change. Full history: docs/RELEASES.md |
+| [v0.10.2](https://github.com/liqdmetal/spore/releases/tag/v0.10.2) | 2026-10-25 | First pipeline-built release: all six Go targets built on GitHub Actions with `.sha256` + `SHA256SUMS` per asset, SLSA keyless provenance attached on tag pushes, release notes from the tag annotation. Ships `cmd/spore` only — no `spore-peer` asset (the E2 direct-body server `cmd/spore-peer` is in-repo Go, built from source when needed). Full history: docs/RELEASES.md |
 | **[v0.8.0](https://github.com/liqdmetal/spore/releases/tag/v0.8.0)** | 2026-09-27 | The **EVM carrier readied for the wire**: local EIP-155 signing, the loopback `spore evm-proxy` in front of read-only public RPCs, the per-chain `evm_mailbox` config seam, and a durable settlement notice outbox pinned by crash-window tests — plus the relay work-order prepare/identity boundary, DEL-escaping canonical JSON, and a reaper-watchdog staleness fix. Pointing the carrier at a real chain moves to v0.9.0. |
 | **[v0.7.0](https://github.com/liqdmetal/spore/releases/tag/v0.7.0)** | 2026-09-23 | First release shipping the **full stack**: `spore` (Go) for all six targets (linux/macOS/Windows × amd64/arm64) plus the Rust `spore-peer` transport for five of them, per-asset `.sha256` checksums, and SLSA keyless provenance for every binary. Installers verify before they swap anything into place. |
 
-Pin the install with `SPORE_RELEASE=v0.8.0`, and verify a downloaded binary
-the way CI does with `slsa-verifier … --source-tag v0.8.0` — full recipe in
+Pin the install with `SPORE_RELEASE=v0.13.0`, and verify a downloaded binary
+the way CI does with `slsa-verifier … --source-tag v0.13.0` — full recipe in
 [`docs/ONBOARDING.md`](docs/ONBOARDING.md#get-the-binary). One honest
-caveat: `spore-peer` for Windows arm64 is not shipped yet (the Rust
-cross-linker for that target isn't trustworthy); Go `spore` for arm64 is.
+historical caveat for the Rust peer packages described above: Windows arm64
+was excluded. This does not describe the in-repo Go E2 peer or establish the
+asset inventory of a newer release; check that release before installing.
 
 ---
 
@@ -103,7 +116,8 @@ transaction — so Spore never pretends to. What it guarantees:
 | **Bitcoin** | `internal/bitcoin` | `OP_RETURN` (≤80B) | body-only (chain immutable) | carrier impl, signer-injected |
 | **Cosmos SDK** | `internal/cosmos` | configurable memo field | chain-specific | configurable seam |
 | **TON** | `internal/ton` | configurable comment | no universal burn | configurable seam |
-| Monero (XMR) | `internal/xmr` | 8-byte payment id | off-chain rendezvous | mock-verified; **too small for E2 pointer — refused, not downgraded** |
+| **Tron** | `internal/tron` | transfer memo (tx `data` field), V1 74 B / V2 106 B | body TTL; a transfer is immutable, so no burn is claimed | cheap-tier memo carrier |
+| Monero (XMR) | `internal/xmr` | 8-byte payment id — **money, not a pointer carrier** | off-chain rendezvous | **payment asset: a real payment settled through `bill watch`** (MONERO_SETTLEMENT §8); the E2 pointer is refused, not downgraded |
 
 Full carrier matrix, invariants, and deployment order:
 [`docs/CARRIER_MATRIX.md`](docs/CARRIER_MATRIX.md).
@@ -157,11 +171,12 @@ spore demo                     # see it work — no chain, no wallet
 
 # Forward-private E2 (the real messenger):
 spore msg send-e2   -to ADDR (-bundle F | -bundle-url URL) -pinned-sig HEX [-ringsize 8|16] [-amount 5.5dero] [-msg-file F|-]
-spore msg recv-e2   [-auto-ack] [-maildb F] [-out-dir D] [-ntfy URL]
+spore msg recv-e2   [-auto-ack] [-maildb F] [-out-dir D] [-continuity-vault F] [-ntfy URL]
 spore msg reply-e2  -to ADDR -session HEX      # continue a thread
 spore msg forward-e2 -to ADDR -file F …        # new session, same body
 spore msg sessions                             # list thread/session ids
 spore msg invoice|pay -session HEX -amount N   # in-thread settlement
+spore msg checkin -to ADDR -session HEX -checkins F  # continuity check-ins, adopted by recv-e2 -continuity-vault
 spore msg compose | flush                      # offline send queue (HMAC-sealed)
 spore msg mail add|list|block|threads|search|purge   # local contacts + search
 
@@ -183,12 +198,13 @@ spore panic [-home ~/.spore] [-confirm]   # verifiable local wipe of keys/state/
 
 # Explicit continuity vault (no automatic fund movement):
 spore continuity create -owner-key FILE -recipient-pub HEX[,HEX,...] -file PAYLOAD -out VAULT
-spore continuity check-in -vault VAULT -owner-key FILE
-spore continuity status -vault VAULT [-at UNIX]
+spore continuity check-in -vault VAULT -owner-key FILE [-emit ENVELOPE]
+spore continuity merge -vault VAULT -checkins ENVELOPE [-out VAULT]
+spore continuity status -vault VAULT [-at UNIX] [-warn 6h] [-exit-code]
 spore continuity release -vault VAULT -recipient-key FILE -out PAYLOAD [-at UNIX]
 spore continuity verify -vault VAULT
 spore continuity watch-init -vault VAULT -observer-key KEY -out WATCH_STATE
-spore continuity watch -vault VAULT -observer-key KEY -state WATCH_STATE -notice NOTICE -outbox OUTBOX -webhook URL [-at UNIX] [-flush]
+spore continuity watch -vault VAULT -observer-key KEY -state WATCH_STATE -notice NOTICE -outbox OUTBOX -webhook URL [-at UNIX] [-flush] [-checkins ENVELOPE[,ENVELOPE]]
 spore continuity recovery-create -vault VAULT [-policy POLICY] [-quorum QUORUM] [-anchor ANCHOR] [-receipt RECEIPT] [-watch WATCH_STATE] [-notice NOTICE] -out BUNDLE
 spore continuity recovery-verify -bundle BUNDLE
 spore continuity recovery-restore -bundle BUNDLE -dir EMPTY_DIR
@@ -360,6 +376,33 @@ one-shot onboarding, panic wipe, multi-device state sync via `e2-device`, server
 interop tests), and direct E2 body fetch via `disk://` + `spore-peer serve`.
 Next: tokenized search, in-chat settlement (escrow/swap), and real-chain EVM
 deployment.
+
+## Docs
+
+Every document, by topic: [`docs/INDEX.md`](docs/INDEX.md). The short list:
+
+- **Start here** — [`docs/ONBOARDING.md`](docs/ONBOARDING.md) (zero to first
+  message), [`docs/FRIENDS.md`](docs/FRIENDS.md) (one conversation in five
+  minutes), [`docs/USER_GUIDE.md`](docs/USER_GUIDE.md) (the DERO path in depth).
+- **Running it** — [`docs/HOME_NODE.md`](docs/HOME_NODE.md),
+  [`docs/MODEL_B_SERVICE.md`](docs/MODEL_B_SERVICE.md),
+  [`docs/NOTIFICATIONS.md`](docs/NOTIFICATIONS.md),
+  [`docs/NTFY_BETA.md`](docs/NTFY_BETA.md).
+- **Continuity and money** — [`docs/CONTINUITY.md`](docs/CONTINUITY.md),
+  [`docs/MONERO_SETTLEMENT.md`](docs/MONERO_SETTLEMENT.md),
+  [`docs/PAY_IN_XMR.md`](docs/PAY_IN_XMR.md),
+  [`docs/JOB_RECEIPT_V1.md`](docs/JOB_RECEIPT_V1.md).
+- **Protocol** — [`docs/WIRE_SPEC.md`](docs/WIRE_SPEC.md),
+  [`docs/RATCHET.md`](docs/RATCHET.md),
+  [`docs/MESSAGE_DATAFLOW.md`](docs/MESSAGE_DATAFLOW.md),
+  [`docs/SENDER_AUTH.md`](docs/SENDER_AUTH.md),
+  [`docs/MULTIDEVICE.md`](docs/MULTIDEVICE.md).
+- **Working with others** — [`docs/PRIVATE_HANDOFF.md`](docs/PRIVATE_HANDOFF.md),
+  [`docs/DAO_REVIEW.md`](docs/DAO_REVIEW.md),
+  [`docs/APPROVAL_RUNBOOK.md`](docs/APPROVAL_RUNBOOK.md),
+  [`docs/HOOKED_INTEGRATION.md`](docs/HOOKED_INTEGRATION.md).
+- **Why and what for** — [`VISION.md`](VISION.md), [`ROADMAP.md`](ROADMAP.md),
+  [`docs/USE_CASES.md`](docs/USE_CASES.md), [`docs/BUSINESS.md`](docs/BUSINESS.md).
 
 ## License
 

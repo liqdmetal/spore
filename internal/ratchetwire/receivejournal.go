@@ -328,11 +328,21 @@ func (e *DurableEndpoint) ReceiveNextJournaled(p Pointer, now time.Time, selectP
 		return nil, err
 	}
 	defer copySession.Erase()
-	plain, err := copySession.DecryptWithDeadline(frame.Message, frame.DeadlineTime())
+	framed, err := copySession.DecryptWithDeadline(frame.Message, frame.DeadlineTime())
+	if err != nil {
+		return nil, err
+	}
+	plain, err := e.receivePlain(frame.SessionID, framed)
 	if err != nil {
 		return nil, err
 	}
 	next, err := copySession.Export()
+	if err != nil {
+		return nil, err
+	}
+	defer clear(next)
+	// Persist a capability recognised on this receive with the ratchet state.
+	next, err = withReplyPadCaps(next, e.Sessions.hasReplyPad(frame.SessionID), e.Sessions.hasAdvertised(frame.SessionID))
 	if err != nil {
 		return nil, err
 	}

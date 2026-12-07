@@ -116,18 +116,25 @@ done
 # rehearsal must see the same bytes CI sees, whatever core.autocrlf says.
 gitx() { git -c core.autocrlf=false -c core.eol=lf "$@"; }
 
-# The flip already being in this tree is the release-day state, not a failure:
-# there is nothing left to rehearse.
-if gitx apply --reverse --check "$PATCH_FLIP" >/dev/null 2>&1; then
-  echo "release-day-rehearsal: the flip is already applied to this tree — nothing to rehearse"
-  exit 0
-fi
+# ---- the frozen base -------------------------------------------------------
+# These patches rehearse the v0.9.0 release day and are frozen against the tree
+# they were written for. Applying them to a moving HEAD turned every later docs
+# commit into a false failure, and the cure each time was to re-derive the
+# patch -- the opposite of a freeze. It also held the shipped docs hostage: the
+# hunks only matched while README and ONBOARDING kept calling the Base EVM
+# deployment "pending", long after LIVE_NODES recorded it. Pin the base: the
+# patches and the tree they patch now move together, or not at all.
+BASE_REF=${SPORE_RELEASE_REHEARSAL_BASE:-cb1e74c}
+base_full=$(git rev-parse --verify "$BASE_REF^{commit}" 2>/dev/null) || {
+  echo "release-day-rehearsal: frozen base $BASE_REF is not in this clone -- fetch it, or set SPORE_RELEASE_REHEARSAL_BASE" >&2
+  exit 2
+}
+base_sha=$(git rev-parse --short "$base_full")
 
-sha=$(git rev-parse --short HEAD 2>/dev/null || echo '?')
 echo "== release-day rehearsal: v0.9.0 flip + fees, applied to a throwaway tree =="
 echo "pass 1: $PATCH_FLIP"
 echo "pass 2: $PATCH_FEE"
-echo "tree:   HEAD $sha (committed state; the working tree is not used)"
+echo "tree:   frozen base $base_sha (not HEAD; the working tree is not used)"
 
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/spore-release-rehearsal.XXXXXX")
 # Cleanup must never decide the verdict. The status captured on entry is what the
@@ -158,19 +165,25 @@ trap 'exit 130' INT TERM
 
 work="$tmp/tree"
 mkdir -p "$work"
-gitx archive HEAD | tar -x -C "$work"
+gitx archive "$base_full" | tar -x -C "$work"
 # The scratch is its own repository so that `git apply` cannot walk up out of
 # it into the real checkout and patch the wrong tree.
 git init -q "$work"
+# The machinery is not what is being rehearsed -- the docs are. Use the invoking
+# checkout's scripts, so a rehearsal never fails because the frozen base predates
+# a fix to the tooling itself (the older tag rehearsal commits a throwaway
+# repository with a plain message, which the current commit-msg hook rejects).
+mkdir -p "$work/scripts"
+cp "$top"/scripts/*.sh "$work/scripts/" 2>/dev/null || true
 
 cd "$work"
 
 echo
-echo "-- pass 1: the flip still applies to HEAD"
+echo "-- pass 1: the flip still applies to its frozen base"
 if ! gitx apply --check "$top/$PATCH_FLIP" 2>"$tmp/apply.log"; then
-  echo "REHEARSAL FAILED: the frozen flip no longer applies to HEAD." >&2
-  echo "The docs moved under it. Re-derive release-designs/v0.9.0-doc-flips.patch" >&2
-  echo "from the current tree (see the provenance header) and re-run." >&2
+  echo "REHEARSAL FAILED: the frozen flip no longer applies to its frozen base $base_sha." >&2
+  echo "The base was rewritten, or the patch file was edited. Re-derive it against $base_sha" >&2
+  echo "(see the provenance header) and re-run." >&2
   sed 's/^/  /' "$tmp/apply.log" >&2
   exit 1
 fi
@@ -181,7 +194,7 @@ if ((FLIP_ONLY == 0)); then
   echo
   echo "-- pass 2: the fee notes still apply on top of the flip"
   # The fee patch's base IS the flipped tree, so this also asserts the pass
-  # order: against unflipped HEAD it does not apply at all.
+  # order: against the unflipped base it does not apply at all.
   if ! gitx apply --check "$top/$PATCH_FEE" 2>"$tmp/apply2.log"; then
     echo "REHEARSAL FAILED: the fee-notes patch does not apply on top of the flip." >&2
     echo "Either the flip moved a line the fee patches anchor on, or the fee patch" >&2
@@ -236,9 +249,74 @@ if ! grep -q 'recipe ok' "$tmp/fill.log"; then
 fi
 sed 's/^/  /' "$tmp/fill.log"
 
+# ---- the flipped tree's own docs ------------------------------------------
+# The citation gate below reads the text that ships; the applied tree's docs are
+# not its corpus, so a base doc naming a workflow that exists nowhere would
+# travel with the flip unseen. Check that class directly, in the tree the flip
+# produced: every .github/workflows/*.yml a shipped doc names must be there.
+check_workflow_claims() { # TREE -> 0 clean, 1 a doc names a workflow the tree lacks
+  local tree=$1 f ref wf bad=0
+  for f in "$tree"/docs/*.md "$tree"/README.md "$tree"/design.md \
+    "$tree"/solana-program/README.md; do
+    [ -f "$f" ] || continue
+    while IFS= read -r ref; do
+      wf=${ref##*/}
+      if [ ! -e "$tree/.github/workflows/$wf" ]; then
+        echo "  ${f#"$tree"/}: claims $ref, which does not exist in the flipped tree" >&2
+        bad=1
+      fi
+    done < <(grep -ohE '\.github/workflows/[A-Za-z0-9._-]+\.yml' "$f" 2>/dev/null || true)
+  done
+  return "$bad"
+}
+
+# Rehearse the check before trusting it: a tree whose doc names a missing
+# workflow must be red, and the same tree with the file present must be green.
+fixture="$tmp/workflow-claims"
+mkdir -p "$fixture/docs" "$fixture/.github/workflows"
+printf 'See `.github/workflows/retired-watch.yml` for the heartbeats.\n' >"$fixture/docs/sample.md"
+if check_workflow_claims "$fixture" >/dev/null 2>&1; then
+  echo "REHEARSAL FAILED: the workflow-claim check passed a doc naming a workflow that is gone." >&2
+  exit 1
+fi
+: >"$fixture/.github/workflows/retired-watch.yml"
+if ! check_workflow_claims "$fixture" >/dev/null 2>&1; then
+  echo "REHEARSAL FAILED: the workflow-claim check rejected a tree that carries the workflow it names." >&2
+  exit 1
+fi
+
+echo
+echo "-- workflow claims: the flipped tree's docs name no workflow it does not carry"
+if ! check_workflow_claims "$work"; then
+  echo "REHEARSAL FAILED: a doc in the flipped tree still claims a workflow that exists nowhere." >&2
+  echo "The flip must drain that claim (APPROVAL_RUNBOOK's drill-history bullet was one)," >&2
+  echo "or the tag ships instructions for a job nobody can run." >&2
+  exit 1
+fi
+echo "   ok — rehearsed red on a missing workflow, green when the file is there"
+
+# ---- the flipped tree ------------------------------------------------------
+# The pre-push gate resolves the release text against HEAD. Release day publishes
+# it from the tree the two passes produce, and that tree is the frozen base: it
+# predates this repository's docs, so a whole-corpus run there would be red for
+# drift the flip never touches. What it can answer — and what nothing else asks —
+# is whether the notes, the tag body and the lines these patches install still
+# name things that exist in the tree they are installed into.
+echo
+echo "-- citation gate: the text that ships, resolved in the FLIPPED tree"
+if ! bash "$top/scripts/docs-cites-check.sh" --code-root "$work" --docs-root "$top" \
+  --allow "$top/scripts/docs-cites-allow.txt" --release-only >"$tmp/cites.log" 2>&1; then
+  echo "REHEARSAL FAILED: the release text names something the flipped tree does not have." >&2
+  echo "Either a patch installs prose about a file the base never carried, or the notes" >&2
+  echo "and the tag body drifted ahead of the tree they are released with." >&2
+  sed 's/^/  /' "$tmp/cites.log" >&2
+  exit 1
+fi
+grep -E 'citation\(s\) resolve' "$tmp/cites.log" | sed 's/^/   /'
+
 if ((CHECK_ONLY)); then
   echo
-  echo "RELEASE-DAY REHEARSAL GREEN (check only) — both passes apply, in order, to HEAD $sha,"
+  echo "RELEASE-DAY REHEARSAL GREEN (check only) — both passes apply, in order, to HEAD $base_sha,"
   echo "and the fill recipe still resolves every marker they introduce"
   exit 0
 fi
@@ -397,7 +475,7 @@ grep -E '^--- FAIL: Test' "$tmp/gate-sabotaged.log" | sed 's/^/   /'
 
 echo
 if ((FLIP_ONLY)); then
-  echo "RELEASE-DAY REHEARSAL GREEN — the flip applies to HEAD $sha and the receipt gate both passes it and rejects a doc-only flip (fee pass not rehearsed)"
+  echo "RELEASE-DAY REHEARSAL GREEN — the flip applies to HEAD $base_sha and the receipt gate both passes it and rejects a doc-only flip (fee pass not rehearsed)"
 else
-  echo "RELEASE-DAY REHEARSAL GREEN — flip + fees apply in order to HEAD $sha and the receipt gate both passes them and rejects a doc-only flip"
+  echo "RELEASE-DAY REHEARSAL GREEN — flip + fees apply in order to HEAD $base_sha and the receipt gate both passes them and rejects a doc-only flip"
 fi

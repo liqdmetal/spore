@@ -14,9 +14,11 @@ import (
 	"github.com/liqdmetal/spore/internal/cosmos"
 	"github.com/liqdmetal/spore/internal/dero"
 	"github.com/liqdmetal/spore/internal/evm"
+	"github.com/liqdmetal/spore/internal/lora"
 	"github.com/liqdmetal/spore/internal/nostr"
 	solanaBackend "github.com/liqdmetal/spore/internal/solana"
 	"github.com/liqdmetal/spore/internal/ton"
+	"github.com/liqdmetal/spore/internal/tron"
 	"github.com/liqdmetal/spore/internal/xmr"
 )
 
@@ -53,6 +55,7 @@ type ChainConfig struct {
 	Signer                         bitcoin.SignerBroadcaster
 	Relay                          nostr.Relay
 	Sender                         ton.Sender
+	TronSender                     tron.Sender
 	ChainID                        string
 }
 
@@ -106,6 +109,20 @@ func Build(ctx context.Context, cfg ChainConfig) (chain.Chain, error) {
 	case "ton":
 		b := ton.New(ton.Config{Address: cfg.Address, Network: cfg.Network, BaseURL: cfg.BaseURL, PostPath: cfg.PostPath, ListPath: cfg.ListPath, HeightPath: cfg.HeightPath, Sender: cfg.Sender, DeliveryGuaranteed: cfg.DeliveryGuaranteed})
 		return b, nil
+	case "tron":
+		b := tron.New(tron.Config{Address: cfg.Address, Network: cfg.Network, BaseURL: cfg.BaseURL, PostPath: cfg.PostPath, ListPath: cfg.ListPath, HeightPath: cfg.HeightPath, Sender: cfg.TronSender, DeliveryGuaranteed: cfg.DeliveryGuaranteed})
+		return b, nil
+	case "lora":
+		// Pager-tier carrier behind a local modem bridge (SX126x-class
+		// hardware serving /send|recv|status). The bridge URL comes from
+		// -base-url (e2 path) or falls back to -rpc (status/doctor probe
+		// path); Network is the LoRa regional plan (EU868|US915|AU868)
+		// — see internal/lora for the refusal rules (V1-only, plan floor).
+		bridge := cfg.BaseURL
+		if bridge == "" {
+			bridge = cfg.RPC
+		}
+		return lora.New(lora.Config{Address: cfg.Address, Region: cfg.Network, BaseURL: bridge, DeliveryGuaranteed: cfg.DeliveryGuaranteed}), nil
 	case "solana":
 		if cfg.KeyFile == "" {
 			return nil, fmt.Errorf("solana backend needs -keyfile (solana signer keypair JSON)")
@@ -124,11 +141,11 @@ func Build(ctx context.Context, cfg ChainConfig) (chain.Chain, error) {
 		}
 		return solanaBackend.NewBackend(cfg.RPC, prog, signer), nil
 	default:
-		return nil, fmt.Errorf("unknown chain type %q (want dero|evm|xmr|solana)", cfg.Type)
+		return nil, fmt.Errorf("unknown chain type %q (want dero|evm|xmr|solana|nostr|bitcoin|cosmos|ton|tron|lora)", cfg.Type)
 	}
 }
 
 // Supported lists the backend type names.
 func Supported() []string {
-	return []string{"dero", "evm", "xmr", "solana", "nostr", "bitcoin", "cosmos", "ton"}
+	return []string{"dero", "evm", "xmr", "solana", "nostr", "bitcoin", "cosmos", "ton", "tron", "lora"}
 }

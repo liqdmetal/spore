@@ -139,6 +139,38 @@ func (s *HTTPStore) Get(cid [32]byte) ([]byte, error) {
 	case http.StatusGone:
 		return nil, ErrExpired
 	default:
+		// A 500 IS NOT AUTOMATICALLY A SERVER FAULT, and this client could not
+		// tell the difference.
+		//
+		// The server answers 500 both for "the body I hold does not hash to the
+		// address you asked for" and for "my disk is failing", and this branch
+		// collapsed both into `store: get 500 Internal Server Error: 500
+		// Internal Server Error` -- a message that names the status twice and
+		// the cause never. The caller was told to distrust the SERVER when the
+		// actionable fact was that the SUBSTRATE served corrupt bytes.
+		//
+		// MEASURED 2026-12-06 on DESKTOP-V52NF2O through the real Server over a
+		// real DiskStore with the body file corrupted at that address:
+		//
+		//   resp.StatusCode              -> 500
+		//   errors.Is(err, ErrBodyMismatch) -> false
+		//   errors.Is(err, ErrNotFound)     -> false
+		//   errors.Is(err, ErrExpired)      -> false
+		//
+		// The bytes were correctly REFUSED (T6 holds on this leg either way);
+		// only the CLASSIFICATION was lost. Those remedies are opposite -- a
+		// corrupt substrate says replace or distrust the store, a server fault
+		// says retry it -- so the cause has to survive the boundary.
+		//
+		// The server states it in `X-Spore-Cause`, which is the machine-readable
+		// half of a refusal the client already receives: nothing new is
+		// disclosed, it is the same cause the 500 body has always spelled out.
+		// An UNKNOWN or ABSENT cause keeps the generic error and is NEVER
+		// mapped to a sentinel -- a header a caller could set by guessing would
+		// let a hostile server choose the client's remedy.
+		if cause := resp.Header.Get(CauseHeader); cause == CauseBodyMismatch {
+			return nil, fmt.Errorf("store: get %s: %w", resp.Status, ErrBodyMismatch)
+		}
 		return nil, fmt.Errorf("store: get %s: %s", resp.Status, resp.Status)
 	}
 }

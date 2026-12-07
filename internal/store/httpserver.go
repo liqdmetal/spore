@@ -218,13 +218,48 @@ func (s *Server) Handler() http.Handler {
 			w.WriteHeader(http.StatusOK)
 		case http.MethodGet:
 			body, err := s.store.Get(cid)
-			switch err {
-			case nil:
+			// A STORE'S REFUSAL IS CLASSIFIED BY WHAT IT WRAPS, NOT BY ITS
+			// IDENTITY.
+			//
+			// This switch compared errors by EQUALITY (`switch err { case
+			// ErrExpired:`), which is only correct when the substrate returns
+			// the bare sentinel. Wrapping an error to add context is the
+			// ordinary Go idiom and every non-Disk substrate in this package
+			// is free to do it, so the identity test silently reclassified
+			// them.
+			//
+			// MEASURED 2026-12-06 on DESKTOP-V52NF2O, a substrate whose Get
+			// returns fmt.Errorf("wraps: %w", ErrExpired):
+			//
+			//   GET /body/<cid>   ->  500  "wraps: store: expired"
+			//   client.Get(cid)   ->  errors.Is(err, ErrExpired) = FALSE
+			//
+			// So an EXPIRED body was reported as a SERVER FAULT. Those want
+			// opposite remedies -- a server fault says retry this store, an
+			// expiry says the body is gone and the retention decision is
+			// final -- and the caller was handed the wrong one. Starting the
+			// switch on a bare `switch {` with errors.Is arms fixes both the
+			// wrapped sentinel and the bare one with the same test.
+			//
+			// THE BODY-MISMATCH ARM CARRIES A CAUSE HEADER as well as the
+			// status, because the client cannot infer the cause from a 500
+			// body it is not supposed to parse. The bytes are REFUSED either
+			// way -- T6 holds on this leg -- but "the bytes were wrong" and
+			// "the server broke" are different facts and only the server
+			// knows which. The header is the machine-readable half of a
+			// refusal the client already receives, not a new disclosure: the
+			// 500 body has always carried err.Error(), which names the same
+			// cause in prose.
+			switch {
+			case err == nil:
 				_, _ = w.Write(body)
-			case ErrNotFound:
+			case errors.Is(err, ErrNotFound):
 				http.NotFound(w, r)
-			case ErrExpired:
+			case errors.Is(err, ErrExpired):
 				http.Error(w, "expired", http.StatusGone)
+			case errors.Is(err, ErrBodyMismatch):
+				w.Header().Set(CauseHeader, CauseBodyMismatch)
+				http.Error(w, err.Error(), http.StatusInternalServerError)
 			default:
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 			}

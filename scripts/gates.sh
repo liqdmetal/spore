@@ -29,6 +29,12 @@
 # Default location: .gate-timings.csv in the spore repo root (gitignored).
 # Override with GATE_TIMINGS_CSV=<path>, or disable with GATE_TIMINGS_CSV=off.
 #
+# A lock takeover is recorded there too: gate column `run lock takeover (owner
+# gone)` or `(stale beat)`, status `lock`, duration_ms the time the waiter spent
+# queued before it took the lock. Rows with that status are events, not gates —
+# gate-trends.sh skips them — but repeated rows mean locks are being abandoned,
+# which is a push-latency problem the per-gate table cannot show.
+#
 # The summary also flags any gate slower than GATE_SLOW_RATIO (default 2)
 # times its historical median from prior rows of the CSV — this machine's
 # own baseline, never the run being judged. Informational only: a slow-but-
@@ -44,10 +50,15 @@
 # whatever else the box is doing: a warm `go build ./...` takes 1.5s on an
 # idle machine and 15.4s with every core busy (measured 2026-10-28). The lock
 # cannot help against load from outside spore; it stops spore from being that
-# load for itself. A run that dies uncleanly leaves the lock behind, so each
-# gate touches a beat file and a beat older than GATE_LOCK_STALE_MIN (default
-# 15 minutes; the longest single gate is ~6) is taken over rather than
-# wedging pushes. GATE_LOCK=off skips the wait entirely.
+# load for itself. A run that dies uncleanly leaves the lock behind, so the
+# recorded owner pid is probed on every wait: a pid that is provably gone is
+# taken over at once (2026-11-10: a wrapper timeout killed a run mid-suite, and
+# every later push queued behind that corpse for the full window while nothing
+# was running). Each gate also touches a beat file, so a lock whose pid cannot
+# be probed — reused by an unrelated process, or invisible to this shell's pid
+# table — still ages out after GATE_LOCK_STALE_MIN (default 15 minutes; the
+# longest single gate is ~6) rather than wedging pushes. GATE_LOCK=off skips
+# the wait entirely.
 #
 # The -race gate needs cgo, and cgo needs a C compiler. Where PATH has none the
 # gate looks for a Windows mingw-w64 install itself (MSYS2 ucrt64/mingw64,
@@ -151,6 +162,23 @@ release_lock() {
   LOCK_HELD=0
 }
 
+# owner_is_gone PID — true only when the recorded owner is provably not
+# running. Both probes must say no: `kill -0` is the portable one, and `ps -p`
+# covers a Git Bash shell whose `kill` cannot see a pid from another process
+# table. Anything short of both failing counts as alive, so an unknowable pid
+# waits out the stale window instead of stealing a live lock. Pid reuse lands
+# here too — the reused process answers a probe, and only the beat/age rule
+# can retire that lock.
+owner_is_gone() {
+  pid=$1
+  case "$pid" in ''|*[!0-9]*) return 1 ;; esac
+  kill -0 "$pid" 2>/dev/null && return 1
+  if command -v ps >/dev/null 2>&1 && ps -p "$pid" >/dev/null 2>&1; then
+    return 1
+  fi
+  return 0
+}
+
 acquire_lock() {
   [ "${GATE_LOCK:-on}" = "off" ] && return 0
   local waited=0 last_beat beat_age v f
@@ -171,8 +199,24 @@ acquire_lock() {
       case "$last_beat" in ''|*[!0-9]*) last_beat=0 ;; esac
     fi
     beat_age=$(( $(date +%s) - last_beat ))
+    # A killed owner (wrapper timeout, closed window, Ctrl-C) is provable right
+    # now, and waiting the whole stale window for a process that no longer
+    # exists parks every push behind an empty room. The five-second floor covers
+    # the gap between mkdir and the first pid write, so a run that is merely
+    # starting is never mistaken for a dead one. The pid is re-read before the
+    # removal so a lock released and re-taken during this iteration is spared.
+    owner_pid=$(cat "$LOCK_DIR/pid" 2>/dev/null || true)
+    if [ "$beat_age" -ge 5 ] && [ "$owner_pid" != "$$" ] && owner_is_gone "$owner_pid"; then
+      if [ "$(cat "$LOCK_DIR/pid" 2>/dev/null || true)" = "$owner_pid" ]; then
+        echo "gates: taking over a run lock whose owner (pid $owner_pid) is no longer running"
+        lock_event "owner gone" "$(( waited * 1000 ))"
+        rm -rf "$LOCK_DIR" 2>/dev/null || true
+        continue
+      fi
+    fi
     if [ "$beat_age" -gt $(( GATE_LOCK_STALE_MIN * 60 )) ]; then
       echo "gates: taking over a stale run lock ($(( beat_age / 60 ))m since its last gate finished)"
+      lock_event "stale beat" "$(( waited * 1000 ))"
       rm -rf "$LOCK_DIR" 2>/dev/null || true
       continue
     fi
@@ -209,6 +253,17 @@ csv_row() {  # csv_row GATE DURATION_MS STATUS
 }
 
 TIMINGS=""
+
+# lock_event KIND WAIT_MS — record a lock takeover in the latency log. The
+# gate column carries a label rather than a gate name, and the status is `lock`
+# so analysis can separate an incident from a suite: a row here means this run
+# queued behind a lock nobody released, which is exactly the push-latency story
+# the per-gate table cannot tell.
+lock_event() {
+  csv_init
+  csv_row "run lock takeover ($1)" "$2" lock
+  return 0
+}
 
 # run_gate LABEL CMD... — run CMD, print its duration, remember it for the
 # end-of-run table, and exit with CMD's status on failure (so a failing gate
@@ -582,6 +637,54 @@ fi
 echo
 echo "== doc-refs checker =="
 run_gate 'doc-refs checker' bash .github/actions/doc-refs/verify_doc_refs.sh
+
+echo
+echo "== cited paths, flags and identifiers still exist =="
+# Before this gate the only way to know a citation had outlived its code was the
+# manual sweep that preceded it, which found a package that never existed and a
+# workflow deleted with the rest of the CI. Nothing stopped the next rename.
+# This resolves every backticked citation against the tree — paths on disk, flags
+# in the Go registrations and the scripts, identifiers as words in source — and
+# fails when one is gone. It reads the release-prep set too, which is the text
+# that actually ships: the notes, the message signed verbatim into the tag, and
+# the lines each frozen patch installs (its context and deletion lines quote a
+# tree that is already gone, so they are not read). Citations that live outside
+# this checkout are declared, with a reason each, in scripts/docs-cites-allow.txt,
+# and a row nobody uses any more is itself a failure.
+run_gate 'doc citations resolve' bash scripts/docs-cites-check.sh --quiet
+
+echo
+echo "== doc size claims vs the constants that enforce them =="
+# WIRE_SPEC shipped both "request capped at 4 KiB" and "over the 64 KiB request
+# cap" for five releases: two numbers for one cap, eleven lines apart, and no
+# gate noticed because every gate read a single file. This one reads prose
+# against Go — the sizes are derived from maxRequestFrame and friends, then
+# compared in bytes with every sentence that quotes them — so a doc edit and a
+# constant change cannot silently disagree. --self-check rehearses the checker
+# itself on a scratch tree every push (clean green, doc drift red, constant drift
+# red), because a comparison whose expected values were typed into it would pass
+# a doc review and prove nothing; it costs about a second.
+run_gate 'doc constants agree' bash scripts/docs-constants-check.sh --quiet --self-check
+
+echo
+echo "== one release version across the notes, the README and the onboarding guide =="
+# v0.11.1 landed its notes and left three pins on v0.11.0: an in-place edit that
+# wrote nothing and exited 0. No gate noticed, because each gate reads its own
+# file. This one reads them together, so a half-bump fails the push.
+run_gate 'release version pins agree' bash scripts/release-version-check.sh --quiet
+
+echo
+echo "== release provenance: slsa-verifier against the release the notes call current =="
+# The release's one load-bearing claim — these binaries were built from this
+# source — is a signature, and until now nothing in the suite checked it: the
+# v0.12.0 verification decoded the DSSE payload and compared digests, which
+# proves the payload agrees with SHA256SUMS, not that the signer is the release
+# workflow. This runs the documented command (verify-artifact, --source-uri
+# github.com/liqdmetal/spore, --source-tag from the notes) so a broken or absent
+# attestation fails a push. Where slsa-verifier is not installed, where the tag
+# is not published yet, or where GitHub is unreachable it prints why it skipped
+# rather than passing silently — a verification that runs and fails is a FAILURE.
+run_gate 'release provenance (slsa-verifier)' bash scripts/release-provenance-verify.sh
 
 echo
 echo "== release-designs release-prep set (in-tree; every pointer resolves) =="

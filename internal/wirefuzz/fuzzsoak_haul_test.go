@@ -64,21 +64,20 @@ func newSandbox(t *testing.T) sandbox {
 	gitIn(t, dir, "init", "--bare", "-q", sb.bare)
 	gitIn(t, dir, "clone", "-q", filepath.ToSlash(root), sb.repo)
 	gitIn(t, sb.repo, "remote", "set-url", "origin", sb.bare)
-	// A clone checks out the SOURCE repository's HEAD, which is whichever branch
-	// the developer happens to be sitting on — and under that name. The haul's
-	// contract is stated relative to main (scripts/fuzz-soak.sh pushes onto it,
-	// and the tests count main..haulBranch and require main to be the only local
-	// branch), so on a feature branch this fixture had no local main at all and
-	// died on `push origin main`: "src refspec main does not match any", failing
-	// every test in this package for a reason unrelated to the soak.
-	//
-	// Rename rather than check out origin/main: renaming keeps the exact tree the
-	// developer is testing while giving it the name the contract expects. A
-	// checkout would move HEAD to a different commit, and any corpus entry that
-	// exists on the feature branch but not on main would then be missing from the
-	// tree, which the restore step cannot recover.
-	if current := gitIn(t, sb.repo, "rev-parse", "--abbrev-ref", "HEAD"); current != "main" {
-		gitIn(t, sb.repo, "branch", "-m", current, "main")
+	// The soak and the assertions below use main as the base branch. A clone
+	// inherits whichever branch the developer is on, so name it explicitly from
+	// the clone's own HEAD (-B with no start point) rather than assuming the
+	// checkout landed on main. Starting at HEAD keeps the exact tree under test:
+	// a checkout of origin/main would move HEAD, and any corpus entry that exists
+	// on the feature branch but not on main would then be missing from the tree,
+	// which the restore step cannot recover.
+	gitIn(t, sb.repo, "checkout", "-q", "-B", "main")
+	// The clone also carries the developer's own branch as a local ref. The
+	// sandbox models a checkout with one base branch, so drop the rest.
+	for _, b := range strings.Split(gitIn(t, sb.repo, "for-each-ref", "--format=%(refname:short)", "refs/heads"), "\n") {
+		if b = strings.TrimSpace(b); b != "" && b != "main" {
+			gitIn(t, sb.repo, "branch", "-D", b)
+		}
 	}
 	gitIn(t, sb.repo, "push", "-q", "origin", "main")
 

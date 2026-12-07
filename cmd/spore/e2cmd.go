@@ -66,6 +66,8 @@ func msgE2(args []string) {
 		msgInvoiceE2(args[1:])
 	case "pay":
 		msgPayE2(args[1:])
+	case "checkin":
+		msgCheckInE2(args[1:])
 	case "escrow":
 		if len(args) >= 2 && args[1] == "claim" {
 			msgEscrowClaimE2(args[2:])
@@ -233,7 +235,7 @@ func e2Carrier(fs *flag.FlagSet) (ratchetwire.ChainCarrier, error) {
 		codec = ratchetwire.DeroChainCodec{}
 	case "evm", "solana":
 		codec = ratchetwire.JSONCodec{}
-	case "nostr", "bitcoin", "cosmos", "ton":
+	case "nostr", "bitcoin", "cosmos", "ton", "tron", "lora":
 		codec = ratchetwire.CanonicalChainCodec{}
 	default:
 		return ratchetwire.ChainCarrier{}, fmt.Errorf("E2 pointer carrier unsupported on %s; refusing downgrade", c.Name())
@@ -391,7 +393,7 @@ func trimTrailingNewline(b []byte) []byte {
 
 func e2Common(fs *flag.FlagSet) {
 	fs.String("config", "", "config file path (default ~/.spore/config.json or $SPORE_CONFIG)")
-	fs.String("chain", "dero", "pointer carrier: dero|evm|solana|nostr|bitcoin|cosmos|ton (xmr unsupported)")
+	fs.String("chain", "dero", "pointer carrier: dero|evm|solana|nostr|bitcoin|cosmos|ton|tron|lora (xmr unsupported)")
 	fs.String("ringsize", "16", "DERO Spore ring size: 8 or 16 (default 16; DERO only)")
 	fs.String("rpc", "", "chain RPC")
 	fs.String("rpc-login", "", "RPC user:pass")
@@ -878,6 +880,7 @@ type recvE2Opts struct {
 	autoAck                           *bool
 	ackTTL                            *time.Duration
 	outDir, ntfy                      *string
+	continuityVault                   *string
 	notifyEmail, notifySMS            *string
 	notifySMTPHost                    *string
 	notifySMTPPort                    *int
@@ -904,6 +907,7 @@ func newRecvE2Flagset() (*flag.FlagSet, *recvE2Opts) {
 	o.autoAck = fs.Bool("auto-ack", false, "reply 'delivered' on the same session after each successfully decrypted message (delivery receipts)")
 	o.ackTTL = fs.Duration("ack-ttl", 24*time.Hour, "frame retention for auto-ack receipts")
 	o.outDir = fs.String("out-dir", "", "write each received message body to a file in this dir (named <txid>.msg) instead of stdout — attachments/keep-a-copy mode")
+	o.continuityVault = fs.String("continuity-vault", "", "merge owner-signed continuity check-in messages into this vault copy as they arrive (holder side)")
 	o.ntfy = fs.String("ntfy", "", "POST a metadata-only notification to an ntfy/webhook URL on each message (plaintext never leaves the client)")
 	o.notifyEmail = fs.String("notify-email", "", "send a metadata-only email notification to this address (SMTP settings come from environment)")
 	o.notifySMS = fs.String("notify-sms", "", "send a metadata-only SMS notification to this E.164 number (Twilio settings come from environment)")
@@ -1167,11 +1171,18 @@ func msgReplyE2(args []string) {
 	if err := ratchetwire.CheckSendAllowed(stateDir, sessionID, devState); err != nil {
 		check(err)
 	}
+	c, err := e2Carrier(fs)
+	check(err)
+	check(publishReplyPad(ep, sessionID, *ttl, func(raw []byte) error {
+		if _, err := c.PostPointer(context.Background(), resolvedTo, raw, 1); err != nil {
+			return err
+		}
+		fabricPublishPointer(context.Background(), fabricRoute, sessionID, raw)
+		return nil
+	}))
 	_, raw, err := ep.SendNext(sessionID, plaintext, time.Now().Add(*ttl))
 	check(err)
 	check(ratchetwire.RecordSend(stateDir, sessionID, devState))
-	c, err := e2Carrier(fs)
-	check(err)
 	r, err := c.PostPointer(context.Background(), resolvedTo, raw, 1)
 	check(err)
 	fmt.Printf("reply-e2 txid %s pointer %x\n", r.TxID, raw)
