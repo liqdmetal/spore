@@ -522,42 +522,71 @@ func TestTheCensusCanSeeAShippedItem(t *testing.T) {
 // the re-pointed predicate honest, and it is the one arm that would have caught
 // the original defect.
 //
-// MEASURED 2026-12-22 at a789ca7: this tree CARRIES a SOCKS5 client
-// (cmd/spore/doctortor.go) and NOTHING PRODUCTION CALLS IT. So the two halves
-// disagree on the very same tree, and that disagreement is exactly what the old
+// MEASURED 2026-12-22 at a789ca7: this tree CARRIED a SOCKS5 client
+// (cmd/spore/doctortor.go) and NOTHING PRODUCTION CALLED IT. So the two halves
+// disagreed on the very same tree, and that disagreement is exactly what the old
 // predicate `len(proxyFilesWithSupport(...)) > 0` could not see — it read the
-// first half and reported the whole item SHIPPED.
+// first half and reported the whole item SHIPPED. The lesson stands and is
+// restated below rather than dropped: reachability is the subject, client code
+// is only the topic.
 //
-// Both assertions are required. If the client disappears, the first fails and
-// this arm stops describing a reachability problem. If someone wires it up, the
-// second fails and the roadmap sentence must be corrected in the same commit,
-// which is the point: the predicate and the doc move together or the suite is
-// red.
+// RE-POINTED 2026-12-22 at df68665, because the defect was FIXED: doctorcmd.go
+// now registers -tor/-tor-proxy/-tor-timeout and calls runTorDoctor, and §10
+// stopped listing Tor/proxy as open in the same commit. This arm pinned the
+// DEFECT, and its own docstring carries the instruction for this moment — "if
+// the behaviour improves, repoint the arm rather than delete it". So it now
+// pins the SHIPPED state, in both directions, and still fails if the two halves
+// drift apart again:
+//
+//   - the client disappears            -> an operator-reachable route is claimed
+//     over no client at all
+//   - the call site disappears         -> the roadmap says shipped while nothing
+//     production calls the client (the
+//     original defect, restored)
+//   - the roadmap lists it open again  -> shipped work described as open
 func TestTheTorPredicateAsksWhetherTheClientIsREACHABLE(t *testing.T) {
 	root := filepath.Dir(roadmapPath(t))
 
+	// The CLIENT half. If this fails, the arm has stopped describing a
+	// reachability question and is describing an absent subject.
 	if files := proxyFilesWithSupport(t, root); len(files) == 0 {
 		t.Fatalf("no non-test .go file carries a socks5 or x/net/proxy reference, so "+
 			"this control is no longer describing a reachability problem — it is "+
 			"describing an absent client. Re-derive the roadmap sentence. tree=%s", root)
 	}
 
-	if torProxyIsReachable(t, root) {
-		t.Fatalf("a production file now calls runTorDoctor(doctorTorOpts...), so proxy "+
-			"support is reachable from the CLI and §10 must STOP listing Tor/proxy "+
-			"as open in this same commit. torProxyIsShipped=%v", torProxyIsShipped(t))
+	// The REACHABILITY half. This is the assertion whose direction flipped when
+	// the defect was fixed; it must NEVER be deleted, only re-pointed, or the
+	// next unwiring of the call site goes unnoticed.
+	if !torProxyIsReachable(t, root) {
+		t.Fatalf("no production file calls runTorDoctor(doctorTorOpts...), so the "+
+			"SOCKS5 client in doctortor.go is unreachable from the CLI again. §10 "+
+			"must then list Tor/proxy as OPEN in the same commit. "+
+			"torProxyIsShipped=%v", torProxyIsShipped(t))
 	}
 
-	// The defect, asserted rather than described: on this tree the old predicate
-	// said shipped and the subject is unreachable.
-	if len(proxyFilesWithSupport(t, root)) == 0 {
-		t.Fatalf("unreachable: guarded above")
+	// The two halves must AGREE. `torProxyIsShipped` is the conjunction
+	// (client present AND called); a tree where reachability is true but shipped
+	// is false would mean the predicate has stopped reading reachability, which
+	// is the topic-vs-subject defect this arm was built for.
+	if !torProxyIsShipped(t) {
+		t.Fatalf("the client is reachable from the CLI but torProxyIsShipped reports " +
+			"NOT shipped — the predicate is reading something other than an " +
+			"operator-reachable route. That is the original defect in reverse.")
 	}
-	if torProxyIsShipped(t) {
-		t.Fatalf("torProxyIsShipped reports the item SHIPPED on a tree where nothing " +
-			"production calls runTorDoctor — the predicate is measuring the presence " +
-			"of proxy client CODE (the topic) instead of an operator-reachable route " +
-			"(the subject). That is the exact defect this re-point fixes.")
+
+	// And the doc must have moved with it, or §10 is claiming capacity that
+	// does not exist (the open direction) — checked here as well as in
+	// TestTheRoadmapDoesNotCallShippedWorkOpen so this arm is self-contained.
+	doc, err := os.ReadFile(roadmapPath(t))
+	if err != nil {
+		t.Fatalf("read roadmap: %v", err)
+	}
+	_, items := openItemsLine(t, string(doc))
+	if strings.Contains(openListSegment(t, items), "tor/proxy") {
+		t.Fatalf("the client is reachable from the CLI, so §10 must not list "+
+			"Tor/proxy as still open; the sentence and the predicate move together "+
+			"or the suite is red.\n\nThe sentence is:\n  %s", items)
 	}
 }
 

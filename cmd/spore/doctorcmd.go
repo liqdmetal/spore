@@ -288,8 +288,35 @@ func doctorcmd(args []string) {
 	storeTok := fs.String("store-token", "", "with -live: bearer token for -store")
 	relayHop := fs.String("relay", "", "with -live: anonymous relay hop base URL (e.g. https://relay.example.org) — probes body writes through the relay instead of straight to -store")
 	jsonOutput := fs.Bool("json", false, "emit a machine-readable, read-only local diagnostic report (no network probes)")
+	// THE HELP TEXT ADVERTISED THIS FLAG AND NOTHING REGISTERED IT.
+	//
+	// `cmd/spore/main.go` prints `spore doctor ... [-tor]` in its usage block and
+	// doctortor.go's own header documents `spore doctor -tor`, but no
+	// `fs.Bool("tor", ...)` existed here -- so the command died on its own
+	// advertised flag. MEASURED 2026-12-22 on a binary built at df68665:
+	// `flag provided but not defined: -tor`, exit status non-zero, and the 525
+	// lines of tested SOCKS5 code in doctortor.go (7 green tests, including
+	// TestRunTorDoctorFailsWhenTheProxyIsDown) were reachable only from tests.
+	//
+	// Same shape ROADMAP-PRODUCTION.md §10 records for its Tor item -- "a SOCKS5
+	// client exists in doctortor.go but NOTHING PRODUCTION CALLS IT -- no -tor
+	// flag is registered" -- so this closes that sentence rather than adding a
+	// capability.
+	tor := fs.Bool("tor", false, "probe which carriers answer through a SOCKS5 proxy (Tor's SocksPort), by response body")
+	torProxy := fs.String("tor-proxy", "127.0.0.1:9050", "with -tor: SOCKS5 proxy host:port (Tor daemon 9050; Tor Browser 9150)")
+	torTimeout := fs.Duration("tor-timeout", 20*time.Second, "with -tor: per-endpoint probe timeout")
 	addChainFlags(fs) // optional -chain/-rpc probe (same flags as `spore status`)
 	_ = fs.Parse(args)
+
+	// -json AND -tor CANNOT BOTH BE HONOURED. -json's own help promises "no
+	// network probes", so it cannot carry a proxy measurement, and accepting the
+	// pair would print the local report while silently dropping the flag the
+	// operator asked for -- the absent-as-zero defect on the flag axis. It is
+	// refused with the reason, not ignored.
+	if *jsonOutput && *tor {
+		fmt.Fprintln(os.Stderr, "doctor: -json emits a read-only LOCAL report and -tor makes network probes, so the two cannot be combined; run -tor without -json to measure carriers through the proxy")
+		os.Exit(2)
+	}
 
 	if *jsonOutput {
 		selectedChain := ""
@@ -390,6 +417,21 @@ func doctorcmd(args []string) {
 		} else {
 			fmt.Printf("  %s %-13s %s\n", mark, p.name, p.detail)
 		}
+	}
+
+	// Carrier probes through the proxy. Opt-in, so a plain `spore doctor` still
+	// contacts nothing beyond the optional chain probe above. A carrier that does
+	// not answer with real evidence on any endpoint FAILS the run, because this
+	// check exists to be re-measured: a green row means the documented carrier
+	// table (docs/ONBOARDING.md) still holds on THIS circuit.
+	if *tor {
+		fmt.Printf("  --- carrier probes through %s ---\n", *torProxy)
+		report(runTorDoctor(doctorTorOpts{
+			Proxy:    *torProxy,
+			Timeout:  *torTimeout,
+			Store:    *storeURL,
+			StoreTok: *storeTok,
+		}))
 	}
 
 	fmt.Println("---------------")

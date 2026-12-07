@@ -115,13 +115,10 @@ Until those hold, the honest label is "research artifact with a working pipe," n
 - **P0 mostly complete.** Loopback defaults + token gating (C1/C2), relay SSRF allowlist + quotas (C3), Solana seq-keyed dedup (H2), Solana burn un-bricked with bank tests (H3), spore-peer status-frame protocol (H4), encrypted + TTL-trimmed message log (H5), footguns removed. All suites green (Go 20 pkgs, Rust 14 tests, Solana program 9 tests).
 - **P1 sender authentication in progress (H1).** Signed prekeys + envelope v2 (0xE1), HKDF identity binding, strict receive, contact pinning. Threat model: `docs/SENDER_AUTH.md`.
 - **Wire spec done:** `docs/WIRE_SPEC.md` + `docs/interop-vectors.json`, conformance tests in Go and Rust.
-- **P0 items 2/10 still open; four that this line used to list are SHIPPED and
-  were removed by measurement 2026-11-28 at `86d8846`.** Still open: **metrics**
-  (zero `/metrics` handlers in `cmd/spore`) and **Tor/proxy support** (a SOCKS5
-  client exists in `doctortor.go` but NOTHING PRODUCTION CALLS IT — no `-tor`
-  flag is registered, so it is unreachable from the CLI; corrected 2026-12-22,
-  this parenthetical used to read "zero `socks5` or `x/net/proxy` files", which
-  the tree contradicts). The XMR honest-or-off decision is also still
+- **P0 items 1/10 still open; five that this line used to list are SHIPPED and
+  were removed by measurement, four at `86d8846` and one at `df68665`.**
+  Still open: **metrics** (zero `/metrics` handlers in `cmd/spore`).
+The XMR honest-or-off decision is also still
   open — `billcmd.go` prints the honest limit at run time ("XMR MODE IS
   EXPERIMENTAL — one live round trip completed 2026-10-27/28 ... but no real
   payment has arrived on a per-order subaddress") and `ROADMAP.md` still carries
@@ -131,8 +128,17 @@ Until those hold, the honest label is "research artifact with a working pipe," n
   holds 4 checks, 4 test files), **DoS caps on the channel box** (9 `Max*` fields
   — MaxLines, MaxPollBytes, MaxRooms, MaxPresence, MaxDataLen, MaxSenderLen,
   MaxAddrLen, MaxNameLen, MaxSaveEvery — with 40 enforcement references and
-  `doscost_test.go` + `load_caps_test.go` policing them), and **fuzz targets**
-  (20 `func Fuzz` targets tracked). A stale open-list is not cosmetic: it reads
+  `doscost_test.go` + `load_caps_test.go` policing them), **fuzz targets**
+  (20 `func Fuzz` targets tracked), and **Tor/proxy support** — corrected
+  2026-12-22 at `df68665`: `doctorcmd.go` registers `-tor`, `-tor-proxy` and
+  `-tor-timeout` and calls `runTorDoctor(doctorTorOpts{...})`, so the SOCKS5
+  client in `doctortor.go` is reachable from the CLI. Before that, `spore doctor
+  -tor` died on its own advertised flag with `flag provided but not defined:
+  -tor` while 525 lines of tested proxy code sat unreachable, which is what the
+  previous parenthetical recorded. This entry and the predicate in
+  `roadmap_open_items_match_the_tree_test.go` had to move in one commit, and
+  `TestTheTorPredicateAsksWhetherTheClientIsREACHABLE` now pins the shipped
+  state rather than the defect. A stale open-list is not cosmetic: it reads
   as capacity that does not exist, so work is re-done or an outside reviewer
   reports gaps that are already closed. `cmd/spore/roadmap_open_items_match_the_tree_test.go`
   now measures this line against the tree and fails in BOTH directions — a

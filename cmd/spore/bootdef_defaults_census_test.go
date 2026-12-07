@@ -94,7 +94,13 @@ const boolCensusPinnedTrueDefaults = 3
 // population is untouched. It exists so a scheduler can branch on DUE SOON /
 // RELEASABLE without parsing human text; the census matched it the moment the
 // surface landed, which is the guard working as intended.
-const boolCensusPinnedSites = 60
+// MEASURED 2026-12-22: 61, up from 60 by ONE, `-tor` on `spore doctor`. It
+// defaults to FALSE, so the default-on population is untouched -- the carrier
+// probes are network work and a plain `spore doctor` must still contact
+// nothing. It is registered because the usage block and doctortor.go both
+// documented `spore doctor -tor` while no flag existed, so the command died on
+// its own advertised flag (measured: "flag provided but not defined: -tor").
+const boolCensusPinnedSites = 61
 
 // justifiedTrueDefaults names every bool that is ON unless the user says
 // otherwise, with the reason its ON state is the safe one.
