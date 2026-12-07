@@ -306,8 +306,8 @@ func metricsIsOpen(t *testing.T) bool {
 }
 
 // proxyFilesWithSupport lists the non-test .go files carrying Tor/proxy client
-// support. The roadmap's claim is REPO-scoped — "zero `socks5` or `x/net/proxy`
-// files" — so this walks the repo, not one package.
+// support. This is the RAW EVIDENCE, not the verdict: on its own it was the
+// defect below.
 func proxyFilesWithSupport(t *testing.T, root string) []string {
 	t.Helper()
 	var hits []string
@@ -346,9 +346,74 @@ func proxyFilesWithSupport(t *testing.T, root string) []string {
 	return hits
 }
 
+// torProxyIsShipped reports whether an operator can route spore's traffic
+// through a proxy TODAY.
+//
+// MEASURED 2026-12-22 at a789ca7 — THIS PREDICATE WAS THE BUG. It used to be
+// `len(proxyFilesWithSupport(...)) > 0`, i.e. "does any non-test file mention
+// socks5". That answered a DIFFERENT QUESTION than the roadmap item asks, and
+// it answered it YES: cmd/spore/doctortor.go carries a full SOCKS5 client
+// (socks5Dialer/socks5Connect, ~470 lines). So the guard declared the doc stale
+// and told the reader Tor/proxy support SHIPS, on the strength of a file that
+// nothing reaches.
+//
+// What the tree actually measures. doctortor.go DEFINES runTorDoctor, and no
+// production code CALLS it: `grep -rn 'runTorDoctor(' cmd/spore/` returns its
+// definition and doctortor_test.go:305, nothing else. No `-tor`, `-tor-proxy`
+// or `-tor-timeout` flag is registered anywhere (the doctor flagset registers
+// priv/dir/listen/config/home/opk-pool/timeout/live/store/store-token/relay/
+// json, and addChainFlags), so the SOCKS5 client is unreachable from the CLI.
+// It came from 69eaeca, which DID wire all three flags and did call
+// runTorDoctor from doctorcmd.go — and origin/main still has that wiring
+// (doctorcmd.go there registers `tor := fs.Bool("tor", ...)`) while this branch
+// does not. The merge dropped it and left the client orphaned.
+//
+// SO THE ITEM IS STILL OPEN, for a reason the doc did not state, and the
+// verdict needs BOTH halves: proxy client code must exist AND something the
+// operator can invoke must call it. A definition is not a route.
 func torProxyIsShipped(t *testing.T) bool {
 	t.Helper()
-	return len(proxyFilesWithSupport(t, filepath.Dir(roadmapPath(t)))) > 0
+	root := filepath.Dir(roadmapPath(t))
+	if len(proxyFilesWithSupport(t, root)) == 0 {
+		return false // no proxy client code at all
+	}
+	return torProxyIsReachable(t, root)
+}
+
+// torProxyIsReachable reports whether a non-test file under root CALLS
+// runTorDoctor. The call site is matched as `runTorDoctor(doctorTorOpts` so the
+// definition (`func runTorDoctor(o doctorTorOpts)`) cannot satisfy it — the
+// exact confusion that produced the false verdict above.
+func torProxyIsReachable(t *testing.T, root string) bool {
+	t.Helper()
+	found := false
+	err := filepath.Walk(root, func(p string, info os.FileInfo, err error) error {
+		if err != nil {
+			return nil
+		}
+		if info.IsDir() {
+			switch info.Name() {
+			case ".git", "target", "vendor", "node_modules":
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") {
+			return nil
+		}
+		b, rerr := os.ReadFile(p)
+		if rerr != nil {
+			return nil
+		}
+		if strings.Contains(string(b), "runTorDoctor(doctorTorOpts") {
+			found = true
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk: %v", err)
+	}
+	return found
 }
 
 // droppedButAbsent names the §10 open items the sentence does NOT mention even
@@ -450,6 +515,49 @@ func TestTheCensusCanSeeAShippedItem(t *testing.T) {
 	if !fuzzTargetsAreShipped(t) {
 		t.Fatalf("the fuzz predicate reports absent on a tree with %d targets",
 			countFuzzTargets(t))
+	}
+}
+
+// TestTheTorPredicateAsksWhetherTheClientIsREACHABLE is the control that keeps
+// the re-pointed predicate honest, and it is the one arm that would have caught
+// the original defect.
+//
+// MEASURED 2026-12-22 at a789ca7: this tree CARRIES a SOCKS5 client
+// (cmd/spore/doctortor.go) and NOTHING PRODUCTION CALLS IT. So the two halves
+// disagree on the very same tree, and that disagreement is exactly what the old
+// predicate `len(proxyFilesWithSupport(...)) > 0` could not see — it read the
+// first half and reported the whole item SHIPPED.
+//
+// Both assertions are required. If the client disappears, the first fails and
+// this arm stops describing a reachability problem. If someone wires it up, the
+// second fails and the roadmap sentence must be corrected in the same commit,
+// which is the point: the predicate and the doc move together or the suite is
+// red.
+func TestTheTorPredicateAsksWhetherTheClientIsREACHABLE(t *testing.T) {
+	root := filepath.Dir(roadmapPath(t))
+
+	if files := proxyFilesWithSupport(t, root); len(files) == 0 {
+		t.Fatalf("no non-test .go file carries a socks5 or x/net/proxy reference, so "+
+			"this control is no longer describing a reachability problem — it is "+
+			"describing an absent client. Re-derive the roadmap sentence. tree=%s", root)
+	}
+
+	if torProxyIsReachable(t, root) {
+		t.Fatalf("a production file now calls runTorDoctor(doctorTorOpts...), so proxy "+
+			"support is reachable from the CLI and §10 must STOP listing Tor/proxy "+
+			"as open in this same commit. torProxyIsShipped=%v", torProxyIsShipped(t))
+	}
+
+	// The defect, asserted rather than described: on this tree the old predicate
+	// said shipped and the subject is unreachable.
+	if len(proxyFilesWithSupport(t, root)) == 0 {
+		t.Fatalf("unreachable: guarded above")
+	}
+	if torProxyIsShipped(t) {
+		t.Fatalf("torProxyIsShipped reports the item SHIPPED on a tree where nothing " +
+			"production calls runTorDoctor — the predicate is measuring the presence " +
+			"of proxy client CODE (the topic) instead of an operator-reachable route " +
+			"(the subject). That is the exact defect this re-point fixes.")
 	}
 }
 

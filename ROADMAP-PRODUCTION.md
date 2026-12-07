@@ -117,8 +117,11 @@ Until those hold, the honest label is "research artifact with a working pipe," n
 - **Wire spec done:** `docs/WIRE_SPEC.md` + `docs/interop-vectors.json`, conformance tests in Go and Rust.
 - **P0 items 2/10 still open; four that this line used to list are SHIPPED and
   were removed by measurement 2026-11-28 at `86d8846`.** Still open: **metrics**
-  (zero `/metrics` handlers in `cmd/spore`) and **Tor/proxy support** (zero
-  `socks5` or `x/net/proxy` files). The XMR honest-or-off decision is also still
+  (zero `/metrics` handlers in `cmd/spore`) and **Tor/proxy support** (a SOCKS5
+  client exists in `doctortor.go` but NOTHING PRODUCTION CALLS IT — no `-tor`
+  flag is registered, so it is unreachable from the CLI; corrected 2026-12-22,
+  this parenthetical used to read "zero `socks5` or `x/net/proxy` files", which
+  the tree contradicts). The XMR honest-or-off decision is also still
   open — `billcmd.go` prints the honest limit at run time ("XMR MODE IS
   EXPERIMENTAL — one live round trip completed 2026-10-27/28 ... but no real
   payment has arrived on a per-order subaddress") and `ROADMAP.md` still carries

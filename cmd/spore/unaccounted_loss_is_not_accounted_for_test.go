@@ -88,7 +88,26 @@ const (
 	// branch through messageGapsCheck, so overlaying only the renderer
 	// leaves that call undefined and the control dies at COMPILE time
 	// instead of measuring the defect.
-	preFixStatusSHA = "3cf7a89823107d1c4ef44aeb446656986d7f1d15"
+	//
+	// RE-POINTED 2026-12-22, and the old value is the reason. It used to be
+	// 3cf7a898 (status.go at 348116a, tag v0.9.0), which predates the LoRa
+	// endpoint-redaction work by two commits. A LATER test file,
+	// doctorlora_test.go:205, calls redactProbeDetail(), which 3bef3d5 ADDS to
+	// status.go -- so overlaying the pre-fix status.go left that symbol
+	// undefined and this control died of `undefined: redactProbeDetail`.
+	//
+	// MEASURED 2026-12-22 at a789ca7 in a detached worktree: the arm failed
+	// with "the control failed to COMPILE ... undefined: redactProbeDetail",
+	// which is a control that measured NOTHING while reading as "the fix is
+	// not load-bearing". The same failure pre-dated the store change in this
+	// branch, so it is not a consequence of it.
+	//
+	// 70136c4e is status.go at 3bef3d5: it HAS redactProbeDetail (4 refs) and
+	// has NO messageGapsCheck (0 refs), which is exactly the contemporaneous
+	// pre-fix shape. Verified by driving the overlay with it before this
+	// landed: rc=1 on "0 message(s) still recoverable, 0 confirmed lost",
+	// i.e. the zero-header assertion, not a build error.
+	preFixStatusSHA = "70136c4e8d59ee0a788e22da2f2a78cfd02987d9"
 
 	// preFixEmptySentinel is the three-field return, present only BEFORE.
 	preFixEmptySentinel = "return len(r.Pending) == 0 && len(r.Lost) == 0 && r.LostTotal == 0"
@@ -354,6 +373,27 @@ func TestThePreFixRenderPrintsAZeroHeaderOverRealLoss(t *testing.T) {
 	if strings.Contains(source, "could not be persisted") {
 		t.Fatalf("the pinned blob already names the persistence failure, so it "+
 			"cannot be a negative control. blob=%s", preFixGapReportSHA)
+	}
+
+	// A PIN CAN BE CORRECT FOR ITS OWN FILE AND STILL NOT COMPILE, because the
+	// overlay compiles the WHOLE package: any symbol another test file needs
+	// from status.go must exist in the pinned blob too. MEASURED 2026-12-22:
+	// the previous pin predated redactProbeDetail, so this control died of
+	// `undefined: redactProbeDetail` and reported a build failure as a
+	// measurement. Asserted here BY VALUE so a future re-point fails with a
+	// named reason instead of a compiler message.
+	statusSrc, err := exec.Command("git", "-C", root, "cat-file", "blob",
+		preFixStatusSHA).Output()
+	if err != nil {
+		t.Fatalf("cannot read pinned pre-fix status blob %s: %v", preFixStatusSHA, err)
+	}
+	for _, sym := range []string{"redactProbeDetail"} {
+		if !strings.Contains(string(statusSrc), sym) {
+			t.Fatalf("the pinned pre-fix status.go lacks %s, which another test file in "+
+				"this package calls, so the overlay cannot compile and this control "+
+				"would measure a build error instead of the defect. blob=%s",
+				sym, preFixStatusSHA)
+		}
 	}
 
 	text, passed := overlayRun(t, map[string]string{
