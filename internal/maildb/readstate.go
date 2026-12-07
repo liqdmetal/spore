@@ -17,34 +17,29 @@ package maildb
 // its own, because a missing file is not an error there -- it means "start
 // fresh" -- so the fact has to be recovered before it is reported.
 //
-// WHY THIS IS ITS OWN FILE, and that is not cosmetic. `internal/maildb` carries
+// WHY THIS IS ITS OWN FILE, and it is not cosmetic: `internal/maildb` carries
 // by-value controls that OVERLAY maildb.go with a pinned pre-fix blob and then
-// build the package (highlight_matches_what_search_found_test.go and
-// search_term_shape_test.go). Adding a symbol to maildb.go makes that symbol one
-// the overlaid package must still compile, so the first draft of this fix broke
-// TWO PRE-EXISTING controls with `db.Existed undefined` -- and a control that
-// dies of a build error has measured nothing. Deriving the state here keeps those
-// controls compiling against the old blob, and it is why every helper below
-// touches only fields the pre-fix struct already has (path, contacts, threads,
-// messages).
-//
-// The state is DERIVED AT CALL TIME rather than recorded at Open, and that is the
-// better answer rather than a shortcut: Open on a missing path leaves the file
-// missing (it does not create it), so a fresh store reads as absent either way;
-// and a store deleted between open and report reads as absent, which is true of
-// the store at the moment the sentence is printed.
+// run a selected guard (see highlight_matches_what_search_found_test.go and
+// search_term_shape_test.go). Any symbol I add to maildb.go becomes a symbol
+// those controls' overlaid package must still compile, so adding the API there
+// made two PRE-EXISTING controls fail to build -- a control that dies of a build
+// error has measured nothing. Deriving the state here keeps those controls
+// compiling against the old blob while this file supplies the new answer, and
+// it is why every helper below touches only fields the pre-fix structs already
+// have (path, contacts, threads, messages).
 
 import "os"
 
 // Existed reports whether a store file is present at this store's path.
+//
+// MEASURED AT CALL TIME, not recorded at Open, and that is the better answer
+// rather than a shortcut: `Open` on a missing path leaves the file missing (it
+// does not create it), so a fresh store reads as absent either way, and a store
+// DELETED between open and report reads as absent, which is true of the store at
+// the moment the sentence is printed.
 func (m *MailDB) Existed() bool {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	return m.storeFilePresentLocked()
-}
-
-// storeFilePresentLocked is the shared read; the caller holds the lock.
-func (m *MailDB) storeFilePresentLocked() bool {
 	if m.path == "" {
 		return false
 	}
@@ -75,8 +70,14 @@ func (s ReadState) StoreIsEmpty() bool {
 func (m *MailDB) ReadState() ReadState {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
+	existed := false
+	if m.path != "" {
+		if _, err := os.Stat(m.path); err == nil {
+			existed = true
+		}
+	}
 	return ReadState{
-		StoreExisted: m.storeFilePresentLocked(),
+		StoreExisted: existed,
 		Contacts:     len(m.contacts),
 		Threads:      len(m.threads),
 		Messages:     len(m.messages),
