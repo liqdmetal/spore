@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/liqdmetal/spore/internal/chain"
+	"github.com/liqdmetal/spore/internal/crypto"
 	"github.com/liqdmetal/spore/internal/store"
 )
 
@@ -30,7 +31,15 @@ func TestChainCarrierPostPointerAndFetchIncoming(t *testing.T) {
 	var pp PointerPayload
 	pp.Version = PointerV1
 	pp.BurnDeadline = deadline
-	pp.Route[0], pp.CID[0] = 1, 2
+	// A FIXTURE MUST STORE A BODY UNDER THE ADDRESS IT HAS HASHES TO.
+	// `pp.CID[0] = 2` was never the address of the bytes put below, so once
+	// MemStore began re-deriving the CID this arm failed on the FIXTURE and
+	// never reached the frame check it exists to make. The CID is now derived
+	// from the frame, so the arm still measures ErrBadFrame -- and nothing
+	// about the frame itself was relaxed.
+	frameBytes := []byte("not a frame")
+	pp.Route[0] = 1
+	pp.CID = crypto.CID(frameBytes)
 	pointer := pp.MarshalBinary()
 
 	backend := &activationChain{}
@@ -41,7 +50,6 @@ func TestChainCarrierPostPointerAndFetchIncoming(t *testing.T) {
 	}
 	inc := chain.Incoming{TxID: got.TxID, Payload: backend.payload}
 	st := store.NewMemStore()
-	frameBytes := []byte("not a frame")
 	if err := st.Put(pp.CID, frameBytes, time.Unix(int64(deadline), 0)); err != nil {
 		t.Fatal(err)
 	}

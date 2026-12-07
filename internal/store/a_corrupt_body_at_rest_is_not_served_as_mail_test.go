@@ -251,24 +251,45 @@ func TestTheHandlerDoesNotServeACorruptBodyAs200(t *testing.T) {
 
 // ------------------------------------------------- measured-and-open records --
 
-// TestMemStoreStillServesAMisaddressedBody RECORDS AN OPEN DEFECT so it cannot
-// be mistaken for covered by the fix above. MemStore verifies nothing either,
-// and it is reachable from the handler (`store.NewMemStore` is what most of
-// this package's own tests wire up). It is left open deliberately: the bytes
-// never leave the process, so a mismatch there means a caller mis-addressed its
-// own Put rather than that a substrate lied. When someone closes it, this arm
-// fails and the record gets updated.
-func TestMemStoreStillServesAMisaddressedBody(t *testing.T) {
+// TestMemStoreRefusesAMisaddressedBody is the CLOSED form of the arm that used
+// to assert the opposite here. It recorded an open defect: MemStore verified
+// nothing on its read leg while DiskStore, HTTPStore, IPFS, iroh and MultiStore
+// all re-derived the address.
+//
+// MEASURED 2026-12-22 on DESKTOP-V52NF2O through the real Put/Get pair, BEFORE
+// this fix:
+//
+//	Put(wrong, lie)          -> nil
+//	Get(wrong)               -> lie, nil
+//	crypto.CID(lie) != wrong -> true
+//
+// The record's own stated reason for leaving it open was that "the bytes never
+// leave the process, so a mismatch means a caller mis-addressed its own Put
+// rather than that a substrate lied". That reason is measured WRONG about where
+// MemStore is reachable: cmd/spore/main.go builds one for the session endpoint
+// (:320) and the daemon paths (:912, :1096), e2cmd.go:1210 and relaycmd.go:101
+// do too, and internal/relay documents MemStore as a supported backend. Those
+// are exactly the surfaces a remote peer's bytes arrive on, so a mis-addressed
+// body there is a lie told by a peer, not a local mistake.
+//
+// The assertion is now INVERTED rather than deleted, and the arm keeps the same
+// fixture so a future regression lands here with the same evidence.
+func TestMemStoreRefusesAMisaddressedBody(t *testing.T) {
 	m := NewMemStore()
 	lie := []byte("a body stored under an address it does not hash to")
 	wrong := crypto.CID([]byte("some other body entirely"))
 	if err := m.Put(wrong, lie, time.Time{}); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := m.Get(wrong); err != nil || string(got) != string(lie) {
-		t.Fatalf("MemStore now refuses an addressed mismatch (err=%v, %q): the "+
-			"open item recorded here has been CLOSED -- update this arm and the "+
-			"header of this file rather than deleting it", err, got)
+	got, err := m.Get(wrong)
+	if !errors.Is(err, ErrBodyMismatch) {
+		t.Fatalf("MemStore served a body that does not hash to the requested "+
+			"address (err=%v, %q): the recipient's next move is to decrypt a "+
+			"body a peer addressed wrongly", err, got)
+	}
+	if got != nil {
+		t.Fatalf("the refusal returned %q: a refusal that hands back the body it "+
+			"refused is not a refusal", got)
 	}
 }
 

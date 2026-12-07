@@ -5,12 +5,19 @@ import (
 	"errors"
 	"testing"
 	"time"
+
+	"github.com/liqdmetal/spore/internal/crypto"
 )
 
 func TestPutGet(t *testing.T) {
 	s := NewMemStore()
-	cid := [32]byte{1}
 	body := []byte("hello")
+	// A FIXTURE MUST STORE A BODY UNDER THE ADDRESS IT HAS HASHES TO.
+	// `[32]byte{1}` was never that address, so after MemStore.Get began
+	// re-deriving the CID this arm failed for the FIXTURE's reason and not
+	// the code's. Derived rather than relaxed: the assertion below is
+	// unchanged.
+	cid := crypto.CID(body)
 	deadline := time.Now().Add(time.Hour)
 	if err := s.Put(cid, body, deadline); err != nil {
 		t.Fatal(err)
@@ -48,10 +55,12 @@ func TestNotFound(t *testing.T) {
 
 func TestReap(t *testing.T) {
 	s := NewMemStore()
-	live := [32]byte{1}
-	dead := [32]byte{2}
-	_ = s.Put(live, []byte("a"), time.Now().Add(time.Hour))
-	_ = s.Put(dead, []byte("b"), time.Now().Add(-time.Hour))
+	liveBody := []byte("a")
+	deadBody := []byte("b")
+	live := crypto.CID(liveBody)
+	dead := crypto.CID(deadBody)
+	_ = s.Put(live, liveBody, time.Now().Add(time.Hour))
+	_ = s.Put(dead, deadBody, time.Now().Add(-time.Hour))
 	if n := s.Reap(time.Now()); n != 1 {
 		t.Fatalf("reaped %d, want 1", n)
 	}
