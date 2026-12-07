@@ -3,7 +3,112 @@
 Release notes per tag, newest first. Binaries are stamped with
 `git describe --tags --always` at build time (`spore version` prints it).
 
-## v0.13.0 — a holder's vault catches up from the inbox (2026-11-10)
+## v0.14.0 — sender authentication reaches the reader, and every store read leg checks its own bytes (2026-12-06)
+
+187 commits, 448 files, +49,895/−1,405 vs `v0.13.0`. No breaking change and no
+wire-format break: this is a range of fixes and features, not a redesign. Two
+things in it change what a user can actually observe.
+
+### The signer the codec already verified is now the signer you see
+
+`internal/secure` has verified every envelope signature and returned the
+signing key for some time. The product did not read it. `Mailbox.Deliver` called
+`Codec.DecodeText` — the variant with no signer return — so every delivered
+message recorded `Message.Sender`, which is `chain.Incoming.Sender`: a string
+the chain backend supplied that no signature vouches for. The same was true of
+the whisper receive loop, which called only `DecodeText`/`DecodePointer`. So the
+cryptographic half was implemented, tested, and unobservable at the one place a
+user looks.
+
+Measured at the old ingress, same payload and same codec: `recv.DecodeText`
+returns text and no signer; `recv.DecodeTextSender` returns text and a 32-byte
+key. Both succeed on the same bytes. That key was being computed and dropped.
+
+Now `Message` carries `SenderSigPub` and `printMessage` prints two different
+facts as two different things: the chain sender is routing, and a second line
+says `signed by <hex>` or `unsigned: no signature vouches for the claimed
+sender`. MEASURED on a signed message and an unsigned one carrying the same
+claimed sender: both used to render identically. They no longer do, and two
+different signers under one claimed sender differ.
+
+### Pinning is armed on every receive path, not just the library
+
+A signature proves who holds the key; pinning is what turns that into
+enforcement. `Codec.Pin` had exactly one call site in the tree and it was a
+test, and `msg recv` registered no `-pin` flag at all — so a user following the
+documented receive path (`docs/SENDER_AUTH.md:31` says "once the recipient pins
+their contacts' sig keys, unpinned senders' mail never decodes") could not arm
+the thing the doc promised. `mailbox host` had the same gap, and it is the only
+mode that serves remote users.
+
+The hosted fix is deliberately not a host-level flag: one process serves N
+mailboxes, and a host-level pin list would arm one operator's contacts on every
+tenant's inbox, so alice pinning her friend would silently refuse bob's mail.
+The allowlist is per-recipient data, so it lives in that recipient's own
+directory as `pins.json`. Absent is not malformed — a mailbox with no
+`pins.json` keeps the documented un-pinned mode — while a file that exists and
+cannot be parsed is FATAL, because continuing would run the mailbox
+unauthenticated while the operator believed a trust anchor was armed.
+
+HONEST RESIDUAL, and it is unchanged by this release: pinning still ships
+UNARMED by default, so authenticity is attribution until `-pin` is used. DERO
+keeps `NewRecvCodecLegacy`, so a DERO-native whisper carries no signer for any
+pin to check; pinning on that chain narrows accepted mail to envelopes rather
+than extending over everything, and `msg recv` says so at run time.
+
+### Content addressing, on the read legs that were still taking bytes on arrival
+
+Invariant T6 says a body is served only if it hashes to the CID the pointer
+references. Nineteen fix commits in this range are that one class, and the
+sharpest ones are all the same shape: a reader that served whatever the
+substrate handed back.
+
+- `DiskStore.Get` — the durable substrate behind `spore daemon`, the mailbox,
+  the relay and peerstore — verified nothing. The filename is the address and
+  the contents were never re-derived from it. Measured through the real store
+  and then through the real HTTP server over it: a body overwritten on disk was
+  served with `hashes_to_cid=false`. It now refuses with `ErrBodyMismatch` and
+  does not return the bytes it refused.
+- The mailbox's pull surface (`GET /body/<cid>`), the one path a recipient uses
+  to collect mail, was the one path that never checked. It refused a mismatch
+  with 500 and `X-Spore-Cause: body-mismatch` rather than 404 — the pointer
+  exists and the store answered, so the caller's remedy is fetch again or ask
+  another peer, not "this message never existed".
+- Errors on that leg are matched with `errors.Is` rather than a `switch` on the
+  sentinel, because a substrate that wraps `ErrNotFound` used to fall through
+  and report a missing body as a server fault.
+
+### Compost and retention
+
+A re-posted body was stored twice because the dedup check keyed on the CID; a
+re-posted body's second on-chain slot was never composted; the compost path
+erased the on-chain slot before the message was delivered. A burn deadline the
+records cannot hold was stored as immortal (`deadline.UnixMilli()` overflows,
+and a client asking for an immediate burn got 200 for ever) — reachable from an
+untrusted `POST /put` header. Retention requests the reader could not parse
+became "keep it for ever" on three separate surfaces.
+
+### Carriers, doctor, and the rest of the range
+
+- A LoRa pager carrier (`e4052ac`, reference bridge and wire contract), its
+  doctor check with redacted counts, explicit cursor-eviction resync, and a
+  bind gate behind `CheckUnauthenticatedBind`.
+- `spore doctor` gains a network diagnostics lane — DNS/TLS/QUIC/latency/NAT/
+  clock/storage with a scorecard — and verifies the LoRa bridge round trip
+  rather than only its status.
+- Close-to-free carrier selection with a tier policy (`64d9381`).
+- `ratchetwire` pads continuation replies to 256-byte buckets and advertises
+  once per session to opt replies into padding.
+- A Grin slate must be bound to the swap it belongs to, or a session
+  authenticates a substitute (`79ba861`).
+- A mailbox reclaim control existed only in a method nobody could reach.
+
+### Gate
+
+`go test ./...` — 55 packages `ok`, rc 0, on `0dec25f`. `writefuzz` (464 s),
+`store` (68 s) and `whisper` (10 s) are the long poles.
+
+
 
 10 commits, 21 files, +2238/−17 vs `v0.12.0`. Continuity shipped as a file you
 carried to holders by hand, so a copy that fell behind kept releasing on a
