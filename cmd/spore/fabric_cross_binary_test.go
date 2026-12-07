@@ -27,6 +27,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -325,7 +326,15 @@ func sporeBinLocal(t *testing.T) string {
 		}
 		t.Skipf("SPORE_BIN=%s not found", exe)
 	}
-	exe := filepath.Join(t.TempDir(), "spore-test-bin")
+	// Windows only execs a file whose name ends .exe, and `go build -o name`
+	// writes the name it is given. Without this the ad-hoc path produced a
+	// binary that existed but could not be started -- "executable file not
+	// found in %PATH%" -- while the gates path, which sets SPORE_BIN, hid it.
+	name := "spore-test-bin"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	exe := filepath.Join(t.TempDir(), name)
 	build := exec.Command("go", "build", "-o", exe, ".")
 	build.Dir = "."
 	if out, err := build.CombinedOutput(); err != nil {

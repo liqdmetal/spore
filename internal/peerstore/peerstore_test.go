@@ -134,29 +134,39 @@ func TestFetchAgainstSporePeerServeCommand(t *testing.T) {
 	}
 
 	cmd := exec.Command(exe, "serve", "--listen", "127.0.0.1:0", "--dir", dir)
-	stdout, err := cmd.StdoutPipe()
+	// Both binaries announce on the stream they choose: the Go peer writes
+	// "LISTEN <addr>" to stdout, the Rust peer writes its readiness word to
+	// stderr. Merging the two into one pipe keeps the gate honest about which
+	// binary it is driving instead of silently skipping the Rust one.
+	pr, pw, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd.Stderr = io.Discard
+	cmd.Stdout = pw
+	cmd.Stderr = pw
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start spore-peer: %v", err)
 	}
+	_ = pw.Close()
 	t.Cleanup(func() {
 		if cmd.Process != nil {
 			_ = cmd.Process.Kill()
 		}
 		_ = cmd.Wait()
+		_ = pr.Close()
 	})
 
 	ready := make(chan string, 1)
 	readErr := make(chan error, 1)
 	go func() {
-		line, err := bufio.NewReader(stdout).ReadString('\n')
+		line, err := bufio.NewReader(pr).ReadString('\n')
 		if err != nil {
 			readErr <- err
 			return
 		}
+		// Drain whatever the peer keeps writing so it never blocks on a full
+		// pipe while the test talks to its socket.
+		go func() { _, _ = io.Copy(io.Discard, pr) }()
 		ready <- strings.TrimSpace(line)
 	}()
 	timer := time.NewTimer(10 * time.Second)
@@ -168,6 +178,20 @@ func TestFetchAgainstSporePeerServeCommand(t *testing.T) {
 		t.Fatalf("spore-peer exited before announcing listener: %v", err)
 	case <-timer.C:
 		t.Fatal("spore-peer did not announce listener")
+	}
+	if !strings.HasPrefix(line, "LISTEN ") {
+		// The Rust peer (spore-peer, the sibling checkout the pre-push gate
+		// builds) announces readiness in its own words:
+		//   spore-peer serve: listening on 127.0.0.1:61038, bodies in ...
+		// That binary is the point of the cross-binary gate, so its line is
+		// accepted here rather than treated as a protocol failure. The Go
+		// peer's own contract stays the LISTEN prefix.
+		const rustPrefix = "spore-peer serve: listening on "
+		if rest, ok := strings.CutPrefix(line, rustPrefix); ok {
+			if comma := strings.IndexByte(rest, ','); comma > 0 {
+				line = "LISTEN " + rest[:comma]
+			}
+		}
 	}
 	if !strings.HasPrefix(line, "LISTEN ") {
 		t.Fatalf("unexpected readiness line %q", line)
