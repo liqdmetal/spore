@@ -39,6 +39,19 @@ package store
 // 500 rather than ErrBodyMismatch -- the bytes are still refused, but the
 // CLASSIFICATION is lost on that path. Both are recorded by arms below so
 // neither can be mistaken for covered, and a future fix must update them.
+//
+// CLOSED 2026-12-06: the classification half is fixed and the arm that recorded
+// it now asserts the closure. The handler classified refusals by ERROR
+// IDENTITY (`switch err { case ErrExpired: }`), which only holds for a substrate
+// returning the bare sentinel, and answered a generic 500 for a body that does
+// not hash. MEASURED on a substrate returning fmt.Errorf("wraps: %w",
+// ErrExpired): GET -> 500 "wraps: store: expired", so an EXPIRED body read as a
+// SERVER FAULT, and those remedies are opposite. Two changes, both pinned
+// below: the switch became `errors.Is` arms (so a wrapped sentinel classifies
+// the same as a bare one), and a body-mismatch refusal now carries
+// X-Spore-Cause: body-mismatch, which the client maps to ErrBodyMismatch.
+// MemStore.Get still verifies NOTHING -- that half is genuinely open and its
+// arm is unchanged.
 
 import (
 	"crypto/sha256"
@@ -259,12 +272,25 @@ func TestMemStoreStillServesAMisaddressedBody(t *testing.T) {
 	}
 }
 
-// TestTheClientStillCannotClassifyASubstrateCorruption RECORDS the second open
-// item: HTTPStore refuses the bytes (T6 holds end to end) but reports a generic
-// status rather than ErrBodyMismatch, because the handler's 500 carries no
-// machine-readable cause the client parses. So the caller knows it got no body
-// and cannot tell corruption from a server fault.
-func TestTheClientStillCannotClassifyASubstrateCorruption(t *testing.T) {
+// TestTheClientClassifiesASubstrateCorruption is the CLOSED form of the arm
+// above. It asserted that the client could NOT tell corruption from a server
+// fault; the cause now crosses the boundary, so the assertion is inverted.
+//
+// MEASURED 2026-12-06 on DESKTOP-V52NF2O, real Server over a real DiskStore with
+// the body file corrupted at that address, BEFORE this fix:
+//
+//	resp.StatusCode                 500
+//	resp.Header.Get("X-Spore-Cause") ""
+//	client err   store: get 500 Internal Server Error: 500 Internal Server Error
+//	errors.Is(err, ErrBodyMismatch)  false
+//	errors.Is(err, ErrNotFound)      false
+//	errors.Is(err, ErrExpired)       false
+//
+// The bytes were refused either way -- T6 held on this leg even then -- so the
+// only thing at stake is the CLASSIFICATION, and the remedies it selects are
+// opposite: a corrupt substrate says replace or distrust the store, a server
+// fault says retry it.
+func TestTheClientClassifiesASubstrateCorruption(t *testing.T) {
 	dir := t.TempDir()
 	ds, err := NewDiskStore(dir)
 	if err != nil {
@@ -281,6 +307,27 @@ func TestTheClientStillCannotClassifyASubstrateCorruption(t *testing.T) {
 
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
+
+	// The header is asserted on the WIRE, not only through the client: a
+	// client that guessed the cause from the status alone would pass the arm
+	// below while the server still said nothing, and the server is the party
+	// that knows.
+	resp, err := ts.Client().Get(ts.URL + "/body/" + fmt.Sprintf("%x", cid[:]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusInternalServerError {
+		t.Fatalf("corrupt body answered %d; expected the refusal to stay a 500 "+
+			"(changing the STATUS is a separate decision from classifying it)",
+			resp.StatusCode)
+	}
+	if cause := resp.Header.Get(CauseHeader); cause != CauseBodyMismatch {
+		t.Fatalf("the server answered a corrupt body with %s=%q, so the client "+
+			"has no machine-readable cause to map: this is the gap this arm now "+
+			"closes", CauseHeader, cause)
+	}
+
 	cl, err := NewHTTPStore(ts.URL)
 	if err != nil {
 		t.Fatal(err)
@@ -288,13 +335,125 @@ func TestTheClientStillCannotClassifyASubstrateCorruption(t *testing.T) {
 	got, err := cl.Get(cid)
 	if err == nil {
 		t.Fatalf("the client accepted corrupt bytes (%q): T6 is violated end "+
-			"to end, which is worse than the classification gap this arm "+
-			"records", got)
+			"to end", got)
 	}
-	if errors.Is(err, ErrBodyMismatch) {
-		t.Fatalf("the client now classifies substrate corruption as "+
-			"ErrBodyMismatch (%v): the open item recorded here has been "+
-			"CLOSED -- update this arm rather than deleting it", err)
+	if got != nil {
+		t.Fatalf("a refused body came back WITH bytes (%q): a refusal that "+
+			"hands back the body it refused is not a refusal", got)
+	}
+	if !errors.Is(err, ErrBodyMismatch) {
+		t.Fatalf("the client refuses the bytes but reports them as %v; a caller "+
+			"cannot tell a corrupt substrate from a failing server, and those "+
+			"want opposite remedies", err)
+	}
+	// The other two sentinels must stay FALSE, or the mapping is a catch-all
+	// that would send every body-store fault down the corruption path.
+	if errors.Is(err, ErrNotFound) || errors.Is(err, ErrExpired) {
+		t.Fatalf("a corrupt body also matches a missing or expired sentinel "+
+			"(%v), so the classification is not distinct", err)
+	}
+}
+
+// wrappedExpiryStore is a substrate that returns ErrExpired WRAPPED, which is
+// ordinary Go: `fmt.Errorf("wraps: %w", ErrExpired)` adds context and keeps
+// errors.Is working. The handler used to compare the error by IDENTITY
+// (`switch err { case ErrExpired: }`), so a wrapped sentinel did not match.
+type wrappedExpiryStore struct{ MemStore }
+
+func (w *wrappedExpiryStore) Get(cid [32]byte) ([]byte, error) {
+	return nil, fmt.Errorf("wraps: %w", ErrExpired)
+}
+
+// TestAWrappedExpiryIsNotReportedAsAServerFault pins the SECOND half of the same
+// switch defect, which the recorded-open arm never named.
+//
+// MEASURED 2026-12-06 on DESKTOP-V52NF2O against this substrate, BEFORE the fix:
+//
+//	GET /body/<cid>   ->  500  "wraps: store: expired"
+//	client.Get(cid)   ->  errors.Is(err, ErrExpired) = FALSE
+//
+// An EXPIRED body was reported as a SERVER FAULT. This is worse than a missing
+// classification: the receipt says retry the store, and the retention decision
+// was final. The bare-sentinel arm above cannot see it, because `switch err`
+// matched the bare value perfectly -- which is why this arm exists separately
+// rather than as a second assertion in that one.
+//
+// A REFUSAL STILL HAS TO HAPPEN. The arm asserts the 410 as well as the client's
+// reading of it, so a "fix" that mapped the error but served the body would
+// fail here.
+func TestAWrappedExpiryIsNotReportedAsAServerFault(t *testing.T) {
+	ws := &wrappedExpiryStore{}
+	srv := NewServer(ws, time.Hour)
+	defer srv.Stop()
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	var cid [32]byte
+	copy(cid[:], []byte("any address; the substrate answers expired for all of them"))
+	resp, err := ts.Client().Get(ts.URL + "/body/" + fmt.Sprintf("%x", cid[:]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusGone {
+		t.Fatalf("a WRAPPED ErrExpired answered %d, not 410: an expiry is being "+
+			"reported as a server fault, so the caller is told to retry a store "+
+			"whose retention decision was final", resp.StatusCode)
+	}
+
+	cl, err := NewHTTPStore(ts.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := cl.Get(cid)
+	if err == nil {
+		t.Fatalf("an expired body came back with bytes (%q)", got)
+	}
+	if !errors.Is(err, ErrExpired) {
+		t.Fatalf("the client reports an expired body as %v, so errors.Is(err, "+
+			"ErrExpired) is false and a caller cannot branch on expiry", err)
+	}
+}
+
+// TestAnUnknownCauseIsNotMappedToASentinel pins the FAIL-CLOSED side of the
+// header: a server that states no cause, or one this client does not know, must
+// keep the generic error. Without this arm the header would be a field a
+// HOSTILE server chooses, letting it dictate the client's remedy.
+//
+// THE LIST HOLDS NO WHITESPACE VARIANT ON PURPOSE, and my first draft had one
+// (`"body-mismatch "`) and this arm went RED on it. The reason is transport,
+// not policy: HTTP header values are whitespace-trimmed at the protocol layer,
+// so a server sending a trailing space delivers the exact string, and matching
+// it is correct. Asserting otherwise would have pinned a claim about HTTP that
+// HTTP does not make. What this arm can honestly pin is that a cause the client
+// genuinely does not recognise -- empty, a different word, or a different CASE
+// -- is never mapped onto a sentinel.
+func TestAnUnknownCauseIsNotMappedToASentinel(t *testing.T) {
+	for _, cause := range []string{"", "server-fault", "BODY-MISMATCH", "body-mismatch-x"} {
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if cause != "" {
+				w.Header().Set(CauseHeader, cause)
+			}
+			http.Error(w, "boom", http.StatusInternalServerError)
+		}))
+		cl, err := NewHTTPStore(ts.URL)
+		if err != nil {
+			ts.Close()
+			t.Fatal(err)
+		}
+		var cid [32]byte
+		_, err = cl.Get(cid)
+		ts.Close()
+		if err == nil {
+			t.Fatalf("cause %q: a 500 came back as a served body", cause)
+		}
+		for _, sentinel := range []error{ErrBodyMismatch, ErrNotFound, ErrExpired} {
+			if errors.Is(err, sentinel) {
+				t.Fatalf("cause %q mapped a server fault onto %v; an unknown or "+
+					"absent cause must stay generic or a hostile server picks the "+
+					"client's remedy", cause, sentinel)
+			}
+		}
 	}
 }
 
