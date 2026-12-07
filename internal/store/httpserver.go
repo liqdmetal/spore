@@ -252,6 +252,43 @@ func (s *Server) Handler() http.Handler {
 			// cause in prose.
 			switch {
 			case err == nil:
+				// A BODY SERVED OVER THIS BOUNDARY IS STILL A BODY SOMEONE HANDS
+				// YOU, and this handler wrote whatever the substrate returned.
+				//
+				// MEASURED 2026-12-06 on this tree through this real handler over a
+				// substrate that returns bytes which do not hash to the address
+				// asked for:
+				//
+				//   GET /body/<cid>  ->  status=200  cause=""  body=<the lie>
+				//
+				// Every other leg in this package already holds the T6 line --
+				// PUT above verifies the sender's bytes, the remote substrates
+				// verify on their own read legs (httpstore.go, ipfsstore.go,
+				// irohstore.go, multistore.go), and the relay verifies BOTH of its
+				// egress legs in verifyEgressBody. The read boundary in the middle
+				// of them trusted `s.store.Get` because a Get that returned bytes
+				// was read as a Get that returned THE bytes.
+				//
+				// CHECKED HERE RATHER THAN IN EACH SUBSTRATE, because this is the
+				// one place every substrate passes through, so it covers the ones
+				// that do not exist yet. It also makes the classification uniform:
+				// a DiskStore that notices its own corruption and a substrate that
+				// notices nothing now answer the recipient identically, which is
+				// the correct outcome -- the recipient's remedy does not depend on
+				// which layer was honest enough to object.
+				//
+				// 500 WITH THE CAUSE HEADER, matching the ErrBodyMismatch arm a few
+				// lines below and the PUT-side precedent: the substrate's copy is
+				// wrong, which is a server fault and not the client's request. The
+				// bytes are NOT written -- a refusal that hands back the body it
+				// refused is not a refusal.
+				if sum := crypto.CID(body); sum != cid {
+					w.Header().Set(CauseHeader, CauseBodyMismatch)
+					http.Error(w, fmt.Sprintf(
+						"stored body does not hash to the requested cid (want %x, got %x)",
+						cid[:8], sum[:8]), http.StatusInternalServerError)
+					return
+				}
 				_, _ = w.Write(body)
 			case errors.Is(err, ErrNotFound):
 				http.NotFound(w, r)
