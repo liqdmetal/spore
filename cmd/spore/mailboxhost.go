@@ -413,7 +413,13 @@ func mailboxHost(args []string) {
 	_ = hsrv.Shutdown(shutCtx)
 	hub.Close()
 	st := hub.Stats()
-	log.Printf("mailbox host: stopped (delivered=%d dropped=%d)", st.Delivered, st.Dropped)
+	// UNROUTED IS PRINTED BECAUSE IT IS THE HALF THAT WAS MISSING. This
+	// line used to say "delivered=N dropped=M" and nothing else, so a
+	// fan-out that handed payloads to NOBODY reported them as delivered
+	// and left the shortfall to be inferred from a drop count that scales
+	// with subscriber count (see HubStats.Unrouted).
+	log.Printf("mailbox host: stopped (delivered=%d unrouted=%d dropped=%d)",
+		st.Delivered, st.Unrouted, st.Dropped)
 }
 
 // splitUserRoute turns "/u/alice/put/abc" into ("alice", "/put/abc", true).

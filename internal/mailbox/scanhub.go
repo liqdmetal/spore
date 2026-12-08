@@ -73,9 +73,28 @@ type ScanHub struct {
 	closeOnce sync.Once
 	subsOnce  sync.Once
 
-	// delivered counts payloads offered to subscribers (diagnostics/tests).
+	// delivered counts payloads that reached AT LEAST ONE subscriber
+	// queue; unrouted counts payloads that reached NONE. They are
+	// disjoint, and delivered+unrouted is how many payloads fanout was
+	// handed.
+	//
+	// THE TWO WERE ONE COUNTER, AND IT COUNTED THE WRONG POPULATION.
+	// `delivered` used to be incremented BEFORE the send loop, so every
+	// payload counted as delivered whether or not a single queue took
+	// it -- while HubStats' own doc said "handed to at least one
+	// subscriber queue". MEASURED 2026-12-22 at 624842ed on
+	// DESKTOP-V52NF2O, two subscribers with a queue of 1 and a wedged
+	// worker, one further payload both must drop:
+	//
+	//	deltaDelivered=1  deltaDropped=2  (subs=2)
+	//
+	// so `mailbox host`'s shutdown line "delivered=N dropped=M"
+	// reported a fan-out that handed payloads to nobody as deliveries,
+	// and the shortfall was visible only as a drop count an operator had
+	// to subtract by hand.
 	deliveredMu sync.Mutex
 	delivered   int
+	unrouted    int
 	dropped     int
 }
 
@@ -112,9 +131,17 @@ type Subscription struct {
 // HubStats reports fan-out counters. Delivered is the number of payloads handed
 // to at least one subscriber queue; Dropped is the number of per-subscriber
 // drops caused by a full queue (backpressure), summed across subscribers.
+//
+// Unrouted is the THIRD outcome, and it is not Dropped rescaled: a payload
+// that every subscriber's queue refused reached NOBODY, while Dropped counts
+// the per-subscriber refusals that produced that outcome. With N subscribers
+// one unrouted payload contributes N drops and 1 unrouted, so neither can be
+// read as the other. Delivered+Unrouted is how many payloads fanout was
+// handed; Dropped is the sum of the refusals behind them.
 type HubStats struct {
 	Subscribers int
 	Delivered   int
+	Unrouted    int
 	Dropped     int
 }
 
@@ -206,7 +233,8 @@ func (h *ScanHub) Stats() HubStats {
 	h.mu.Unlock()
 	h.deliveredMu.Lock()
 	defer h.deliveredMu.Unlock()
-	return HubStats{Subscribers: n, Delivered: h.delivered, Dropped: h.dropped}
+	return HubStats{Subscribers: n, Delivered: h.delivered,
+		Unrouted: h.unrouted, Dropped: h.dropped}
 }
 
 // Counts returns this subscriber's accepted and dropped payload counts.
@@ -264,15 +292,19 @@ func (h *ScanHub) fanout(ctx context.Context, inc chain.Incoming) {
 	if len(subs) == 0 {
 		return
 	}
-	h.deliveredMu.Lock()
-	h.delivered++
-	h.deliveredMu.Unlock()
+	// COUNTED FROM THE SENDS, NOT FROM THE OFFER. `delivered` used to be
+	// incremented right here, before a single queue had been offered the
+	// payload, so its value was "fanout was called" wearing the name of
+	// "someone received this". Measured at 624842ed: one payload both
+	// subscribers refused still incremented Delivered.
+	handed := 0
 
 	for _, s := range subs {
 		// NON-BLOCKING. A subscriber that cannot keep up drops its own copy
 		// and is told about it; nobody else is affected.
 		select {
 		case s.queue <- inc:
+			handed++
 		default:
 			s.mu.Lock()
 			s.dropped++
@@ -283,6 +315,17 @@ func (h *ScanHub) fanout(ctx context.Context, inc chain.Incoming) {
 			s.report(ctx, fmt.Errorf("mailbox scan hub: subscriber backlog full, dropped tx %s (increase queue size or check the mailbox is not stuck)", inc.TxID))
 		}
 	}
+
+	h.deliveredMu.Lock()
+	if handed > 0 {
+		h.delivered++
+	} else {
+		// A payload that reached NO queue is a delivery that did not
+		// happen. It gets its own counter rather than being inferred from
+		// a drop count that scales with how many subscribers were attached.
+		h.unrouted++
+	}
+	h.deliveredMu.Unlock()
 }
 
 func (h *ScanHub) broadcastError(ctx context.Context, err error) {
