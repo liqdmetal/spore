@@ -292,7 +292,42 @@ func (m *Mailbox) handleBody(w http.ResponseWriter, r *http.Request, cid [32]byt
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 		}
 	case http.MethodDelete:
-		if err := m.st.Delete(cid); err != nil && !errors.Is(err, store.ErrNotFound) {
+		// A DELETE THAT ERASED NOTHING IS NOT A DELETION, and this arm answered
+		// 200 for both.
+		//
+		// The GET leg six lines up maps `store.ErrNotFound` to 404; this leg
+		// swallowed the SAME sentinel and wrote 200. Two arms of one function
+		// giving opposite answers about one condition is the ABSENT-vs-ZERO
+		// class this package keeps closing, sitting in the pair of handlers an
+		// operator uses to collect and compost mail.
+		//
+		// MEASURED 2026-12-07 on DESKTOP-V52NF2O through the real mb.Handler()
+		// over httptest, with a body stored under the second call:
+		//
+		//   DELETE /body/<cid>  cid never stored          200 ""
+		//   DELETE /body/<cid>  cid present, removed      200 ""
+		//   DELETE /body/<cid>  the SAME cid again        200 ""
+		//
+		// So "I erased your ciphertext" and "there was never anything here" are
+		// byte-identical answers, and a caller cannot tell a successful compost
+		// from a typo'd cid or an already-reaped body. That is not pedantry in
+		// this repo: `cmd/spore/doctorlive.go` reports a PUT/GET/DELETE probe as
+		// "round-trip clean" off this call, so the 200 was the difference between
+		// a verified erase and an instrument that could not fail.
+		//
+		// 404 is the answer the CLIENT ALREADY EXPECTS. `store.HTTPStore.Delete`
+		// accepts `StatusOK` OR `StatusNotFound` and treats both as success, so
+		// the wire contract was written for 404-on-absent and only the server leg
+		// never emitted it. Nothing downstream breaks: relaystore accepts 200 or
+		// 404 too, and doctorlive's client turns either into a nil error.
+		//
+		// 200 still means ERASED, so the one surface that must keep failing loudly
+		// -- a store that could not remove the bytes -- keeps its 500 above.
+		if err := m.st.Delete(cid); err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				http.NotFound(w, r)
+				return
+			}
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
