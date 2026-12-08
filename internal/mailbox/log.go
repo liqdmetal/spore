@@ -519,7 +519,8 @@ func (r TrimReport) Repaired() bool {
 	return r.Future > 0 || r.Reencrypted > 0
 }
 
-// Preserved reports whether this pass kept lines it could not open, verbatim.
+// Preserved reports whether this pass kept, verbatim, lines it could not turn
+// into a message.
 //
 // It is a THIRD class, neither a loss nor a repair: nothing was destroyed and
 // nothing was rewritten, but the operator must still be told, because on every
@@ -529,8 +530,37 @@ func (r TrimReport) Repaired() bool {
 // Corrupt, so a wrong-key pass announced a LOSS it had not suffered.
 // Reclaimed lines are excluded because those bytes really are gone, and they
 // are already on the Lost side.
+//
+// THE SECOND PRESERVED CLASS WAS INVISIBLE HERE. This predicate read only
+// `Unreadable`, and `Unreadable` counts the lines the key would NOT open. The
+// other class -- a line this key DID open whose plaintext is not a Message
+// (`Unparsed`) -- is preserved just as verbatim, and `RetentionTextFor` states
+// that it is kept FOR EVER with no flag that reaches it. So the one class with
+// no operator control at all was also the one class this predicate could not
+// see.
+//
+// MEASURED 2026-12-22 on DESKTOP-V52NF2O, driving the real Trim over a log
+// holding one live message and one line sealed under the SAME key whose
+// plaintext was `not-json-but-the-key-opened-it`, at DefaultLogTTL:
+//
+//	report      kept 1, corrupt 1, dropped 0, unreadable 0, unparsed 1
+//	bytes       266 -> 266  (the line is PRESERVED verbatim)
+//	Preserved() false
+//	trimAlertLine("mailbox:", rep)  ""
+//
+// Nothing was destroyed, nothing was rewritten, a recoverable record was kept
+// and the daemon said NOTHING -- because the alert gate in cmd/spore asks
+// Lost() || Repaired() || Preserved() and this pass answered false to all
+// three. A pass that preserved an unreadable line was loud; a pass that
+// preserved a readable-but-unparsable one was silent, and the silent one is
+// the class no flag can bound.
+//
+// The two are counted apart rather than merged because their remedies differ
+// (find the key vs fix the reader), but that is a reason to keep two COUNTS.
+// It was never a reason for one of them to be absent from the predicate that
+// decides whether a daemon speaks.
 func (r TrimReport) Preserved() bool {
-	return r.Unreadable-r.Reclaimed > 0
+	return r.Unreadable-r.Reclaimed > 0 || r.Unparsed > 0
 }
 
 // String is the ONE rendering of a trim pass, so both daemon call sites state
