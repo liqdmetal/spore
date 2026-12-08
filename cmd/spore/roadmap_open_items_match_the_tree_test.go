@@ -42,6 +42,9 @@ package main
 // list while its predicate says the work is absent.
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
 	"strings"
@@ -271,6 +274,23 @@ func xmrDecisionIsStated(t *testing.T) bool {
 // file is exactly how the endpoint would ship, so a main.go-only read bounds a
 // narrower claim than the sentence makes and cannot see the work it exists to
 // notice.
+//
+// AND A FILE IS STILL TOO WIDE. The scope fix left the MATCH as
+// `strings.Contains(src, "\"/metrics\"")`, which a comment satisfies. MEASURED
+// 2026-12-08 on a one-file fixture tree:
+//
+//	package main
+//	// TODO: add a /metrics endpoint later.
+//	const metricsNote = "/metrics"
+//
+// returned that file as a registered handler, with zero calls to HandleFunc,
+// Handle or ServeMux anywhere in it. The roadmap's last open item would then
+// read as SHIPPED on the strength of a prose mention, the census would demand
+// `metrics` be struck from the open list, and a reviewer checking the tree
+// would find no endpoint -- a guard satisfied by prose is a guard that reports
+// work nobody did. So the match is a CALL now, parsed rather than grepped:
+// `metricsRegistersInSource` accepts a file only when an AST call to
+// Handle/HandleFunc/ServeMux takes `/metrics` as a literal argument.
 func metricsHandlersInSpore(t *testing.T, root string) []string {
 	t.Helper()
 	dir := filepath.Join(root, "cmd", "spore")
@@ -288,11 +308,62 @@ func metricsHandlersInSpore(t *testing.T, root string) []string {
 		if err != nil {
 			continue
 		}
-		if strings.Contains(string(b), `"/metrics"`) {
+		if metricsRegistersInSource(t, e.Name(), b) {
 			hits = append(hits, e.Name())
 		}
 	}
 	return hits
+}
+
+// metricsRegistersInSource reports whether one file actually REGISTERS a
+// `/metrics` handler.
+//
+// Three things must hold, and each one alone was not enough:
+//
+//   - the literal `/metrics` appears, AND
+//   - it is an argument to a call, not a comment or a constant, AND
+//   - that call is a registration: a selector named Handle, HandleFunc,
+//     HandlePattern or ServeMux.
+//
+// An unparseable file FAILS rather than being skipped. A predicate that shrugs
+// at a file it cannot read answers "not shipped" for a file it never saw, which
+// is the absence-as-zero shape this census exists to refuse.
+func metricsRegistersInSource(t *testing.T, name string, src []byte) bool {
+	t.Helper()
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, name, src, 0)
+	if err != nil {
+		t.Fatalf("parse %s: %v -- the metrics census cannot read this file, so "+
+			"it cannot say whether the endpoint shipped", name, err)
+	}
+	found := false
+	ast.Inspect(f, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		sel, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok {
+			return true
+		}
+		switch sel.Sel.Name {
+		case "Handle", "HandleFunc", "HandlePattern", "ServeMux":
+		default:
+			return true
+		}
+		for _, arg := range call.Args {
+			lit, ok := arg.(*ast.BasicLit)
+			if !ok || lit.Kind != token.STRING {
+				continue
+			}
+			if lit.Value == `"/metrics"` {
+				found = true
+				return false
+			}
+		}
+		return true
+	})
+	return found
 }
 
 func metricsAreShipped(t *testing.T) bool {
