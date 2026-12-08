@@ -63,6 +63,34 @@ import (
 // courier. Each mailbox holds its own key, bodies are E2E ciphertext, and
 // -privacy blanks senders in the log. The host operator sees traffic and
 // timing, never plaintext. See docs/MODEL_B_SERVICE.md.
+// hostCodecScope is the log SCOPE a tenant's codec reports under.
+//
+// EVERY OTHER PER-TENANT LINE IN THIS FILE NAMES ITS TENANT and this one did
+// not. Measured 2026-12-10 in a detached probe over two mailboxes served by the
+// same process, one with pins.json arming a key and one without:
+//
+//     alice (armed)    mailbox host: sender pinning ARMED - 1 key(s); mail
+//                      signed by any other key will not decode
+//     bob (unarmed)    mailbox host: sender pinning NOT ARMED - no keys in
+//                      pins.json, and this command registers no -pin flag at
+//                      all, so any validly-signed envelope decodes ...
+//
+// Both lines open with the same constant, so an operator serving N tenants
+// read N arm-state announcements and could not attribute one of them. The
+// asymmetry is what makes it a defect rather than a styling choice: ARMED
+// beside NOT ARMED is a decision about ONE person's trust anchor, and the two
+// remedies are opposite -- one is "a pinned contact is being enforced", the
+// other is "this tenant's sender authentication is attribution only". Getting
+// them swapped means either believing a mailbox is protected when it is not,
+// or hunting a refusal that is not happening.
+//
+// A malformed pin makes it worse: `check`'s message carries the same scope, so
+// `mailbox host: -pin "zz" is not a usable sender key` named no directory and
+// one bad tenant looked like every tenant.
+func hostCodecScope(name string) string {
+	return "mailbox host [" + name + "]"
+}
+
 func mailboxHost(args []string) {
 	fs := flag.NewFlagSet("mailbox host", flag.ExitOnError)
 	usersDir := fs.String("users", "", "directory whose SUBDIRECTORIES are each one mailbox dir (required)")
@@ -229,7 +257,7 @@ func mailboxHost(args []string) {
 	}()
 	for _, b := range boxes {
 		b := b
-		codec := mailboxCodec(fs, b.mb, "mailbox host")
+		codec := mailboxCodec(fs, b.mb, hostCodecScope(b.name))
 		fetch := b.mb.LocalFetch
 		errc := make(chan error, 64)
 		hub.Subscribe(ctx, b.mb, codec, fetch, func(msg mailbox.Message) {
