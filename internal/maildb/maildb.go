@@ -92,6 +92,18 @@ type MessageMeta struct {
 // StoreCap bounds the mail store on disk, in bytes: ONE number read by BOTH
 // sides of the round trip.
 //
+// THE REFUSAL NAMES A COMMAND THIS BINARY HAS. It used to print
+// `spore mail purge -older-than <duration>`, and there is no top-level `mail`
+// command at all -- cmd/spore/main.go dispatches 50 commands and `mail` is not
+// one of them. The real invocation is `spore msg mail -db PATH purge -older-than
+// DUR`, reached through the `msg` arm. The message now carries the store's own
+// path and a duration that Go's time.ParseDuration accepts, because the old
+// `<duration>` placeholder was not a value anyone could paste: `spore mail purge
+// -older-than 30d` fails on `30d` too, which is a second dead end at the same
+// occasion. `the_advertised_remedy_resolves_test.go` measures the printed words
+// against the two files that own the dispatch, so renaming the command reddens
+// it rather than quietly re-stranding the message.
+//
 // WHY A SINGLE CONSTANT AND NOT A LITERAL AT EACH SITE. `Open` enforced a
 // 512 KiB cap through bounds.ReadBound while `saveLocked` enforced nothing at
 // all, so the store could be written to a size its own loader would refuse.
@@ -181,8 +193,8 @@ func (m *MailDB) saveLocked() error {
 	if len(raw) > StoreCap {
 		return fmt.Errorf("%w: this store would be %d bytes, over the %d-byte "+
 			"limit its own loader enforces, so it was NOT written; free space "+
-			"with `spore mail purge -older-than <duration>` and retry",
-			ErrStoreFull, len(raw), StoreCap)
+			"with `spore msg mail -db %s purge -older-than 720h` and retry",
+			ErrStoreFull, len(raw), StoreCap, m.path)
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(m.path), "maildb-*")
 	if err != nil {
