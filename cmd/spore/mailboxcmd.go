@@ -193,14 +193,52 @@ const mailboxPinsFile = "pins.json"
 // pin as fatal: continuing would run the mailbox unpinned while the operator
 // believes a trust anchor is armed.
 func pinsFromFile(dir string) []string {
+	pins, _ := pinsFromFileWithState(dir)
+	return pins
+}
+
+// pinFileState records what a pins file turned out to BE on disk, because
+// "there is no file here" and "a file stating nobody" yield the same EMPTY pin
+// list while being opposite facts about the operator's intent.
+//
+// MEASURED 2026-12-22 on DESKTOP-V52NF2O by driving the shipping armPins twice,
+// once per directory:
+//
+//	dir with no pins.json            -> "sender pinning NOT ARMED — no -pin and no pins.json, ..."
+//	dir with pins.json = {"pins":[]} -> "sender pinning NOT ARMED — no -pin and no pins.json, ..."
+//
+// BYTE-IDENTICAL, and the second sentence names a file that sits right there on
+// disk. `mailbox list` (reportArmState) already separates the two — it prints
+// "stated EMPTY in pins.json" for the second — so the startup surface and the
+// list surface disagreed about the same file, and the operator who wrote that
+// file reads "no pins.json" as "my file was not found".
+//
+// The remedy both sentences name (pin a contact's sig key) is right either way.
+// The CAUSE was false for one of them, and a false cause sends the operator to
+// create a file that already exists.
+type pinFileState int
+
+const (
+	// pins.json is absent, or this path reads no pins file at all.
+	pinFileAbsent pinFileState = iota
+	// pins.json exists, parses, and states an allowlist of zero keys.
+	pinFileStatedEmpty
+	// pins.json exists and armed at least one key.
+	pinFileArmed
+)
+
+// pinsFromFileWithState is pinsFromFile plus what the file turned out to BE, so
+// the start-up warning can name the cause it actually observed instead of the
+// cause its sentence always names.
+func pinsFromFileWithState(dir string) ([]string, pinFileState) {
 	if dir == "" {
-		return nil
+		return nil, pinFileAbsent
 	}
 	p := filepath.Join(dir, mailboxPinsFile)
 	raw, err := os.ReadFile(p)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil
+			return nil, pinFileAbsent
 		}
 		check(fmt.Errorf("mailbox: reading sender pin file %s: %w", p, err))
 	}
@@ -220,7 +258,10 @@ func pinsFromFile(dir string) []string {
 	if err != nil {
 		check(err)
 	}
-	return pins
+	if len(pins) == 0 {
+		return pins, pinFileStatedEmpty
+	}
+	return pins, pinFileArmed
 }
 
 // parsePinFile is the one place that decides what a pins.json MEANS. It exists
@@ -277,8 +318,9 @@ func mailboxCodec(fs *flag.FlagSet, m *mailbox.Mailbox, where string) whisper.Co
 	// One allowlist, two sources: the operator's -pin flags and the
 	// mailbox's own pins.json. Both feed the SAME slice so the dero
 	// warning below covers whichever armed it.
-	pins := append(pinsFromFlags(fs), pinsFromFile(m.Dir())...)
-	src := pinSourcesFor(fs, mailboxPinsFile)
+	filePins, fileState := pinsFromFileWithState(m.Dir())
+	pins := append(pinsFromFlags(fs), filePins...)
+	src := pinSourcesFor(fs, mailboxPinsFile).withFileState(fileState)
 	if strings.EqualFold(chainType, "dero") {
 		// THE MAILBOX'S DERO LANE THREW THE PIN AWAY *AND* REFUSED EVERY SIGNED
 		// ENVELOPE. Both halves of the old comment were false.
@@ -333,7 +375,7 @@ func mailboxCodec(fs *flag.FlagSet, m *mailbox.Mailbox, where string) whisper.Co
 	// the body. Plaintext (unwrapped) canonical pointers still pass through.
 	sc, err := secure.NewRecvCodec(base, m.Key())
 	check(err)
-	armPins(sc, pins, where, pinSourcesFor(fs, mailboxPinsFile))
+	armPins(sc, pins, where, src)
 	return sc
 }
 
@@ -379,6 +421,18 @@ func mailboxCodec(fs *flag.FlagSet, m *mailbox.Mailbox, where string) whisper.Co
 type pinSources struct {
 	flags bool   // this path registers a -pin flag it reads
 	file  string // pins file this path reads, "" for none
+	// fileState is what that file turned out to be, so a warning can say "there
+	// is no file" and "the file states nobody" in different words. Zero value
+	// is absent, which is what every call site that reads no file means.
+	fileState pinFileState
+}
+
+// withFileState attaches what the file was to the descriptor derived from the
+// FlagSet. Separate from pinSourcesFor because that constructor is called from
+// tests with a synthetic FlagSet and no directory to probe.
+func (s pinSources) withFileState(st pinFileState) pinSources {
+	s.fileState = st
+	return s
 }
 
 // pinSourcesFor derives the descriptor from the FlagSet the command actually
@@ -406,11 +460,29 @@ func (s pinSources) sourceName() string {
 func (s pinSources) cause() string {
 	switch {
 	case s.flags && s.file != "":
+		// A FILE THAT STATES NOBODY IS NOT AN ABSENT FILE. Saying "no pins.json"
+		// over a pins.json holding {"pins":[]} sent the operator to create a
+		// file that was already there, and `mailbox list` was already saying
+		// "stated EMPTY in pins.json" about the same bytes.
+		if s.fileState == pinFileStatedEmpty {
+			return "no -pin, and " + s.file + " states an EMPTY allowlist (nobody pinned)"
+		}
 		return "no -pin and no " + s.file
 	case s.flags:
 		return "no -pin, and this path reads no pins file"
 	case s.file != "":
 		// Naming -pin here would name a flag this command refuses to parse.
+		//
+		// THE SAME COLLISION EXISTS ON THIS BRANCH, and it is the one `mailbox
+		// host` takes: it registers no -pin flag, so it never reaches the branch
+		// above, and a pins.json holding {"pins":[]} produced the identical
+		// sentence as a directory with no pins.json at all. MEASURED 2026-12-22
+		// by driving mailboxCodec for a host tenant in both directories.
+		if s.fileState == pinFileStatedEmpty {
+			return "no keys pinned in " + s.file +
+				", which exists and states an EMPTY allowlist (nobody pinned), and " +
+				"this command registers no -pin flag at all"
+		}
 		return "no keys in " + s.file +
 			", and this command registers no -pin flag at all"
 	default:

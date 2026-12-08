@@ -252,6 +252,23 @@ func preFixOverlayRun(t *testing.T, blobs map[string]string) (string, bool) {
 		replace[filepath.Join(root, filepath.FromSlash(relPath))] = dest
 	}
 
+	// A test file written AFTER these controls can name a symbol the fix ADDS,
+	// and then the pinned tree fails at COMPILE time instead of measuring -- the
+	// control reports "the fix is not load-bearing" while having read nothing.
+	// MEASURED 2026-12-22: adding the stated-empty pins-file guard failed this
+	// control with nine "undefined:" lines, every one of them a symbol that
+	// guard's fix introduces. The sibling helper in
+	// mailbox_get_absence_is_not_proof_test.go already stubs from
+	// stubOnlyForOverlay; this one did not, so the two controls disagreed about
+	// which files can exist on a pinned tree and only one of them could measure.
+	for _, relPath := range stubOnlyForOverlay {
+		stub := filepath.Join(work, strings.ReplaceAll(relPath, "/", "_")+"_stub")
+		if err := os.WriteFile(stub, []byte("package main\n"), 0o600); err != nil {
+			t.Fatalf("write overlay stub %s: %v", relPath, err)
+		}
+		replace[filepath.Join(root, filepath.FromSlash(relPath))] = stub
+	}
+
 	blob, err := json.Marshal(map[string]map[string]string{"Replace": replace})
 	if err != nil {
 		t.Fatalf("marshal overlay: %v", err)

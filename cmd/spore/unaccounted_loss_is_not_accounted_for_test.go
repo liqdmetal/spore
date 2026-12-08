@@ -247,6 +247,15 @@ var stubOnlyForOverlay = []string{
 	// leave it undefined and both overlay controls would measure a build
 	// failure instead of the defect.
 	"cmd/spore/message_gaps_status_routes_a_persistence_error_test.go",
+	// Added with the stated-empty pins-file guard. These arms name
+	// pinsFromFileWithState, pinFileStatedEmpty, pinFileAbsent and
+	// pinSources.withFileState, all of which the fix ADDS, so against the pinned
+	// pre-fix mailboxcmd.go they fail to COMPILE and both overlay controls would
+	// report "the fix is not load-bearing" while measuring nothing. MEASURED
+	// 2026-12-22: the full-suite run after adding that guard failed here twice
+	// with "undefined: pinsFromFileWithState" at six sites and "type pinSources
+	// has no field or method withFileState".
+	"cmd/spore/stated_empty_pin_file_is_not_an_absent_one_test.go",
 }
 
 // overlayRun writes the given pinned blobs into a temp tree and re-runs the
