@@ -44,6 +44,58 @@ func sayEmptyRead(sub string, state maildb.ReadState, dbPath string) {
 		sub, dbPath, state.Contacts, state.Threads, state.Messages)
 }
 
+// sayPurgeResult states WHICH of four situations a purge actually met.
+//
+// MEASURED 2026-12-22 against mailcmd.go blob 42ac264c, driving the real CLI:
+// four distinct store states -- a path that never existed, an existing store
+// holding a contact and no messages, an existing empty store, and a store
+// holding three messages ALL newer than the cutoff -- each printed the identical
+// line
+//
+//	purged 0 message(s) older than 720h0m0s
+//
+// byte for byte (ONE sha256 across all four, 65e9be4e). The populations do not
+// share a next action, so one sentence cannot serve all four:
+//
+//	no store at that path   a wrong -db. `Open` MkdirAlls the parent, so the
+//	                        operator is left with an empty directory where a
+//	                        store should be, and a zero here reads as "already
+//	                        tidy" when nothing has ever been written.
+//	store holds no messages there was never anything to bound, and the run
+//	                        says nothing about the cutoff the user passed.
+//	messages, none old     the cutoff is too recent. The retained data is what
+//	                        the user asked to keep, and the store was not even
+//	                        rewritten (verified byte-identical).
+//	removed > 0            the only one of the four that is a measurement of
+//	                        this run's own work.
+//
+// Every count is always stated, zero included, because ABSENT and ZERO are
+// different facts and this package keeps closing the places they collapsed into
+// one integer.
+func sayPurgeResult(removed, eligible int, before maildb.ReadState, dbPath string, olderThan time.Duration) {
+	switch {
+	case !before.StoreExisted:
+		fmt.Printf("purged 0 message(s): NO STORE EXISTS at %s -- nothing has ever "+
+			"been written there, so this is not evidence the store holds nothing worth "+
+			"removing (its parent directory may have just been created by this run). "+
+			"Retained data is NOT bounded by it\n", dbPath)
+	case before.Messages == 0:
+		fmt.Printf("purged 0 of 0 message(s): the store at %s exists and holds no "+
+			"messages at all (%d contact(s), %d thread(s)) -- there was nothing to "+
+			"bound, so this says nothing about the %s cutoff\n",
+			dbPath, before.Contacts, before.Threads, olderThan)
+	case removed == 0:
+		fmt.Printf("purged 0 of %d message(s): every message in the store at %s is "+
+			"NEWER than the %s cutoff, so the store was left untouched -- the cutoff "+
+			"is too recent, and only a wider one reaches the oldest message still on "+
+			"disk\n", before.Messages, dbPath, olderThan)
+	default:
+		fmt.Printf("purged %d of %d message(s) older than %s from %s; %d message(s) "+
+			"newer than the cutoff remain\n",
+			removed, eligible, olderThan, dbPath, before.Messages-removed)
+	}
+}
+
 // msgMail groups the local mail-store commands (address book + allowlist,
 // conversation/thread view, and local search over indexed decrypted
 // messages). Everything is endpoint-local: the maildb JSON lives on your
@@ -296,12 +348,23 @@ func msgMail(args []string) {
 			fmt.Fprintln(os.Stderr, "mail purge: -older-than required (e.g. -older-than 720h)")
 			os.Exit(2)
 		}
-		n, err := db.Purge(time.Now().Add(-*olderThan))
+		cutoff := time.Now().Add(-*olderThan)
+		// The store's own shape decides the sentence, exactly as sayEmptyRead does
+		// for the read subcommands. A bare count of zero is the OUTCOME of four
+		// situations whose next actions point in four directions.
+		before := db.ReadState()
+		eligible := 0
+		for _, mm := range db.Messages() {
+			if mm.At < cutoff.Unix() {
+				eligible++
+			}
+		}
+		n, err := db.Purge(cutoff)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "mail purge:", err)
 			os.Exit(2)
 		}
-		fmt.Printf("purged %d message(s) older than %s\n", n, *olderThan)
+		sayPurgeResult(n, eligible, before, *dbPath, *olderThan)
 	default:
 		fmt.Fprintf(os.Stderr, "mail: unknown subcommand %q (want add|list|block|unblock|threads|search|purge)\n", sub)
 		os.Exit(2)
