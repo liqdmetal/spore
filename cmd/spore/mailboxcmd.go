@@ -816,6 +816,38 @@ func mailboxGet(args []string) {
 		os.Exit(1)
 	}
 	check(err)
+	// THE TRUST ANCHOR IS A PROPERTY OF THIS DIRECTORY, AND THIS SURFACE NEVER
+	// STATED IT.
+	//
+	// printMessage renders "signed by <key>" for a signature the codec verified,
+	// which is a claim about the ENVELOPE. Whether that key was also CHECKED
+	// AGAINST A PIN is a property of the MAILBOX DIRECTORY: secure.Codec.Pin's
+	// own contract is that an unarmed list accepts ANY validly-signed envelope.
+	// So "signed by <key>" means "enforcement passed" in one directory and
+	// "nobody checked at all" in the other, and this command rendered both
+	// byte-identically.
+	//
+	// MEASURED 2026-12-10 on DESKTOP-V52NF2O by driving the binary built from
+	// HEAD ac7968b9, two mailbox dirs holding the SAME signed record and
+	// differing ONLY in whether pins.json exists:
+	//
+	//   mailbox get -dir <no pins.json>            "signed by abab...ab"
+	//   mailbox get -dir <{"pins":["0000...01"]}>  "signed by abab...ab"
+	//
+	// Byte-identical. `mailbox list` was taught to answer this question and this
+	// surface was not, so the PER-RECORD answer -- which this file's own comment
+	// designates as the one that states attribution per record -- could not tell
+	// an operator whether the attribution it prints was authenticated or merely
+	// recorded.
+	//
+	// reportArmState is the ONE implementation, shared with `mailbox list` rather
+	// than restated here: two renderings of one directory fact is the
+	// two-parsers shape, and the day they disagree the operator believes
+	// whichever surface they happened to run. It stays SILENT when pins.json is
+	// absent -- the documented un-pinned default -- so an unarmed mailbox still
+	// renders exactly as before and `mailbox list`'s byte-exact controls are
+	// untouched.
+	reportArmState(*dir)
 	printMessage("", *msg)
 }
 
