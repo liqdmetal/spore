@@ -123,9 +123,18 @@ type Subscription struct {
 	wg sync.WaitGroup
 
 	// Stats for tests/operators: accepted and dropped payload counts.
+	//
+	// `failed` is the THIRD outcome and it is not a variant of either of the
+	// others. `dropped` is a backlog refusal decided BEFORE the payload left
+	// the queue; `failed` is a payload this subscriber took off its queue and
+	// then could not store. Counting it as accepted would report a lost
+	// message as a delivery, and leaving it in neither -- which is what the
+	// two counters did -- makes accepted+dropped short of the payloads the
+	// queue handed over, with no field stating the shortfall.
 	mu       sync.Mutex
 	accepted int
 	dropped  int
+	failed   int
 }
 
 // HubStats reports fan-out counters. Delivered is the number of payloads handed
@@ -237,11 +246,18 @@ func (h *ScanHub) Stats() HubStats {
 		Unrouted: h.unrouted, Dropped: h.dropped}
 }
 
-// Counts returns this subscriber's accepted and dropped payload counts.
-func (s *Subscription) Counts() (accepted, dropped int) {
+// Counts returns this subscriber's accepted, dropped and failed payload
+// counts.
+//
+// The three are DISJOINT and should account for every payload that left the
+// queue: accepted (the mailbox took it), dropped (the queue was full and the
+// payload never entered), failed (it entered and the store refused it). A
+// caller that needs a single health number must add all three rather than two,
+// or a subscriber whose disk is full reports a perfect delivery record.
+func (s *Subscription) Counts() (accepted, dropped, failed int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.accepted, s.dropped
+	return s.accepted, s.dropped, s.failed
 }
 
 // loop is the single fan-out pump. It never blocks on a subscriber.
@@ -399,6 +415,12 @@ func (s *Subscription) run(ctx context.Context) {
 func (s *Subscription) handle(ctx context.Context, inc chain.Incoming) {
 	out, err := s.mbox.deliverOutcome(ctx, inc, s.codec, s.fetch)
 	if err != nil {
+		// A THIRD OUTCOME, counted as its own. The payload is off the queue and
+		// is not going to be stored, so it is neither accepted nor a backlog
+		// drop -- see the field comment on `failed`.
+		s.mu.Lock()
+		s.failed++
+		s.mu.Unlock()
 		s.report(ctx, fmt.Errorf("mailbox: deliver tx %s: %w", inc.TxID, err))
 		return
 	}
