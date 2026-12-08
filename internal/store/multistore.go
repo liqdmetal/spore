@@ -346,23 +346,93 @@ func (m *MultiStore) Names() []string {
 	return out
 }
 
-// Availability reports, per substrate, whether a CID is retrievable AND
-// CID-verified there. It answers the only question that matters for an
-// archive: how many independent places is this actually recoverable from?
-func (m *MultiStore) Availability(cid [32]byte) map[string]bool {
+// SubstrateState is what ONE substrate can say about a CID, and it has FOUR
+// values because "not there" and "could not be asked" are different facts with
+// opposite remedies.
+type SubstrateState string
+
+const (
+	// SubstrateOK -- the substrate served bytes that hash to the CID. A real
+	// copy: this is the only state that counts toward durability.
+	SubstrateOK SubstrateState = "ok"
+	// SubstrateMissing -- the substrate ANSWERED, and it does not hold the body
+	// (or holds it past its deadline). Remedy: mirror it there again.
+	SubstrateMissing SubstrateState = "missing"
+	// SubstrateMismatch -- the substrate answered with bytes that do NOT hash
+	// to the CID. Remedy: the substrate is corrupt or lying; purge and re-put.
+	SubstrateMismatch SubstrateState = "mismatch"
+	// SubstrateUnasked -- the substrate did not answer at all (network down,
+	// credential expired, daemon not running). NOTHING is known about whether
+	// it holds the body. Remedy: bring the substrate back and ask again.
+	SubstrateUnasked SubstrateState = "unasked"
+)
+
+// AvailabilityStates reports, per substrate, WHICH of the four things it said
+// about a CID.
+//
+// THIS EXISTS BECAUSE ONE BOOLEAN COLLAPSED TWO POPULATIONS WITH OPPOSITE
+// REMEDIES, and the collapse reached an operator as a false verdict.
+//
+// MEASURED 2026-12-22 on DESKTOP-V52NF2O, driving the real Availability over a
+// three-substrate archive whose ONLY copy lives on the substrate that is down:
+//
+//	Availability = map[down:false good:false missing:false]
+//	verified copies 0 | could not be asked 1 | asked and absent 2
+//
+// `spore archive check` then printed "UNRECOVERABLE: no substrate holds a
+// valid copy." and exited 1 -- a verdict about the ARCHIVE, drawn from a
+// substrate that was never asked. The bytes were on that disk the whole time.
+// "How many copies exist" and "how many copies could I verify just now" are
+// different questions, and a mirror that cannot be reached must not be able to
+// declare an intact archive lost.
+//
+// The distinctions come from the store errors this package already publishes:
+// ErrNotFound and ErrExpired are ANSWERED absences, and every other error is an
+// unanswered substrate. A body that arrives and fails the hash test is its own
+// state, because "served the wrong bytes" wants a purge rather than a re-mirror.
+func (m *MultiStore) AvailabilityStates(cid [32]byte) map[string]SubstrateState {
 	m.mu.RLock()
 	subs := make([]Substrate, len(m.subs))
 	copy(subs, m.subs)
 	m.mu.RUnlock()
 
-	out := map[string]bool{}
+	out := map[string]SubstrateState{}
 	for _, s := range subs {
 		body, err := s.Store.Get(cid)
 		if err != nil {
-			out[s.Name] = false
+			// ASKED AND ABSENT is a fact about the ARCHIVE; ANY OTHER ERROR is
+			// a fact about the SUBSTRATE. Only the first may be read as "this
+			// copy is gone".
+			if errors.Is(err, ErrNotFound) || errors.Is(err, ErrExpired) {
+				out[s.Name] = SubstrateMissing
+			} else {
+				out[s.Name] = SubstrateUnasked
+			}
 			continue
 		}
-		out[s.Name] = sha256.Sum256(body) == cid
+		if sha256.Sum256(body) == cid {
+			out[s.Name] = SubstrateOK
+		} else {
+			out[s.Name] = SubstrateMismatch
+		}
+	}
+	return out
+}
+
+// Availability reports, per substrate, whether a CID is retrievable AND
+// CID-verified there. It answers the only question that matters for an
+// archive: how many independent places is this actually recoverable from?
+//
+// IT IS NOW DERIVED FROM AvailabilityStates, so the boolean cannot drift from
+// the four-state reading: true is exactly SubstrateOK, and every other state is
+// false. A caller that needs to tell "gone" from "not asked" must read
+// AvailabilityStates -- this map cannot express the difference, which is the
+// whole reason the states exist.
+func (m *MultiStore) Availability(cid [32]byte) map[string]bool {
+	states := m.AvailabilityStates(cid)
+	out := make(map[string]bool, len(states))
+	for name, state := range states {
+		out[name] = state == SubstrateOK
 	}
 	return out
 }

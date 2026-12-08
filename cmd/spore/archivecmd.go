@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -231,6 +232,7 @@ func archiveCheck(args []string) {
 	check(err)
 
 	avail := ms.Availability(cid)
+	states := ms.AvailabilityStates(cid)
 	names := make([]string, 0, len(avail))
 	for n := range avail {
 		names = append(names, n)
@@ -238,24 +240,87 @@ func archiveCheck(args []string) {
 	sort.Strings(names)
 
 	copies := 0
+	// UNASKED is not MISSING. A substrate that did not answer said NOTHING
+	// about whether it holds the body, and reading that silence as absence is
+	// how an intact archive gets declared lost.
+	unasked := 0
+	mismatched := 0
+	var unaskedNames []string
 	fmt.Printf("cid %s\n\n", *cidHex)
 	for _, n := range names {
 		mark := "MISSING"
-		if avail[n] {
+		switch states[n] {
+		case store.SubstrateOK:
 			mark = "OK"
 			copies++
+		case store.SubstrateUnasked:
+			mark = "UNASKED"
+			unasked++
+			unaskedNames = append(unaskedNames, n)
+		case store.SubstrateMismatch:
+			mark = "CORRUPT"
+			mismatched++
 		}
 		fmt.Printf("  %-8s %s\n", n, mark)
 	}
 	fmt.Printf("\nverified copies: %d\n", copies)
+	if unasked > 0 {
+		fmt.Printf("%d substrate(s) could not be ASKED (%s), so their copies are "+
+			"UNKNOWN rather than absent -- this run does not measure them\n",
+			unasked, strings.Join(unaskedNames, ", "))
+	}
+	if mismatched > 0 {
+		fmt.Printf("%d substrate(s) answered with bytes that do NOT hash to this "+
+			"cid: purge and mirror that body again\n", mismatched)
+	}
+	line, code := archiveVerdict(copies, unasked)
+	fmt.Println(line)
+	if code != 0 {
+		os.Exit(code)
+	}
+
+}
+
+// archiveVerdict is what `spore archive check` concludes, as a PURE function of
+// what the substrates actually said.
+//
+// IT IS PURE SO THE CONCLUSION CAN BE TESTED, and so the one place that decides
+// is one place. The switch it replaces called os.Exit directly, which made the
+// verdict unobservable from a test without driving the whole command.
+//
+// THE VERDICT IT USED TO INVENT. `Availability` mapped EVERY error to false, so
+// a substrate that could not be reached was indistinguishable from one that
+// answered "not here" -- and this command turned that silence into a claim
+// about every substrate: "UNRECOVERABLE: no substrate holds a valid copy",
+// exit 1.
+//
+// MEASURED 2026-12-22 on DESKTOP-V52NF2O over a three-substrate archive whose
+// only copy lived on the substrate that was down:
+//
+//	Availability = map[down:false good:false missing:false]
+//	verified copies 0 | could not be asked 1 | asked and absent 2
+//
+// The bytes were on that disk the whole time. "How many copies exist" and "how
+// many copies could I verify just now" are different questions, and a mirror
+// that cannot be reached must not be able to declare an intact archive lost.
+//
+// EXIT CODES ARE THREE, not two, because the outcomes are three: 0 verified,
+// 2 NOT MEASURED (some substrate never answered, so the question was not
+// answered), 1 answered-and-absent (a real loss). A caller scripting on this
+// must be able to tell "gone" from "I could not look".
+func archiveVerdict(copies, unasked int) (string, int) {
 	switch {
+	case copies == 0 && unasked > 0:
+		return "UNVERIFIED: no copy could be verified, but " +
+			strconv.Itoa(unasked) + " substrate(s) were never asked -- this " +
+			"archive is not shown to be lost, and it is not shown to be safe", 2
 	case copies == 0:
-		fmt.Println("UNRECOVERABLE: no substrate holds a valid copy.")
-		os.Exit(1)
+		return "UNRECOVERABLE: every substrate answered, and not one holds a " +
+			"valid copy.", 1
 	case copies == 1:
-		fmt.Println("AT RISK: a single copy is not durable. Mirror it again.")
+		return "AT RISK: a single copy is not durable. Mirror it again.", 0
 	default:
-		fmt.Println("DURABLE: recoverable from more than one independent substrate.")
+		return "DURABLE: recoverable from more than one independent substrate.", 0
 	}
 }
 
