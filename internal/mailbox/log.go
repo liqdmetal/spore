@@ -533,6 +533,26 @@ type TrimReport struct {
 	// absent, so a pass over an EXISTING empty log still reports NoLog false
 	// and keeps its ten zeros -- the two states stop rendering alike.
 	NoLog bool
+	// AgeRotOff reports that AGE-BASED ROT WAS NOT IN FORCE for this pass,
+	// because the operator set a retention window of 0 or less.
+	//
+	// Without it the report cannot tell its reader which of two opposite passes
+	// it describes. MEASURED 2026-12-09 by driving the real Trim four ways, one
+	// message each, and reading only the rendered line:
+	//
+	//   ttl 30d, message 1h old     kept 1, rotted 0, ...  (all ten zero)
+	//   ttl 0,   message 1h old     kept 1, rotted 0, ...  BYTE-IDENTICAL
+	//   ttl 30d, message 400d old   kept 0, rotted 1, ...
+	//   ttl 0,   message 400d old   kept 1, rotted 0, ...  BYTE-IDENTICAL to row 1
+	//
+	// So "rotted 0" meant BOTH "rot ran and nothing was old enough" and "rot
+	// never ran at all". The second reading is the one an operator acts on
+	// wrongly: a 400-day-old message retained under a policy the user believes
+	// is enforcing a 30-day window, reported on the same line as a healthy pass.
+	// RetentionTextFor states the POLICY on the daemon's startup line; this field
+	// makes the REPORT state whether that policy was applied to the pass it is
+	// describing. Neither surface can answer for the other.
+	AgeRotOff bool
 }
 
 // Lost reports whether this pass destroyed anything, which is the question a
@@ -641,6 +661,14 @@ func (r TrimReport) String() string {
 		// zeros that follow it: this pass examined nothing because there was
 		// nothing to examine, and it deliberately left no file behind.
 		s = "no log file existed, so no pass was made and none was created"
+	}
+	if r.AgeRotOff {
+		// Stated as the POLICY OF THIS PASS, not as a zero, because every zero
+		// below is ambiguous without it: rotted 0 reads as "nothing needed
+		// rotting" when it may mean "nothing was ever considered".
+		s += " (age rot was OFF for this pass: no message was examined against" +
+			" the retention window, so rotted 0 means rot never ran, not that" +
+			" nothing was old enough)"
 	}
 	if r.Future > 0 {
 		s += fmt.Sprintf(" (future: %d record(s) were stamped ahead of this "+
@@ -949,6 +977,10 @@ func (l *MessageLog) Trim(now time.Time, ttl time.Duration) (TrimReport, error) 
 	// report is the record of what the pass did, not of the file it left.
 	return TrimReport{Kept: len(kept), Rotted: rotted, Undated: undated,
 		Future: future, Corrupt: corruptRead,
+		// Stated on the report itself, so a pass that never examined a single
+		// message for age cannot be read as one that examined them all and
+		// found every one of them young.
+		AgeRotOff: ttl <= 0,
 		// An unparsable line is PRESERVED, so it must not be counted as a
 		// destruction: Dropped is the count of lines this pass really did
 		// make unrecoverable.
