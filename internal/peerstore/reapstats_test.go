@@ -119,8 +119,15 @@ func TestReapStatsDisabledReaperReportsNoLoop(t *testing.T) {
 	}
 	// A synchronous Reap via the Store seam is on-access behavior: it must
 	// not touch the reaper's accounting.
-	cid := sha256.Sum256([]byte("on-access reap stays out of reaper stats"))
-	if err := s.Put(cid, []byte("body"), time.Now().Add(-time.Second)); err != nil {
+	// The address is DERIVED from the body it is filed under. DiskStore.Put now
+	// refuses a body that does not hash to the address it is offered under (the
+	// write-leg half of the T6 bar), and this fixture's subject is the REAPER
+	// ACCOUNTING, not addressing: a cid hashed from a different string would trip
+	// the address check first and the arm would measure the wrong refusal.
+	// Assertions below are unchanged.
+	body := []byte("body")
+	cid := sha256.Sum256(body)
+	if err := s.Put(cid, body, time.Now().Add(-time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	if s.Reap(time.Now()) != 1 {

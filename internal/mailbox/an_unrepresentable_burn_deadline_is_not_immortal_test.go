@@ -195,9 +195,14 @@ func TestTheStoreItselfRefusesTheUnrepresentableDeadline(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open disk store: %v", err)
 	}
-	var cid [32]byte
-	cid[0] = 1
-	err = ds.Put(cid, []byte("x"), time.Unix(-9223372036854775808, 0))
+	// The address is DERIVED from the body. DiskStore.Put now refuses a body that
+	// does not hash to the address it is offered under (the write-leg half of the
+	// T6 bar), and this fixture's subject is the DEADLINE bound: a synthetic cid
+	// here would trip the address check first and the arm would measure the wrong
+	// refusal. Assertions below are unchanged.
+	body := []byte("x")
+	cid := crypto.CID(body)
+	err = ds.Put(cid, body, time.Unix(-9223372036854775808, 0))
 	if !errors.Is(err, store.ErrDeadlineUnrepresentable) {
 		t.Fatalf("Put with an unrepresentable deadline -> %v, want "+
 			"ErrDeadlineUnrepresentable", err)

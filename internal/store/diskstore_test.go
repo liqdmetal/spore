@@ -72,11 +72,17 @@ func TestDiskStoreFromURLRejectsInvalidSchemeAndEmptyPath(t *testing.T) {
 
 func TestDiskStoreDeleteAndNotFound(t *testing.T) {
 	s, _ := NewDiskStore(t.TempDir())
-	var cid [32]byte
+	// The address is now DERIVED, not invented. DiskStore.Put refuses a body
+	// that does not hash to the address it is offered under, so a synthetic
+	// [32]byte{} here would be planting the very defect the write leg now
+	// rejects -- this fixture is about delete-and-not-found, and its address
+	// was incidental to that. Same assertions, an address that exists.
+	body := []byte("x")
+	cid := crypto.CID(body)
 	if _, err := s.Get(cid); err != ErrNotFound {
 		t.Fatalf("want ErrNotFound, got %v", err)
 	}
-	if err := s.Put(cid, []byte("x"), time.Now().Add(time.Hour)); err != nil {
+	if err := s.Put(cid, body, time.Now().Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Delete(cid); err != nil {
@@ -159,7 +165,7 @@ func TestDiskStoreExpiresAtExactDeadline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cid := [32]byte{7}
+	cid := crypto.CID([]byte("expired ciphertext"))
 	deadline := time.Unix(time.Now().Unix(), 0)
 	if err := s.Put(cid, []byte("expired ciphertext"), deadline); err != nil {
 		t.Fatal(err)
@@ -204,8 +210,12 @@ func TestDiskStorePutWritesExpBeforeAttemptingBody(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var cid [32]byte
-	copy(cid[:], []byte("force-body-write-failure-cid-32"))
+	// The address is DERIVED from the body, not spelled by hand: Put now
+	// refuses a body that does not hash to the address it is offered under,
+	// and this fixture is about write ORDER, not about addressing. The
+	// occupied path below is what forces the body half to fail.
+	body := []byte("body")
+	cid := crypto.CID(body)
 
 	// Occupy the final body path with a directory so os.Rename(tmp, bodyPath)
 	// is guaranteed to fail (rename cannot replace a non-empty semantic
@@ -214,7 +224,7 @@ func TestDiskStorePutWritesExpBeforeAttemptingBody(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	err = s.Put(cid, []byte("body"), time.Now().Add(time.Hour))
+	err = s.Put(cid, body, time.Now().Add(time.Hour))
 	if err == nil {
 		t.Fatal("expected Put to fail when the body path is occupied by a directory")
 	}

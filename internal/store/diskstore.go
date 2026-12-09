@@ -89,6 +89,49 @@ func (s *DiskStore) expPathMS(cid [32]byte) string {
 }
 
 func (s *DiskStore) Put(cid [32]byte, body []byte, deadline time.Time) error {
+	// A BODY THAT DOES NOT HASH TO ITS OWN ADDRESS IS NOT A BODY THIS STORE MAY
+	// KEEP, and this leg kept it while telling the pusher it had been accepted.
+	//
+	// The read leg was repaired on 2026-12-22 to re-derive the address, and the
+	// sibling write leg (MemStore.Put) was repaired the same day. That commit
+	// names this hole in as many words: "DiskStore.Put is DELIBERATELY NOT
+	// CHANGED in this commit: it has the identical hole, it took six further
+	// fixtures red, and the two legs are separate fixes. Fixing one and
+	// claiming both is the shape this repository keeps paying for." This is the
+	// second half.
+	//
+	// MEASURED 2026-12-22 on DESKTOP-V52NF2O at HEAD 78a378e, through the real
+	// Put/Get pair over a real temp dir:
+	//
+	//   Put(cid, lie, zero)        -> err=<nil>          (the store said yes)
+	//   files on disk after        -> 2                  (.body and .exp)
+	//   Get(cid)                   -> ErrBodyMismatch    (never fetchable)
+	//
+	// So ciphertext sat on disk under an address it does not own, unfetchable for
+	// its whole life, while the pusher was told the store had accepted it and the
+	// read leg later blamed the SUBSTRATE for the caller's own mis-addressing --
+	// two sentinels `store.go` defines apart precisely because the remedies are
+	// opposite: fix the caller, versus distrust the store.
+	//
+	// WHY IT COSTS MORE HERE THAN IN MemStore: this is the durable substrate
+	// behind `spore daemon`, the mailbox, the relay and peerstore, and the orphan
+	// it leaves is on DISK. An unservable `MemStore` entry dies with the process;
+	// this one is reaped only when its TTL happens to pass, and NOT AT ALL when
+	// the deadline was zero (the `.exp` "0" never-expires sentinel). That is the
+	// compost guarantee this store exists to provide, broken by one unvalidated
+	// call from the path that takes an untrusted sender's bytes.
+	//
+	// Checked BEFORE the lock and BEFORE any file is created, for the same reason
+	// MemStore checks before copying: a body that can never be served has no
+	// reason to touch the filesystem, and holding the write lock to reject it
+	// would serialise every honest Put behind a bad one. Refusing here also means
+	// the two-file orphan above cannot be created at all, so there is nothing to
+	// clean up on the refusal path.
+	if sum := crypto.CID(body); sum != cid {
+		return fmt.Errorf("diskstore: body %x does not hash to the address it was "+
+			"offered under: %w (want %x, got %x)", cid, ErrPutBodyMismatch,
+			cid[:8], sum[:8])
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	// A DEADLINE THAT DOES NOT SURVIVE THE MILLISECOND RECORD MUST NOT BE
