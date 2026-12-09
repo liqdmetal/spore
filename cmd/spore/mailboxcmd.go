@@ -707,6 +707,51 @@ func mailboxRun(args []string) {
 	}
 }
 
+// dirExistedBeforeOpen answers whether a mailbox DIRECTORY was already there,
+// which is not a question mailbox.Open can answer for anyone: Open calls
+// os.MkdirAll, so after it returns the directory always exists.
+//
+// It has to be asked BEFORE Open and by a caller that distinguishes the two
+// situations, because the same Open serves both writers (where creating the
+// mailbox is the whole point) and readers (where it is a side effect the
+// operator did not ask for).
+func dirExistedBeforeOpen(dir string) bool {
+	info, err := os.Stat(dir)
+	return err == nil && info.IsDir()
+}
+
+// stateAbsentMailbox names the case where a READ created the thing it read.
+//
+// MEASURED 2026-12-22 on DESKTOP-V52NF2O with the built binary, two runs
+// differing only in whether the directory was already there:
+//
+//	spore mailbox list -dir <never created>  ->  "no messages"  rc 0
+//	spore mailbox list -dir <exists, empty>  ->  "no messages"  rc 0
+//	files under the never-created path       ->  key
+//	sha256 of the two renderings             7972823adaaf888e  (IDENTICAL)
+//
+// The two situations have opposite remedies and this command was giving one
+// answer for both. An empty mailbox needs nothing. A path that held no mailbox
+// means the mail the operator is looking for is somewhere else -- and the key
+// minted here cannot open it, so leaving it behind silently is worse than the
+// wrong words, because it is a real key at a path the operator may later
+// mistake for the mailbox they meant.
+//
+// Said on READ, and only when the read is what created the directory. Nothing
+// is refused and nothing is deleted: mailbox run on a fresh path is legitimate,
+// and removing the directory a caller just made would be a worse surprise than
+// stating it. Open's MkdirAll is untouched, so every writer keeps first-write
+// semantics exactly as before.
+func stateAbsentMailbox(dir string, existed bool) {
+	if existed {
+		return
+	}
+	fmt.Printf("no mailbox existed at %s before this command; listing CREATED "+
+		"one, with a freshly minted key\n", dir)
+	fmt.Println("(that key did not exist before this read, so it cannot open mail sent to a " +
+		"different mailbox -- if you expected mail here, check the -dir path)")
+}
+
 func mailboxList(args []string) {
 	fs := flag.NewFlagSet("mailbox list", flag.ExitOnError)
 	dir := fs.String("dir", "", "mailbox data dir")
@@ -716,8 +761,10 @@ func mailboxList(args []string) {
 		fs.Usage()
 		os.Exit(2)
 	}
+	existed := dirExistedBeforeOpen(*dir)
 	m, err := mailbox.Open(*dir, nil)
 	check(err)
+	stateAbsentMailbox(*dir, existed)
 	msgs, err := m.List()
 	check(err)
 	// ARM STATE IS REPORTED BEFORE THE INBOX, because "is my trust anchor
