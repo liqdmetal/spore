@@ -212,7 +212,33 @@ func (m *Mailbox) publishPrekeyBatch(bundles []ratchet.SPKBundle) error {
 // persist loses one bundle forever but can never serve it twice). Falls
 // back to the static bundle when the batch is empty; ok=false only when
 // neither exists.
-func (m *Mailbox) popPrekey() (ratchet.SPKBundle, bool) {
+// popPrekey answers THREE states, not two, and the third is the one that used
+// to be invisible.
+//
+// A QUEUE THAT COULD NOT BE DURABLY DECREMENTED IS NOT AN EMPTY QUEUE. The
+// durable write below can fail (a full disk, an unrenamable temp file, a
+// directory sitting where the batch file belongs). When it does, the bundle is
+// put back so it is not lost -- and the old signature had nowhere to say so, so
+// it answered `false`, which the handler renders as 404. A sender then gets
+// "this mailbox has no prekeys" while THREE bundles sit queued, and every retry
+// says the same thing. MEASURED 2026-12-09 on DESKTOP-V52NF2O by driving the
+// real GET /prekey handler:
+//
+//     A  genuinely exhausted (no batch, no static)   404  "404 page not found"
+//     B  3 bundles queued, batch file un-renameable  404  "404 page not found"
+//     C  healthy, 2 queued                           200  a bundle
+//
+// A and B were BYTE-IDENTICAL. That is ABSENT-vs-ZERO on the prekey axis: "I
+// have none" and "I have three and cannot hand you one" are opposite facts with
+// opposite remedies (wait for a refill vs fix the mailbox's storage), and the
+// sender could not tell them apart.
+//
+// So the error is returned rather than swallowed. `ok` keeps its meaning -- a
+// bundle was produced -- and `err` names the case where one was NOT produced for
+// a reason other than exhaustion. Callers that only care whether a bundle came
+// back may ignore err, but they then keep the old ambiguity, which is why the
+// handler does not.
+func (m *Mailbox) popPrekey() (ratchet.SPKBundle, bool, error) {
 	m.prekeyMu.Lock()
 	defer m.prekeyMu.Unlock()
 	if len(m.batch) > 0 {
@@ -224,14 +250,17 @@ func (m *Mailbox) popPrekey() (ratchet.SPKBundle, bool) {
 			// Restore on failure: better to risk re-serving (same behavior
 			// as the pre-batch static model) than to lose the whole batch.
 			m.batch = append([]ratchet.SPKBundle{b}, m.batch...)
-			return ratchet.SPKBundle{}, false
+			// AND SAY SO. The queue is intact and the bundle is still here;
+			// what failed is the durable record of the pop, so the honest
+			// answer is "not now, and not because I am empty".
+			return ratchet.SPKBundle{}, false, err
 		}
-		return b, true
+		return b, true, nil
 	}
 	if m.prekey != nil {
-		return *m.prekey, true
+		return *m.prekey, true, nil
 	}
-	return ratchet.SPKBundle{}, false
+	return ratchet.SPKBundle{}, false, nil
 }
 
 func writePrekeyBatch(dir string, bundles []ratchet.SPKBundle) error {
@@ -318,7 +347,16 @@ func (m *Mailbox) handlePrekey(w http.ResponseWriter, r *http.Request) {
 		// Pop one single-use bundle when a batch is queued: two senders
 		// fetching concurrently can never receive the same OPK. Falls back
 		// to the static bundle when the batch is exhausted.
-		b, ok := m.popPrekey()
+		b, ok, popErr := m.popPrekey()
+		if popErr != nil {
+			// NOT 404. The queue is not empty -- this mailbox holds bundles it
+			// could not durably hand out, so the sender must retry rather than
+			// conclude the owner has none. The cause is deliberately NOT echoed:
+			// this endpoint is public, and the underlying error carries a
+			// filesystem path.
+			http.Error(w, "prekey queue could not be updated; retry", http.StatusServiceUnavailable)
+			return
+		}
 		if !ok {
 			http.NotFound(w, r)
 			return

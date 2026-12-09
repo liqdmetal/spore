@@ -46,7 +46,10 @@ func TestPrekeyBatchServesEachBundleExactlyOnce(t *testing.T) {
 
 	seen := map[uint32]bool{}
 	for i := 0; i < 3; i++ {
-		b, ok := m.popPrekey()
+		b, ok, err := m.popPrekey()
+		if err != nil {
+			t.Fatalf("pop %d: %v", i, err)
+		}
 		if !ok {
 			t.Fatalf("pop %d returned not-ok", i)
 		}
@@ -59,7 +62,7 @@ func TestPrekeyBatchServesEachBundleExactlyOnce(t *testing.T) {
 		t.Fatalf("served %d distinct OPKs, want 3", len(seen))
 	}
 	// Batch exhausted, no static prekey -> pop fails.
-	if _, ok := m.popPrekey(); ok {
+	if _, ok, err := m.popPrekey(); err != nil || ok {
 		t.Fatal("pop succeeded on exhausted batch with no static prekey")
 	}
 }
@@ -78,17 +81,23 @@ func TestPrekeyBatchFallsBackToStaticWhenExhausted(t *testing.T) {
 		t.Fatal(err)
 	}
 	// First pop: the batch bundle (OPK id 7).
-	b, ok := m.popPrekey()
+	b, ok, err := m.popPrekey()
+	if err != nil {
+		t.Fatalf("first pop: %v", err)
+	}
 	if !ok || b.OPKID != 7 {
 		t.Fatalf("first pop = %+v ok=%v, want OPKID 7", b, ok)
 	}
 	// Second pop: batch empty, falls back to the static bundle.
-	b2, ok := m.popPrekey()
+	b2, ok, err := m.popPrekey()
+	if err != nil {
+		t.Fatalf("fallback pop: %v", err)
+	}
 	if !ok || b2 != static {
 		t.Fatalf("fallback pop = %+v ok=%v, want static %+v", b2, ok, static)
 	}
 	// Static keeps serving (it's the degraded fallback, not single-use).
-	if _, ok := m.popPrekey(); !ok {
+	if _, ok, err := m.popPrekey(); err != nil || !ok {
 		t.Fatal("static fallback stopped serving")
 	}
 }
@@ -103,7 +112,7 @@ func TestPrekeyBatchPersistsAcrossRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Consume one; the shrunken batch must be durable.
-	if _, ok := m.popPrekey(); !ok {
+	if _, ok, err := m.popPrekey(); err != nil || !ok {
 		t.Fatal("pop failed")
 	}
 	m2, err := Open(dir, nil)
@@ -113,7 +122,10 @@ func TestPrekeyBatchPersistsAcrossRestart(t *testing.T) {
 	if got := m2.PrekeyBatchLen(); got != 1 {
 		t.Fatalf("batch len after restart = %d, want 1 (consumed bundle must NOT resurrect)", got)
 	}
-	b, ok := m2.popPrekey()
+	b, ok, err := m2.popPrekey()
+	if err != nil {
+		t.Fatalf("after-restart pop: %v", err)
+	}
 	if !ok || b.OPKID != 2 {
 		t.Fatalf("after-restart pop = %+v ok=%v, want OPKID 2", b, ok)
 	}
