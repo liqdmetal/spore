@@ -742,12 +742,12 @@ func dirExistedBeforeOpen(dir string) bool {
 // and removing the directory a caller just made would be a worse surprise than
 // stating it. Open's MkdirAll is untouched, so every writer keeps first-write
 // semantics exactly as before.
-func stateAbsentMailbox(dir string, existed bool) {
+func stateAbsentMailbox(dir string, existed bool, verb string) {
 	if existed {
 		return
 	}
-	fmt.Printf("no mailbox existed at %s before this command; listing CREATED "+
-		"one, with a freshly minted key\n", dir)
+	fmt.Printf("no mailbox existed at %s before this command; %s CREATED "+
+		"one, with a freshly minted key\n", dir, verb)
 	fmt.Println("(that key did not exist before this read, so it cannot open mail sent to a " +
 		"different mailbox -- if you expected mail here, check the -dir path)")
 }
@@ -764,7 +764,7 @@ func mailboxList(args []string) {
 	existed := dirExistedBeforeOpen(*dir)
 	m, err := mailbox.Open(*dir, nil)
 	check(err)
-	stateAbsentMailbox(*dir, existed)
+	stateAbsentMailbox(*dir, existed, "listing")
 	msgs, err := m.List()
 	check(err)
 	// ARM STATE IS REPORTED BEFORE THE INBOX, because "is my trust anchor
@@ -893,8 +893,30 @@ func mailboxGet(args []string) {
 		fs.Usage()
 		os.Exit(2)
 	}
+	// A LOOKUP IS ALSO A READ, AND THIS ONE CREATED THE MAILBOX TOO.
+	//
+	// `mailbox list` was taught to state this; `mailbox get` reaches the same
+	// `mailbox.Open`, which calls os.MkdirAll and mints a long-term key when the
+	// directory is absent. MEASURED 2026-12-22 on DESKTOP-V52NF2O with the built
+	// binary, two runs differing only in whether the directory existed:
+	//
+	//   get -dir <never created>   stderr: no message with id "deadbeef"  rc 1
+	//   get -dir <exists, empty>   stderr: no message with id "deadbeef"  rc 1
+	//   sha256 of the two combined renderings        108fc7c8258a9916  IDENTICAL
+	//   files under the never-created path           key   (freshly minted)
+	//
+	// So a mistyped -dir produced the identical output to a correct one and left
+	// a real key at a path the operator never meant to populate. The absence
+	// sentence stays exactly as it is -- the id really is absent from the
+	// readable log, and this still exits 1 -- because what was wrong is that the
+	// answer silently spoke for a mailbox this command had just invented.
+	//
+	// Stated BEFORE the lookup, like the listing does: the fact is about the
+	// directory, not about the id, and it holds whether or not the id is found.
+	existed := dirExistedBeforeOpen(*dir)
 	m, err := mailbox.Open(*dir, nil)
 	check(err)
+	stateAbsentMailbox(*dir, existed, "this lookup")
 	msg, err := m.Get(fs.Arg(0))
 	if errors.Is(err, store.ErrNotFound) {
 		// AN ABSENCE FROM THE READABLE LOG IS NOT PROOF THE MESSAGE NEVER
