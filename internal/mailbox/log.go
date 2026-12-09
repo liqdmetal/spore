@@ -503,6 +503,36 @@ type TrimReport struct {
 	// The pass destroyed the recoverable class and retained the unrecoverable
 	// one, inverting both halves of P0-5 in a single run.
 	Unparsed int
+	// NoLog reports that THERE WAS NO LOG FILE when the pass ran, so the pass
+	// examined nothing and left nothing behind.
+	//
+	// MEASURED 2026-12-23 on DESKTOP-V52NF2O, driving the real Mailbox over a
+	// fresh directory: `Mailbox.Open` does NOT create messages.log, and the
+	// first trim then REWROTE the nothing that was there, via temp-file and
+	// rename, into a 0-byte messages.log.
+	//
+	//     after Open    messages.log absent
+	//     TrimLog       err=<nil>  kept 0, rotted 0, undated 0, corrupt 0,
+	//                             dropped 0, unreadable 0, reclaimed 0,
+	//                             future 0, reencrypted 0, unparsed 0
+	//     after Trim    messages.log EXISTS (0 bytes)
+	//
+	// The report had no word for it, and every verdict predicate -- Lost(),
+	// Repaired(), Preserved() -- is false on all ten zero counts, so
+	// trimAlertLine returned "" and BOTH daemons logged nothing. An operator's
+	// directory went from "this mailbox holds no log" to "this mailbox holds
+	// an empty log" with no event recorded anywhere.
+	//
+	// That is the absent-vs-zero shape this package keeps closing, one surface
+	// over: the REPORT said a pass happened, and the FILESYSTEM said the
+	// mailbox had been written to. Neither was false on its own; the pair was.
+	//
+	// A field rather than a silence: skipping the rewrite and saying nothing
+	// would have been a second silent behaviour change, which is the defect
+	// class this fix exists to remove. NoLog is true only when the file was
+	// absent, so a pass over an EXISTING empty log still reports NoLog false
+	// and keeps its ten zeros -- the two states stop rendering alike.
+	NoLog bool
 }
 
 // Lost reports whether this pass destroyed anything, which is the question a
@@ -606,6 +636,12 @@ func (r TrimReport) String() string {
 		"reclaimed %d, future %d, reencrypted %d, unparsed %d",
 		r.Kept, r.Rotted, r.Undated, r.Corrupt, r.Dropped, r.Unreadable,
 		r.Reclaimed, r.Future, r.Reencrypted, r.Unparsed)
+	if r.NoLog {
+		// Stated, not silent, and stated FIRST because it explains the ten
+		// zeros that follow it: this pass examined nothing because there was
+		// nothing to examine, and it deliberately left no file behind.
+		s = "no log file existed, so no pass was made and none was created"
+	}
 	if r.Future > 0 {
 		s += fmt.Sprintf(" (future: %d record(s) were stamped ahead of this "+
 			"machine's clock by more than %s, so no TTL could ever expire them; "+
@@ -681,6 +717,39 @@ func (r TrimReport) String() string {
 func (l *MessageLog) Trim(now time.Time, ttl time.Duration) (TrimReport, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	// NO LOG IS NOT AN EMPTY LOG, AND A PASS MUST NOT CREATE ONE.
+	//
+	// readAllSplit answers "no file" with an empty read, which is correct for
+	// a READER: there is nothing to read. A trim is a REWRITE, and the code
+	// below cannot tell the two states apart from `all` alone -- so it opened
+	// the temp file, wrote nothing, and renamed it over a path that had never
+	// existed. Measured shape and the full argument live on TrimReport.NoLog.
+	//
+	// Checked with Stat rather than folded into readAllSplit so the reader
+	// keeps its own meaning: reading an absent log is genuinely empty, and
+	// only the rewrite has to know the difference.
+	_, statErr := os.Stat(l.path)
+	if os.IsNotExist(statErr) {
+		// The in-memory view already describes an absent log (readAllSplit
+		// zeroes every counter for this case), but the counts are taken from
+		// this same pass so a caller cannot read a stale field. No file is
+		// created, nothing is renamed, and NoLog says which of the two states
+		// this was.
+		l.index = map[string]bool{}
+		l.corrupt = 0
+		l.legacy = 0
+		l.unreadableLines = 0
+		l.unparsedLines = 0
+		l.destroyedLines = 0
+		l.legacyKeys = map[string]bool{}
+		return TrimReport{NoLog: true}, nil
+	} else if statErr != nil {
+		// A log that exists and cannot be examined is NOT "no log": the
+		// bytes may still be there under a permission the process lost, and
+		// rewriting from an empty read would destroy them. Same rule the
+		// wrong-key case already enforces.
+		return TrimReport{}, statErr
+	}
 	all, pres, err := l.readAllSplit()
 	if err != nil {
 		return TrimReport{}, err
