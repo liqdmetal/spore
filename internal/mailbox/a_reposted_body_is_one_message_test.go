@@ -180,9 +180,18 @@ func TestAControlAShortTextWhisperStillDedupesOnItsTxID(t *testing.T) {
 	if got := deliverAt(t, m, inc, nil); len(got) != 1 {
 		t.Fatalf("text whisper stored %d messages, want 1", len(got))
 	}
-	// The same on-chain payload re-scanned (restart) must not duplicate.
-	if got := deliverAt(t, m, inc, nil); len(got) != 1 {
-		t.Fatalf("re-scanned text whisper returned %d messages, want 1", len(got))
+	// The same on-chain payload re-scanned (restart) must not duplicate. The
+	// TEETH of this control are the ROW COUNT below: "prefer the CID" written
+	// as "ignore the txid" would store the whisper twice, and only List() can
+	// see that. What the re-scan RETURNS is a different fact, and asserting it
+	// here conflated the two: it required the re-scan to hand back the record,
+	// which is the re-announcement `a21c127` removed from the long path and
+	// which the text path kept until this change. A held whisper is returned
+	// empty now, exactly like a held body, and the store is unchanged.
+	if got := deliverAt(t, m, inc, nil); len(got) != 0 {
+		t.Fatalf("re-scanned text whisper re-announced %d message(s), want 0; "+
+			"a restart must not notify the recipient about mail they already have",
+			len(got))
 	}
 	all, _ := m.List()
 	if len(all) != 1 {

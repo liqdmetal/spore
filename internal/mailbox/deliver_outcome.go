@@ -114,7 +114,27 @@ func (m *Mailbox) deliverOutcome(ctx context.Context, inc chain.Incoming, codec 
 		if err := m.log.Add(msg); err != nil {
 			return deliverOutcome{}, err
 		}
-		return deliverOutcome{msgs: []Message{msg}, accepted: true, alreadyHeld: had}, nil
+		// A HELD TEXT WHISPER IS NOT RE-ANNOUNCED, for the reason the long
+		// path already states in receiveLongOutcome: `RunScanner` feeds every
+		// returned message to the notify callback, and a restart re-scans the
+		// txs it has already seen. MEASURED 2026-12-09 at d616d7e by driving
+		// the real deliverOutcome twice over one canonical text payload:
+		//
+		//	first  msgs=1 accepted=true  alreadyHeld=false
+		//	re-post msgs=1 accepted=true  alreadyHeld=true
+		//
+		// so the recipient was told about the same whisper twice on the one
+		// path the product exists to run. The long branch was fixed for this
+		// in a21c127 and the text branch kept returning the record; the store
+		// is unchanged either way (one row), only the announcement differs.
+		//
+		// `accepted` stays TRUE: the body is durably ours, so a burner must
+		// still compost the slot. The two facts a caller needs are separate.
+		stored := []Message{msg}
+		if had {
+			stored = nil
+		}
+		return deliverOutcome{msgs: stored, accepted: true, alreadyHeld: had}, nil
 	}
 	eph, cid, ptrSigPub, ptrCause := decodePointerCause(codec, inc.Payload)
 	if ptrCause == whisper.RefusalNone {
