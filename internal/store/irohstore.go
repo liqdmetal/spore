@@ -322,9 +322,6 @@ func (s *IrohStore) GetWithLocator(cid [32]byte, locator [32]byte) ([]byte, erro
 	if len(out) > maxIrohBodyBytes {
 		return nil, fmt.Errorf("irohstore: fetched body exceeds the %d-byte limit", maxIrohBodyBytes)
 	}
-	if known && len(out) != entry.Size {
-		return nil, errors.New("irohstore: fetched body size does not match local index")
-	}
 	if sha256.Sum256(out) != cid {
 		// ErrBodyMismatch, NOT a bare error. Same repair as ipfsstore's read leg and
 		// as MultiStore's "CORRUPTION IS NOT ABSENCE", applied where the bytes came
@@ -348,14 +345,29 @@ func (s *IrohStore) GetWithLocator(cid [32]byte, locator [32]byte) ([]byte, erro
 		// "INTEGRITY FAILURE" stays: an operator needs to know WHICH mirror lied,
 		// and irohstore_locator_test.go pins that wording.
 		//
-		// LEFT OPEN ON PURPOSE, recorded rather than silently widened: the
-		// `len(out) != entry.Size` branch above fires BEFORE this one, so a
-		// substituted body of a different length still reports a size disagreement
-		// rather than ErrBodyMismatch. That is the same terminal-drop question on a
-		// different check, and whether a size disagreement should inherit the
-		// mismatch sentinel or its own is a call this file makes now -- an arm in
-		// the pin below records it as open rather than letting it look closed.
+		// THE SIZE CHECK USED TO RUN FIRST, AND THIS PARAGRAPH USED TO RECORD THAT
+		// AS AN OPEN ITEM. Comparing `len(out)` against the index before hashing
+		// meant a substituted body of a DIFFERENT LENGTH never reached this arm: it
+		// left through a bare `errors.New("...size does not match local index")`,
+		// which no caller switches on. internal/relay/relay.go:947 drops
+		// ErrBodyMismatch terminally and retries EVERY other read error, so that
+		// ordering made a substitution look transient and the relay would retry it
+		// to the burn deadline -- the exact outcome the sentinel exists to prevent.
+		//
+		// The digest is the authoritative commitment, so it is asked FIRST. It is
+		// also the right order on cost: when the digest matches, the size comparison
+		// is redundant, because these bytes are definitionally the ones stored.
 		return nil, fmt.Errorf("irohstore: INTEGRITY FAILURE: fetched body digest mismatch: %w", ErrBodyMismatch)
+	}
+	// THE DIGEST MATCHED, SO THESE *ARE* THE BYTES THE SENDER COMMITTED TO. A Size
+	// disagreement here is a STALE LOCAL INDEX, not a lying provider -- the caller
+	// is genuinely holding the right bytes under the right address. It keeps its
+	// own error deliberately, for the same reason ErrBodyTooLarge is named apart
+	// from ErrBodyMismatch: a stale index wants its index rebuilt, while a
+	// substitution wants the substrate distrusted. Collapsing them would tell an
+	// operator to distrust a store that told the truth.
+	if known && len(out) != entry.Size {
+		return nil, errors.New("irohstore: fetched body size does not match local index")
 	}
 	return out, nil
 }
