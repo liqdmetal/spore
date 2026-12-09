@@ -42,6 +42,7 @@ package main
 // list while its predicate says the work is absent.
 
 import (
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -291,12 +292,32 @@ func xmrDecisionIsStated(t *testing.T) bool {
 // work nobody did. So the match is a CALL now, parsed rather than grepped:
 // `metricsRegistersInSource` accepts a file only when an AST call to
 // Handle/HandleFunc/ServeMux takes `/metrics` as a literal argument.
-func metricsHandlersInSpore(t *testing.T, root string) []string {
+// metricsHandlersInDir scans the non-test .go files of cmd/spore under root and
+// returns the ones that REGISTER a `/metrics` handler.
+//
+// It returns an ERROR for any file it cannot open. That is the whole point of
+// the split from `metricsHandlersInSpore`: an entry os.ReadDir lists but
+// os.ReadFile cannot open used to be skipped with `continue`, so the package
+// was counted as having no handler and the roadmap's `metrics` item read as
+// OPEN on a measurement that never happened. Both directions of that error are
+// the same defect; this is the direction that looks like diligence, because the
+// census returns a confident zero rather than a complaint.
+//
+// MEASURED 2026-12-09 on DESKTOP-V52NF2O at blob ecbfcd0d, over two package
+// trees differing ONLY in whether the registering file can be read. Both hold a
+// file named metrics.go declaring mux.HandleFunc("/metrics", nil); in the second
+// it is a broken symlink, so ReadDir lists it and ReadFile fails:
+//
+//	control, readable      -> [metrics.go]   (1 handler)
+//	same name, unreadable  -> []             (0 handlers)
+//
+// The zero is not an observation, it is an absence wearing one.
+func metricsHandlersInDir(t *testing.T, root string) ([]string, error) {
 	t.Helper()
 	dir := filepath.Join(root, "cmd", "spore")
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		t.Fatalf("read %s: %v", dir, err)
+		return nil, fmt.Errorf("read %s: %w", dir, err)
 	}
 	var hits []string
 	for _, e := range entries {
@@ -306,11 +327,22 @@ func metricsHandlersInSpore(t *testing.T, root string) []string {
 		}
 		b, err := os.ReadFile(filepath.Join(dir, e.Name()))
 		if err != nil {
-			continue
+			return nil, fmt.Errorf("read %s: %v -- this file could not be "+
+				"read, so the metrics census cannot say whether the endpoint "+
+				"shipped", e.Name(), err)
 		}
 		if metricsRegistersInSource(t, e.Name(), b) {
 			hits = append(hits, e.Name())
 		}
+	}
+	return hits, nil
+}
+
+func metricsHandlersInSpore(t *testing.T, root string) []string {
+	t.Helper()
+	hits, err := metricsHandlersInDir(t, root)
+	if err != nil {
+		t.Fatal(err)
 	}
 	return hits
 }
