@@ -45,10 +45,47 @@ func (m *Mailbox) loadRefusals() error {
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return fmt.Errorf("decode %s: %w", refusalsFile, err)
 	}
+	// A RECORD THAT EXISTS AND HOLDS `null` IS NOT A RECORD WITH NO REFUSALS.
+	//
+	// `json.Unmarshal([]byte("null"), &raw)` leaves raw nil and returns no
+	// error, so a truncated or hand-edited file whose entire body is `null`
+	// loaded as a clean empty map -- byte-identical downstream to a mailbox
+	// that has never refused anything. `writeRefusals` always writes an
+	// OBJECT, so a `null` here was not written by this code and cannot be
+	// trusted to mean "none".
+	//
+	// MEASURED 2026-12-09 on DESKTOP-V52NF2O, driving the real Open over a
+	// mailbox dir per case:
+	//     refusals.json = `null`   -> counts={}            recordErr=<nil>
+	//     refusals.json = `{}`     -> counts={}            recordErr=<nil>
+	// The first is a corrupt record reported as an empty one.
+	if raw == nil {
+		return fmt.Errorf("%s holds null rather than an object, so its "+
+			"refusal counts are UNKNOWN rather than zero", refusalsFile)
+	}
 	m.refusalMu.Lock()
 	defer m.refusalMu.Unlock()
 	m.refusals = make(map[whisper.RefusalCause]int, len(raw))
 	for k, v := range raw {
+		// A NEGATIVE COUNT IS A RECORD NO CODE PATH CAN PRODUCE.
+		//
+		// This loop used to read `if v > 0`, which silently DROPPED such a
+		// count: the key vanished from RefusalCounts() while `refusalErr`
+		// stayed nil, so `mailbox list` said nothing at all -- the exact
+		// absent-vs-zero shape this file exists to fix, one layer down. A
+		// count is a cardinality and cannot be negative, so the record is
+		// corrupt and the honest answer is UNKNOWN, not "none refused".
+		//
+		// MEASURED 2026-12-09, same probe:
+		//     {"sender_not_pinned": -3, "not_envelope": 2}
+		//       -> counts={not_envelope:2}  recordErr=<nil>
+		// The -3 disappeared with no error, exactly as the 999 phantom
+		// cause would have if it had been filtered instead of named.
+		if v < 0 {
+			return fmt.Errorf("%s holds %d refusals for cause %q, which "+
+				"cannot be a count: the record is corrupt and its counts "+
+				"are UNKNOWN", refusalsFile, v, k)
+		}
 		if v > 0 {
 			m.refusals[whisper.RefusalCause(k)] = v
 		}
