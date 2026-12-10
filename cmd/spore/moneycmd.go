@@ -147,13 +147,26 @@ func msgPayE2(args []string) {
 }
 
 // msgReceipts lists the local invoice/payment ledger (newest first),
-// optionally filtered to one session, and optionally exported as JSON.
+// optionally filtered to one session, optionally exported as JSON, and with
+// -prune it is the user's own retention control over that ledger (roadmap P0-5).
 func msgReceipts(args []string) {
 	fs := flag.NewFlagSet("msg receipts", flag.ExitOnError)
 	receiptsFile := fs.String("receipts", "receipts.json", "ledger file to read")
 	sessionHex := fs.String("session", "", "only show records for this 16-hex session")
 	out := fs.String("out", "", "export the filtered ledger to this JSON file")
+	prune := fs.Bool("prune", false, "delete every record older than -older-than from the ledger (retention)")
+	olderThan := fs.Duration("older-than", 0, "with -prune: drop records older than this (e.g. 720h)")
 	_ = fs.Parse(args)
+	if *prune {
+		if *olderThan <= 0 {
+			fmt.Fprintln(os.Stderr, "msg receipts: -prune requires -older-than (e.g. -older-than 720h)")
+			os.Exit(2)
+		}
+		res, err := receipts.Prune(*receiptsFile, time.Now().Add(-*olderThan))
+		check(err)
+		sayReceiptPruneResult(res, *receiptsFile, *olderThan)
+		return
+	}
 	recs, err := receipts.List(*receiptsFile, *sessionHex)
 	check(err)
 	if *out != "" {
@@ -173,6 +186,42 @@ func msgReceipts(args []string) {
 			time.Unix(r.At, 0).Format("01-02 15:04"), r.Kind, r.Direction,
 			formatAmount(r.Asset, r.Atomic)+" "+r.Asset, shortOrDash(r.InvoiceID),
 			shortTx(r.TxID), shortOrDash(r.Note))
+	}
+}
+
+// sayReceiptPruneResult states WHICH situation a prune actually met, with every
+// count always printed, zero included.
+//
+// The five situations do not share a next action, so one sentence cannot serve
+// them, and a bare "removed 0" is the OUTCOME of four of them:
+//
+//	no ledger at that path   a wrong -receipts. Append creates the file lazily, so
+//	                        a zero here reads as "already tidy" when nothing has
+//	                        ever been written and retention is unbounded.
+//	empty ledger            there was never anything to bound.
+//	the prune removed none  the cutoff is too recent; the data kept is what the
+//	                        user asked to keep and the file was left byte-identical.
+//	records aged out        the only situation that reports this run's own work.
+//	unparseable lines       lines that are neither kept nor aged out. List drops
+//	                        them silently while reading; a prune must count them
+//	                        or it reports accounting it did not do.
+func sayReceiptPruneResult(res receipts.PruneResult, path string, olderThan time.Duration) {
+	switch {
+	case !res.Existed:
+		fmt.Printf("pruned 0 record(s): NO LEDGER EXISTS at %s -- nothing has ever been "+
+			"written there, so this is not evidence the ledger holds nothing worth removing "+
+			"(the writer creates it lazily). Retained money metadata is NOT bounded by it\n", path)
+	case res.Removed == 0 && res.Unparseable == 0:
+		fmt.Printf("pruned 0 of %d record(s): every record in %s is NEWER than the %s cutoff, "+
+			"so the ledger was left untouched -- only a wider -older-than reaches the oldest "+
+			"record still on disk\n", res.Kept, path, olderThan)
+	default:
+		fmt.Printf("pruned %d of %d record(s) older than %s from %s; %d record(s) newer than the "+
+			"cutoff remain", res.Removed, res.Removed+res.Kept, olderThan, path, res.Kept)
+		if res.Unparseable > 0 {
+			fmt.Printf("; %d unparseable line(s) were discarded and are in NEITHER count", res.Unparseable)
+		}
+		fmt.Print("\n")
 	}
 }
 

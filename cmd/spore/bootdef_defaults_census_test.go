@@ -100,7 +100,15 @@ const boolCensusPinnedTrueDefaults = 3
 // nothing. It is registered because the usage block and doctortor.go both
 // documented `spore doctor -tor` while no flag existed, so the command died on
 // its own advertised flag (measured: "flag provided but not defined: -tor").
-const boolCensusPinnedSites = 61
+// Its own help text calls itself destructive to confidentiality so
+// an operator meets the cost at the moment they are asked.
+// MEASURED 2026-12-10: 62, up from 61 by ONE, `-prune` on `msg receipts`. It
+// defaults to FALSE, so the default-on population is untouched: pruning destroys
+// records in the user's own money ledger and must never happen unless asked.
+// It exists because roadmap P0-5 requires a retention policy the user controls,
+// and the sibling store already had one (`mail purge -older-than`) while the
+// money ledger had an append-only write path and no bound at all.
+const boolCensusPinnedSites = 62
 
 // justifiedTrueDefaults names every bool that is ON unless the user says
 // otherwise, with the reason its ON state is the safe one.
