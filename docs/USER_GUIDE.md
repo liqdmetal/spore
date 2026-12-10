@@ -193,7 +193,10 @@ For more than one person at once, someone runs a **channel box** — a rendezvou
 point that relays short, TTL-bounded lines and tracks who's online.
 
 - **Public rooms** are readable live by anyone; lines expire after the box's
-  TTL (`-linettl`, default 15 min) and are gone.
+  TTL (`-linettl`, default 168h / 7 days) and are gone. A value of 0 or less
+  does NOT mean "never rot" on this surface: the box refuses it and enforces
+  15 minutes, and its startup line says so.
+
 - **Private rooms** are sealed to a channel key that the box never holds — the
   box stores ciphertext it cannot read. Share the key with your friends out of
   band.
@@ -300,7 +303,7 @@ Be clear-eyed about what spore does *not* hide:
 | `spore keygen` | Print a fresh medium-term key (pub + priv hex) for the Model A mailbox mode. |
 | `spore daemon -listen :PORT -dir DIR -priv HEX -rpc URL [-rpc-login u:p]` | Run a recipient mailbox: durable HTTP inbox + chain scanner that decrypts and burns bodies (Model A). |
 | `spore send -to ADDR -peer-pub HEX -peer-inbox URL -msg TEXT [-ttl 1h] [-rpc URL]` | Model A: encrypt to the recipient's medium-term key, push the body to their inbox, post an anchor. |
-| `spore channel -listen :PORT [-linettl 15m] [-presencettl 1m]` | Run an IRC-style channel box (public/private rooms, presence, TTL lines). |
+| `spore channel -listen :PORT [-linettl 168h] [-presencettl 1m]` | Run an IRC-style channel box (public/private rooms, presence, TTL lines). |
 | `spore chat -box URL -channel NAME -nick X [-key HEX] [-interval 3s] [-say TEXT] [-online]` | Join a channel box room: tail it, post a line, list who's online, or decrypt a private room. |
 | `spore web -listen :PORT [-cert C -key K] [-wallet-rpc URL]` | Run a channel box **and** serve the in-browser chat UI on the same origin; optional HTTPS. |
 

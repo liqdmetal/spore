@@ -540,7 +540,9 @@ func channelserve(args []string) {
 		fmt.Fprintln(os.Stderr, "channel:", err)
 		os.Exit(2)
 	}
-	log.Printf("channel box on %s (lines rot after %s; presence %s)", *listen, *linettl, *presencettl)
+	log.Printf("channel box on %s (lines rot after %s; presence %s)", *listen,
+		retentionInForce("linettl", *linettl, b.LineRetention()),
+		retentionInForce("presencettl", *presencettl, b.PresenceRetention()))
 	// A count nobody displays is the same defect as a guard nobody calls: the
 	// box now records its compost passes, so publish them where the continuity
 	// watchdog already looks.
@@ -722,10 +724,12 @@ func webchat(args []string) {
 	}()
 	var serveErr error
 	if *cert != "" && *key != "" {
-		log.Printf("spore web chat on https://%s  (public+private rooms, presence; lines rot after %s)", *listen, *linettl)
+		log.Printf("spore web chat on https://%s  (public+private rooms, presence; lines rot after %s)", *listen,
+			retentionInForce("linettl", *linettl, b.LineRetention()))
 		serveErr = srv.ListenAndServeTLS(*cert, *key)
 	} else {
-		log.Printf("spore web chat on http://%s  (public+private rooms, presence; lines rot after %s)", *listen, *linettl)
+		log.Printf("spore web chat on http://%s  (public+private rooms, presence; lines rot after %s)", *listen,
+			retentionInForce("linettl", *linettl, b.LineRetention()))
 		serveErr = srv.ListenAndServe()
 	}
 	if serveErr != nil && serveErr != http.ErrServerClosed {

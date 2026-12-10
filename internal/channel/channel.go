@@ -283,6 +283,44 @@ func (b *Box) ReapStats() ReapStats {
 	return st
 }
 
+// LineRetention returns the line TTL this box WILL enforce, which is not always
+// the one the caller asked for.
+//
+// MEASURED 2026-12-10 on DESKTOP-V52NF2O by driving NewBox directly:
+//
+//	requested=0s        enforced=15m0s     coerced
+//	requested=-1h0m0s   enforced=15m0s     coerced
+//	requested=15m0s     enforced=15m0s
+//	requested=168h0m0s  enforced=168h0m0s
+//
+// NewBox replaces any LineTTL <= 0 with 15 minutes, so "never rot" is not
+// expressible on this surface -- and the same-looking mailbox flag, -log-ttl,
+// DOES accept 0 as "keep for ever". Both announce lines printed the REQUESTED
+// value, so `spore channel -linettl 0` said "lines rot after 0s" while the box
+// rotted them after 15 minutes: a retention surface stating a policy that is
+// not in force, on the one feature whose whole claim is that lines compost on a
+// stated schedule (roadmap P0-5, audit H5). Reading the effective value from
+// here is what lets a caller announce what it enforces.
+//
+// The guard in pruneLocked (`if cfg.LineTTL <= 0 { return 0 }`) is therefore
+// unreachable through NewBox: by the time a room is pruned, the coercion has
+// already replaced the value. It is left in place because pruneLocked is also
+// the only defence if a future caller hands a room a config that never went
+// through NewBox -- but nothing measures it, and it is not what stops rot.
+func (b *Box) LineRetention() time.Duration {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.cfg.LineTTL
+}
+
+// PresenceRetention is LineRetention for the presence window, which NewBox
+// coerces the same way (<= 0 becomes 1 minute).
+func (b *Box) PresenceRetention() time.Duration {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.cfg.PresenceTTL
+}
+
 func (b *Box) Stop() {
 	b.mu.Lock()
 	if b.dir != "" {
