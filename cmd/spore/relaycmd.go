@@ -87,6 +87,16 @@ func relayRun(args []string) {
 		fmt.Fprintln(os.Stderr, "relay run:", err)
 		os.Exit(2)
 	}
+	// Refused before the listener opens, not after (see reapcadence.go). On this
+	// daemon the same timer drives body reaping and the forwarder retry, so a 0
+	// leaves expired bodies held on disk for ever and the forwarding index
+	// unread -- while the process would otherwise have announced itself as up.
+	if err := checkReapCadence(*reap, "relay run",
+		"the same timer reaps expired held bodies and drives the forwarder "+
+			"retry, so expired bodies would stay on disk for ever"); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
 
 	var st store.Store
 	dirNote := "(in-memory)"

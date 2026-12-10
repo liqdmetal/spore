@@ -142,6 +142,17 @@ func mailboxHost(args []string) {
 		*allowPlaintext, "mailbox host", "-allow-plaintext"); err != nil {
 		log.Fatalf("mailbox host: %v", err)
 	}
+	// ONE TICKER, EVERY TENANT, TWO JOBS. This cadence reaps burned bodies and
+	// runs each user's TrimLog, so -reap 0 here does not pause background work --
+	// it stops every user's message log from ever ageing out, while the host's
+	// startup line goes on stating the retention policy in force. Refused before
+	// the listener opens (see reapcadence.go).
+	if err := checkReapCadence(*reap, "mailbox host",
+		"the same timer runs each user's message-log retention pass, so no "+
+			"message would ever age out of any user's messages.log"); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
 
 	tokens, err := loadHostTokens(*tokensFile)
 	check(err)

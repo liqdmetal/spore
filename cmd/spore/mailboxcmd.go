@@ -593,6 +593,17 @@ func mailboxRun(args []string) {
 		fmt.Fprintln(os.Stderr, "mailbox run:", err)
 		os.Exit(2)
 	}
+	// THE TICKER THAT IS NOT ONLY A REAPER. This goroutine reaps burned bodies
+	// AND runs TrimLog, the message-log retention pass, so a -reap of 0 does not
+	// mean "no background work" here -- it means no message ever ages out of
+	// messages.log again, under a startup line still describing a 720h window.
+	// Refused before the listener opens, not after (see reapcadence.go).
+	if err := checkReapCadence(*reap, "mailbox run",
+		"the same timer runs the message-log retention pass, so no message "+
+			"would ever age out of messages.log"); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
 	m, err := mailbox.Open(*dir, nil)
 	check(err)
 	m.SetLogTTL(*logTTL)

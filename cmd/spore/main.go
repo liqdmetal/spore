@@ -359,6 +359,16 @@ func daemon(args []string) {
 		fmt.Fprintln(os.Stderr, "daemon:", err)
 		os.Exit(2)
 	}
+	// Refused before the listener opens, not after (see reapcadence.go). This
+	// daemon's panic happened one level lower, inside store.NewServer, so the
+	// message it produced named internal/store/httpserver.go and never named
+	// -reap at all -- the flag was four stack frames from the cause.
+	if err := checkReapCadence(*reap, "daemon",
+		"the same timer reaps expired bodies from the inbox store, so burnt "+
+			"bodies would stay on disk for ever"); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
 	privRaw, err := hex.DecodeString(*priv)
 	check(err)
 
