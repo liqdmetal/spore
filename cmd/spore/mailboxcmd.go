@@ -1125,10 +1125,37 @@ func receivedStamp(receivedAt int64, layout string) string {
 func attributionTally(msgs []mailbox.Message) (signed, withheld, unattributed int) {
 	for _, msg := range msgs {
 		switch {
-		case validSenderSigPub(msg.SenderSigPub):
-			signed++
+		// THE WITHHELD TEST COMES FIRST, AND THE ORDER IS THE WHOLE FIX.
+		//
+		// `sanitize()` sets SignerWithheld and THEN blanks SenderSigPub, so the
+		// honest withheld record has an EMPTY key and this order cannot touch it.
+		// A record carrying BOTH the flag and a key value cannot come from that
+		// producer: it is MALFORMED, and `printMessage` says exactly that for the
+		// same bytes.
+		//
+		// MEASURED 2026-12-10 on blob `8d2c19d9` by driving the real tally and the
+		// real note with one such record (a full 64-hex key beside the flag, which
+		// the legacy plaintext path in log.go:1087 can produce because it
+		// unmarshals any JSON line straight into Message without verifying a
+		// signature):
+		//
+		//     signed=1  withheld=0  unattributed=0   note=""
+		//
+		// so the LIST surface counted it as a verified signer and printed no
+		// caveat at all, while `mailbox get` called the same bytes "malformed:
+		// signer withheld AND a signature value was retained". Two surfaces,
+		// opposite claims, and the false one was the one with no warning attached.
+		//
+		// It also made the withheld clause's own last sentence unreachable for the
+		// exact shape it describes: that clause ends "A record that ALSO retains a
+		// key value is malformed rather than authenticated", and a VALID retained
+		// key could never reach it because the signed case matched first. Only an
+		// INVALID retained key ("zz") got there. The disclaimer existed and the
+		// dangerous half could not see it.
 		case msg.SignerWithheld:
 			withheld++
+		case validSenderSigPub(msg.SenderSigPub):
+			signed++
 		default:
 			unattributed++
 		}
