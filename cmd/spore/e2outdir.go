@@ -3,6 +3,11 @@ package main
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
 )
 
 // bodyFileName names the file `msg recv-e2 -out-dir` writes a decrypted body
@@ -82,4 +87,94 @@ func bodyFileName(txid string) string {
 		return "sha256-" + hex.EncodeToString(sum[:]) + bodyNameSuffix
 	}
 	return string(safe) + bodyNameSuffix
+}
+
+// outDirTrimResult reports what one retention pass over -out-dir did.
+//
+// WHY EVERY FIELD EXISTS. The receipts ledger's prune (cf29c40) had to learn
+// this the hard way: a bare "pruned 0" is four different situations -- nothing
+// old, nothing there, nothing readable, or the pass never ran -- and an operator
+// reading it cannot tell which. So a pass that removed nothing still says how
+// many bodies it LOOKED at, and one it could not read is not counted as kept.
+type outDirTrimResult struct {
+	Existed    int // *.msg files found in the directory
+	Removed    int // strictly older than the cutoff, and deleted
+	Kept       int // at or after the cutoff
+	Unreadable int // stat or remove failed; left in place, never counted as kept
+}
+
+// trimOutDir runs one retention pass for the receive loop and states what it
+// did on stderr. It is a no-op when the operator left -out-dir-ttl at zero, and
+// that silence is correct: an unset window means "keep", so there is no ageing
+// event to announce.
+//
+// A pass that REMOVED nothing still speaks when it had something to look at,
+// because "checked 12, removed 0" and "there is nothing here" are different
+// facts and the operator holding a directory of plaintext deserves to know
+// which one applies. A failure to even read the directory is reported as a
+// failure, never as an empty pass.
+func trimOutDir(dir string, ttl time.Duration) {
+	if ttl <= 0 || dir == "" {
+		return
+	}
+	res, err := trimOutDirBodies(dir, time.Now().Add(-ttl))
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "e2 out-dir retention: could not read %s: %v\n", dir, err)
+		return
+	}
+	if res.Removed == 0 && res.Existed == 0 {
+		return
+	}
+	fmt.Fprintf(os.Stderr, "e2 out-dir retention: %d saved, %d removed past %s, %d kept, %d unreadable\n",
+		res.Existed, res.Removed, ttl, res.Kept, res.Unreadable)
+}
+
+// trimOutDirBodies deletes saved decrypted bodies under dir that are strictly
+// older than `before`, matching maildb.Purge and receipts.Prune on the
+// strict-inequality rule so "exactly at the cutoff" is kept, not deleted.
+//
+// THE GAP THIS CLOSES. -out-dir is the one surface whose whole purpose is to be
+// where decrypted plaintext goes, and until now it had no retention at all: a
+// body written there stayed for ever, while the on-chain copy was burned by
+// auto-burn and messages.log was AEAD-sealed and trimmed on the reap cadence.
+// Bar 4 of ROADMAP-PRODUCTION.md asks the data-at-rest story to match the
+// data-on-chain story, and plaintext that outlives the chain copy by
+// indefinitely is the mismatch.
+//
+// WHAT THIS DELIBERATELY DOES NOT DO. It does not delete anything unless the
+// operator sets -out-dir-ttl, because this mode is the one they chose in order
+// to KEEP copies; silently expiring a user's saved attachments would be a worse
+// defect than the one being fixed. The default is therefore stated loudly rather
+// than changed.
+//
+// Only *.msg files are considered. The directory may hold whatever else the
+// operator put there, and a retention pass on plaintext bodies has no business
+// removing it.
+func trimOutDirBodies(dir string, before time.Time) (outDirTrimResult, error) {
+	var r outDirTrimResult
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return r, err
+	}
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), bodyNameSuffix) {
+			continue
+		}
+		r.Existed++
+		info, statErr := e.Info()
+		if statErr != nil {
+			r.Unreadable++
+			continue
+		}
+		if !info.ModTime().Before(before) {
+			r.Kept++
+			continue
+		}
+		if rmErr := os.Remove(filepath.Join(dir, e.Name())); rmErr != nil {
+			r.Unreadable++
+			continue
+		}
+		r.Removed++
+	}
+	return r, nil
 }

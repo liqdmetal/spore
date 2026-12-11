@@ -880,6 +880,7 @@ type recvE2Opts struct {
 	autoAck                           *bool
 	ackTTL                            *time.Duration
 	outDir, ntfy                      *string
+	outDirTTL                         *time.Duration
 	continuityVault                   *string
 	notifyEmail, notifySMS            *string
 	notifySMTPHost                    *string
@@ -907,6 +908,12 @@ func newRecvE2Flagset() (*flag.FlagSet, *recvE2Opts) {
 	o.autoAck = fs.Bool("auto-ack", false, "reply 'delivered' on the same session after each successfully decrypted message (delivery receipts)")
 	o.ackTTL = fs.Duration("ack-ttl", 24*time.Hour, "frame retention for auto-ack receipts")
 	o.outDir = fs.String("out-dir", "", "write each received message body to a file in this dir (named <txid>.msg, the WHOLE txid with unsafe characters percent-encoded) instead of stdout — attachments/keep-a-copy mode")
+	// Zero means KEEP FOR EVER, and that default is deliberate: -out-dir is the
+	// mode an operator picks in order to keep copies, so expiring their saved
+	// bodies without being asked would be a worse defect than the one this
+	// flag fixes. What was wrong before was not the default, it was that the
+	// absence of retention was never stated anywhere the operator could see.
+	o.outDirTTL = fs.Duration("out-dir-ttl", 0, "delete saved -out-dir bodies older than this on the poll cadence; 0 KEEPS THEM FOR EVER (decrypted plaintext, no retention)")
 	o.continuityVault = fs.String("continuity-vault", "", "merge owner-signed continuity check-in messages into this vault copy as they arrive (holder side)")
 	o.ntfy = fs.String("ntfy", "", "POST a metadata-only notification to an ntfy/webhook URL on each message (plaintext never leaves the client)")
 	o.notifyEmail = fs.String("notify-email", "", "send a metadata-only email notification to this address (SMTP settings come from environment)")
@@ -1097,6 +1104,12 @@ func msgRecvE2(args []string) {
 		case <-gapTick.C:
 			retryDue()
 			reportGaps()
+			// Retention for the plaintext this mode writes. -out-dir is the one
+			// surface whose purpose is to be where decrypted bodies go, and it
+			// had no retention at all while the on-chain copy was burned and
+			// messages.log was trimmed. Only *.msg is touched, and only when
+			// the operator set -out-dir-ttl.
+			trimOutDir(*o.outDir, *o.outDirTTL)
 			// Receive-cadence retry of the durable settlement-notice outbox:
 			// same tick that re-drives body retries and gap reporting. Money
 			// notices must reach the counterparty even if the sender never
