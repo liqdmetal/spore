@@ -377,9 +377,37 @@ func (o *Outbox) drainOnce() {
 	o.drainCount.Add(1)
 }
 
+// pruneOnTick applies the retention policy from the worker's own clock.
+//
+// WHY THIS EXISTS SEPARATELY FROM THE ARRIVAL PRUNE: MaxAge was enforced at
+// open, on Enqueue and in SetRetention -- every one of which is driven by an
+// ARRIVAL or a policy change. A queue whose provider is permanently down
+// receives neither, so an alert could sit on disk indefinitely while
+// RetentionStats stated a MaxAge. That is a retention policy announced and not
+// enforced, which P0-5 does not allow: the log file that grows without bound
+// and contains message metadata is exactly what makes "messages rot" false.
+//
+// A failed trim leaves the bytes on disk and is the safe direction (an alert
+// may repeat; it must not silently vanish), so the error is not escalated into
+// the delivery path -- drain still attempts the head either way.
+func (o *Outbox) pruneOnTick(now time.Time) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.closed {
+		return
+	}
+	_ = o.pruneLocked(now)
+}
+
 func (o *Outbox) drain() {
 	o.sendMu.Lock()
 	defer o.sendMu.Unlock()
+
+	// AGE BEFORE SEND, and independently of any arrival. An expired head must
+	// never be handed to the provider, and a queue nobody is enqueueing into
+	// (provider down, mailbox quiet) must still age out.
+	o.pruneOnTick(time.Now())
+
 	o.mu.Lock()
 	if o.closed || len(o.pending) == 0 {
 		o.mu.Unlock()
