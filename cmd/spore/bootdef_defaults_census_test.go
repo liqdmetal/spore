@@ -108,7 +108,17 @@ const boolCensusPinnedTrueDefaults = 3
 // It exists because roadmap P0-5 requires a retention policy the user controls,
 // and the sibling store already had one (`mail purge -older-than`) while the
 // money ledger had an append-only write path and no bound at all.
-const boolCensusPinnedSites = 62
+// MEASURED 2026-12-11: 63, up from 62 by ONE, `-expire` on `msg flush`. It
+// defaults to FALSE, so the default-on population is untouched -- and that is
+// the whole point of the flag. `msg compose` writes the pre-encryption body
+// into the spool directory and only the SUCCESS branch of flush ever deletes
+// it, so a draft whose send keeps failing, or one whose operator never runs
+// flush at all, sits on disk in plaintext forever. The entry already carried a
+// ttl_seconds field that NOTHING compared to a clock, which made the defect
+// harder to see rather than easier. Removal is opt-in because this is the one
+// store holding a message before it is encrypted: an unexplained absence is
+// worse than a stale draft, so the default run only STATES the population.
+const boolCensusPinnedSites = 63
 
 // justifiedTrueDefaults names every bool that is ON unless the user says
 // otherwise, with the reason its ON state is the safe one.

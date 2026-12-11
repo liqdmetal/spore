@@ -237,6 +237,7 @@ func msgFlush(args []string) {
 	fs := flag.NewFlagSet("msg flush", flag.ExitOnError)
 	_ = fs.String("config", "", "config file path (default ~/.spore/config.json or $SPORE_CONFIG)")
 	dir := fs.String("dir", "spool", "spool directory to drain")
+	expire := fs.Bool("expire", false, "also remove drafts past their recorded lifetime (default: report only)")
 	_ = fs.Parse(args)
 	if err := loadConfigForFlags(fs); err != nil {
 		check(err)
@@ -283,6 +284,30 @@ func msgFlush(args []string) {
 		_ = os.Remove(path)
 		_ = os.Remove(e.MsgFile)
 		sent++
+	}
+	// PLAINTEXT AT REST WITH NO LIFETIME. A draft is deleted above in exactly
+	// one place: the success branch. A send that keeps failing, or a compose
+	// whose operator never runs flush at all, leaves the pre-encryption
+	// plaintext on disk forever, under a name no command lists. This states
+	// that population on EVERY run, including when it is zero -- a scan that
+	// prints nothing cannot be told from a scan that did not run.
+	//
+	// Removal is opt-in via -expire. The one store that holds a message before
+	// it is encrypted must never be reaped by default: an unexplained absence
+	// is a worse failure than a stale draft.
+	if drafts, stale, removed, bytes, serr := expireStaleDrafts(*dir, time.Now(), *expire); serr != nil {
+		fmt.Fprintf(os.Stderr, "spool scan: %v\n", serr)
+	} else {
+		fmt.Printf("spool: %d draft(s) on disk, %d past their recorded lifetime", drafts, stale)
+		if stale > 0 {
+			fmt.Printf(" (%d bytes of plaintext)", bytes)
+			if *expire {
+				fmt.Printf("; removed %d", removed)
+			} else {
+				fmt.Printf("; kept -- pass -expire to remove")
+			}
+		}
+		fmt.Println()
 	}
 	fmt.Printf("flush done: %d sent, %d failed\n", sent, failed)
 }
