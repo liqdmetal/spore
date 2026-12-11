@@ -391,12 +391,26 @@ func (g *e2Ingestor) ingest(inc chain.Incoming, frame ratchetwire.Frame, p ratch
 	}
 	// Attachments / keep-a-copy mode: write the decrypted body to a
 	// file named by txid instead of printing it.
+	//
+	// THE NAME COMES FROM bodyFileName, NOT shortTx. This line used to read
+	// `filepath.Join(g.outDir, shortTx(inc.TxID)+".msg")`, and shortTx is a
+	// SCREEN helper that keeps the first 16 characters plus an ellipsis. Two
+	// defects came out of that, both measured 2026-12-11 on this pipeline:
+	// two txids sharing their first 16 characters landed on ONE filename, so
+	// the second body replaced the first while both were announced as saved;
+	// and a txid of 16 characters or fewer was used verbatim as a path, so a
+	// chain-supplied "../.." wrote the decrypted body outside -out-dir.
 	if g.outDir != "" {
-		if err := os.WriteFile(filepath.Join(g.outDir, shortTx(inc.TxID)+".msg"), plain, 0600); err != nil {
+		name := bodyFileName(inc.TxID)
+		if name == "" {
+			fmt.Fprintln(os.Stderr, "e2 out-dir: message carries no txid; refusing to save a decrypted body under a name that identifies nothing")
+			return
+		}
+		if err := os.WriteFile(filepath.Join(g.outDir, name), plain, 0600); err != nil {
 			fmt.Fprintln(os.Stderr, "e2 out-dir:", err)
 			return
 		}
-		fmt.Printf("msg %s: saved %s/%s.msg\n", shortTx(inc.TxID), g.outDir, shortTx(inc.TxID))
+		fmt.Printf("msg %s: saved %s/%s\n", shortTx(inc.TxID), g.outDir, name)
 	} else {
 		fmt.Printf("msg %s: %s\n", shortTx(inc.TxID), plain)
 	}

@@ -906,7 +906,7 @@ func newRecvE2Flagset() (*flag.FlagSet, *recvE2Opts) {
 	o.receiptsFile = fs.String("receipts", "receipts.json", "ledger file to append received invoice/payment envelopes to")
 	o.autoAck = fs.Bool("auto-ack", false, "reply 'delivered' on the same session after each successfully decrypted message (delivery receipts)")
 	o.ackTTL = fs.Duration("ack-ttl", 24*time.Hour, "frame retention for auto-ack receipts")
-	o.outDir = fs.String("out-dir", "", "write each received message body to a file in this dir (named <txid>.msg) instead of stdout — attachments/keep-a-copy mode")
+	o.outDir = fs.String("out-dir", "", "write each received message body to a file in this dir (named <txid>.msg, the WHOLE txid with unsafe characters percent-encoded) instead of stdout — attachments/keep-a-copy mode")
 	o.continuityVault = fs.String("continuity-vault", "", "merge owner-signed continuity check-in messages into this vault copy as they arrive (holder side)")
 	o.ntfy = fs.String("ntfy", "", "POST a metadata-only notification to an ntfy/webhook URL on each message (plaintext never leaves the client)")
 	o.notifyEmail = fs.String("notify-email", "", "send a metadata-only email notification to this address (SMTP settings come from environment)")
