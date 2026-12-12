@@ -427,6 +427,9 @@ func (m *Mailbox) handleList(w http.ResponseWriter, r *http.Request) {
 				"destroyed=%d;unreadable=%d;unparsed=%d", d, u, p))
 		}
 	}
+	// AFTER List(), for the same reason the skip counts are: the counts must
+	// describe the read that produced THIS body.
+	stateUndatedRetention(w, msgs)
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(msgs)
 }
@@ -481,6 +484,11 @@ func (m *Mailbox) handleGet(w http.ResponseWriter, id string) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	// THE SAME FACT `mailbox get` STATES, from the same helper, and for the
+	// same reason: this record may be scheduled for destruction at the next
+	// rotation because no age test can cover it. The verdict does not move --
+	// this still answers 200 with the same body.
+	stateUndatedRetention(w, []Message{*msg})
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(msg)
 }
