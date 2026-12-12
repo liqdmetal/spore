@@ -436,6 +436,7 @@ func (m *Mailbox) handleList(w http.ResponseWriter, r *http.Request) {
 	// unsigned payload were indistinguishable in the array. Same rule as the
 	// neighbouring headers -- counts beside the array, never in place of it.
 	stateAttribution(w, msgs)
+	stateNativeFormat(w, msgs)
 	// THE SAME RULE FOR THE OTHER POPULATION THAT NEVER REACHED THIS BODY.
 	// Refusals are payloads that were dropped BEFORE they became messages, so a
 	// reader comparing the body against what their contact claims to have sent
@@ -511,6 +512,7 @@ func (m *Mailbox) handleGet(w http.ResponseWriter, id string) {
 	// that polls /get only would otherwise never learn that the record it holds
 	// is unattributable.
 	stateAttribution(w, []Message{*msg})
+	stateNativeFormat(w, []Message{*msg})
 	// A REFUSAL IS NOT ABOUT THIS RECORD, and it is stated here anyway: /get is
 	// the surface a client polls when it believes a message should exist, and
 	// the refusal count is the answer to "why is my inbox shorter than what was
