@@ -430,6 +430,12 @@ func (m *Mailbox) handleList(w http.ResponseWriter, r *http.Request) {
 	// AFTER List(), for the same reason the skip counts are: the counts must
 	// describe the read that produced THIS body.
 	stateUndatedRetention(w, msgs)
+	// BAR 2 ON THE SURFACE A PROGRAM READS. `spore mailbox list` states a
+	// signer-attribution tally (attributionTally, cmd/spore/mailboxcmd.go) and
+	// this handler stated nothing: a verified signed envelope and an injected
+	// unsigned payload were indistinguishable in the array. Same rule as the
+	// neighbouring headers -- counts beside the array, never in place of it.
+	stateAttribution(w, msgs)
 	// THE SAME RULE FOR THE OTHER POPULATION THAT NEVER REACHED THIS BODY.
 	// Refusals are payloads that were dropped BEFORE they became messages, so a
 	// reader comparing the body against what their contact claims to have sent
@@ -500,6 +506,11 @@ func (m *Mailbox) handleGet(w http.ResponseWriter, id string) {
 	// rotation because no age test can cover it. The verdict does not move --
 	// this still answers 200 with the same body.
 	stateUndatedRetention(w, []Message{*msg})
+	// THE SAME FACT `mailbox get` STATES, per record: whether this ONE payload
+	// carries a verified signer, had one withheld, or could have none. A client
+	// that polls /get only would otherwise never learn that the record it holds
+	// is unattributable.
+	stateAttribution(w, []Message{*msg})
 	// A REFUSAL IS NOT ABOUT THIS RECORD, and it is stated here anyway: /get is
 	// the surface a client polls when it believes a message should exist, and
 	// the refusal count is the answer to "why is my inbox shorter than what was
