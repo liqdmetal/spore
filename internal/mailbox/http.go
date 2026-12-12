@@ -430,6 +430,11 @@ func (m *Mailbox) handleList(w http.ResponseWriter, r *http.Request) {
 	// AFTER List(), for the same reason the skip counts are: the counts must
 	// describe the read that produced THIS body.
 	stateUndatedRetention(w, msgs)
+	// THE SAME RULE FOR THE OTHER POPULATION THAT NEVER REACHED THIS BODY.
+	// Refusals are payloads that were dropped BEFORE they became messages, so a
+	// reader comparing the body against what their contact claims to have sent
+	// needs this count beside the array, not in place of it.
+	stateRefusals(w, m)
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(msgs)
 }
@@ -477,6 +482,12 @@ func (m *Mailbox) handleGet(w http.ResponseWriter, id string) {
 					"destroyed=%d;unreadable=%d;unparsed=%d", d, u, p))
 			}
 		}
+		// THE REFUSAL COUNT BELONGS ON THIS MISS MOST OF ALL. A client asks /get
+		// for an id BECAUSE it believes a message should be here, and "404, and
+		// three payloads were refused before they were ever messages" is the
+		// answer to that question. Set BEFORE http.NotFound, which writes the
+		// header itself.
+		stateRefusals(w, m)
 		http.NotFound(w, nil)
 		return
 	}
@@ -489,6 +500,12 @@ func (m *Mailbox) handleGet(w http.ResponseWriter, id string) {
 	// rotation because no age test can cover it. The verdict does not move --
 	// this still answers 200 with the same body.
 	stateUndatedRetention(w, []Message{*msg})
+	// A REFUSAL IS NOT ABOUT THIS RECORD, and it is stated here anyway: /get is
+	// the surface a client polls when it believes a message should exist, and
+	// the refusal count is the answer to "why is my inbox shorter than what was
+	// sent". Leaving it on /list alone would mean a client that only ever calls
+	// /get could never learn that the mailbox dropped anything.
+	stateRefusals(w, m)
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(msg)
 }
