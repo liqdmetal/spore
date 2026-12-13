@@ -3,6 +3,7 @@ package mailbox
 import (
 	"net/http"
 	"strconv"
+	"time"
 )
 
 // THE RETENTION-FATE HEADER LIVES HERE, NOT IN http.go, AND THE REASON IS NOT
@@ -79,12 +80,72 @@ func undatedIn(msgs []Message) int {
 	return undated
 }
 
-// stateUndatedRetention writes the header when, and only when, some record in
-// this response is scheduled for destruction. Called AFTER the read that
-// produced the body, so the count describes this response and not a previous
-// one.
+// undatedRetentionHeader states WHETHER ROTATION IS IN FORCE for the mailbox
+// that produced this response, because the count beside it does not say.
+//
+// THE DEFECT THIS REMOVES. undatedMessagesHeader was documented, in this file
+// and in retention_fate.go's own comment above, as counting records "on their
+// way OUT" and "scheduled for destruction". That is true only while age-based
+// rot is switched on. `-log-ttl 0` disables rot entirely and is a documented
+// opt-out, and Trim then drops NOTHING -- but the header was written from
+// undatedIn(msgs) alone, which cannot see the policy.
+//
+// MEASURED 2026-12-13 through the real Handler() over a log holding one dated
+// message and one undated legacy line, at each of the two policies:
+//
+//   -log-ttl 0        X-Spore-Undated-Messages: 1   Trim: undated_dropped=0
+//                                                   ageRotOff=true kept=2
+//   -log-ttl default   X-Spore-Undated-Messages: 1   Trim: undated_dropped=1
+//                                                   ageRotOff=false kept=1
+//
+// So at the opt-out the daemon told a program "1 record is scheduled for
+// destruction" and then retained both. A client that deletes its own copy on
+// that signal loses mail the mailbox still holds, which is the destructive
+// direction of the ABSENT-vs-ZERO collapse: a fact about the RECORDS was
+// published as a fact about their FATE.
+//
+// A SEPARATE HEADER, NOT A CHANGED COUNT. The count IS true under every policy
+// -- those records really do have no provable age -- so zeroing it would be a
+// second lie. What was missing is the mode the count is read under.
+//
+// AND NOT A TTL. `mailbox list` opens its own Mailbox and cannot see another
+// process's -log-ttl (mailboxcmd.go:1264), which is why undatedRetentionNote
+// states both outcomes instead of naming one. THIS surface can see it: the
+// daemon that writes these headers is the process that owns the mailbox, so
+// m.logTTL here is the policy actually in force, not a default standing in for
+// another process's flag.
+const undatedRetentionHeader = "X-Spore-Undated-Retention"
+
+// stateUndatedRetentionAt is stateUndatedRetention plus the policy the count is
+// read under. ttl <= 0 is the documented opt-out: Trim keeps every record and
+// the count must not read as a loss.
+//
+// THE TWO-ARGUMENT FORM IS KEPT, DELIBERATELY, AND NOT FOR COMPATIBILITY WITH
+// CALLERS. This package's negative controls run with an OVERLAY that reverts
+// internal/mailbox/http.go to a pinned pre-fix blob and compiles the WHOLE
+// package to re-run one guard by name. Those blobs call
+// stateUndatedRetention(w, msgs) with two arguments. Removing that signature
+// would make every one of those controls die of `too many arguments` -- a
+// build error that measures nothing, which is the failure mode
+// retention_fate.go's header comment already records five times over. It stays
+// as the pre-fix shape, and it reports WITHOUT the mode because that is exactly
+// what the pre-fix handler did.
 func stateUndatedRetention(w http.ResponseWriter, msgs []Message) {
 	if n := undatedIn(msgs); n > 0 {
 		w.Header().Set(undatedMessagesHeader, strconv.Itoa(n))
 	}
+}
+
+// stateUndatedRetentionAt states the count AND whether rotation will act on it.
+func stateUndatedRetentionAt(w http.ResponseWriter, msgs []Message, ttl time.Duration) {
+	n := undatedIn(msgs)
+	if n == 0 {
+		return
+	}
+	w.Header().Set(undatedMessagesHeader, strconv.Itoa(n))
+	if ttl <= 0 {
+		w.Header().Set(undatedRetentionHeader, "off")
+		return
+	}
+	w.Header().Set(undatedRetentionHeader, "on")
 }
