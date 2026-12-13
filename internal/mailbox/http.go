@@ -90,7 +90,7 @@ func (m *Mailbox) handler(secret string) http.Handler {
 		case path == "/list":
 			m.handleList(w, r)
 		case strings.HasPrefix(path, "/get/"):
-			m.handleGet(w, strings.TrimPrefix(path, "/get/"))
+			m.handleGet(w, r, strings.TrimPrefix(path, "/get/"))
 		default:
 			http.NotFound(w, r)
 		}
@@ -437,6 +437,14 @@ func (m *Mailbox) handleList(w http.ResponseWriter, r *http.Request) {
 	// neighbouring headers -- counts beside the array, never in place of it.
 	stateAttribution(w, msgs)
 	stateNativeFormat(w, msgs)
+	// WHETHER ANY OF THAT WAS ENFORCED. Every header above describes a RECORD;
+	// this one states the mode those records were admitted under. Under an armed
+	// pin a signer here has been vetted against the accept list and an unpinned
+	// sender's mail never became a record at all; unarmed, the signer is whatever
+	// key the envelope claimed. A client that renders "signed by X" needs to know
+	// which of the two it is reading, and until this line the daemon stated it only
+	// in its own log.
+	stateSenderPinning(w, r)
 	// THE SAME RULE FOR THE OTHER POPULATION THAT NEVER REACHED THIS BODY.
 	// Refusals are payloads that were dropped BEFORE they became messages, so a
 	// reader comparing the body against what their contact claims to have sent
@@ -476,7 +484,7 @@ func (m *Mailbox) handleList(w http.ResponseWriter, r *http.Request) {
 // ZERO holds here too: the headers are set ONLY when lines were skipped, so
 // a clean log sends none and a client can tell "nothing was skipped" from
 // "this server does not report".
-func (m *Mailbox) handleGet(w http.ResponseWriter, id string) {
+func (m *Mailbox) handleGet(w http.ResponseWriter, r *http.Request, id string) {
 	msg, err := m.Get(id)
 	if err == store.ErrNotFound {
 		// AFTER Get(), so the counts describe the read that produced this
@@ -495,6 +503,12 @@ func (m *Mailbox) handleGet(w http.ResponseWriter, id string) {
 		// answer to that question. Set BEFORE http.NotFound, which writes the
 		// header itself.
 		stateRefusals(w, m)
+		// AND THE MODE THAT EXPLAINS A MISS FIRST. Under an armed allowlist a
+		// message from a sender the operator never pinned was REFUSED before it
+		// could become a record, so a client asking why its contact's mail is
+		// absent gets the answer here even when nothing was "refused" under a
+		// named cause. Set BEFORE http.NotFound, which writes the header itself.
+		stateSenderPinning(w, r)
 		http.NotFound(w, nil)
 		return
 	}
@@ -513,6 +527,10 @@ func (m *Mailbox) handleGet(w http.ResponseWriter, id string) {
 	// is unattributable.
 	stateAttribution(w, []Message{*msg})
 	stateNativeFormat(w, []Message{*msg})
+	// The same mode statement, per record. A client that only ever polls /get must
+	// not have to guess whether the signer it is about to render was vetted against
+	// an allowlist or merely asserted by the envelope.
+	stateSenderPinning(w, r)
 	// A REFUSAL IS NOT ABOUT THIS RECORD, and it is stated here anyway: /get is
 	// the surface a client polls when it believes a message should exist, and
 	// the refusal count is the answer to "why is my inbox shorter than what was

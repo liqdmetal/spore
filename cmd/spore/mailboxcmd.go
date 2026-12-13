@@ -645,6 +645,12 @@ func mailboxRun(args []string) {
 		handler = m.HandlerToken(*token)
 		log.Printf("mailbox: HTTP auth enabled — every route requires `Authorization: Bearer <token>`")
 	}
+	// BAR 2 ON THE SURFACE A PROGRAM READS, for `mailbox run`. armPins above
+	// announces ARMED or NOT ARMED to this process's log; a client polling /list
+	// heard neither, so an armed allowlist and the documented unpinned default
+	// served byte-identical responses over the same inbox. The count comes from
+	// the CODEC that enforces it, never from the flag list (PinnedSendersOf).
+	handler = statePinning(handler, pinnedSendersIn(codec))
 	hsrv := &http.Server{Addr: *listen, Handler: handler}
 	serve := hsrv.ListenAndServe
 	scheme := "http"

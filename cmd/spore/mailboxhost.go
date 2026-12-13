@@ -269,6 +269,14 @@ func mailboxHost(args []string) {
 	for _, b := range boxes {
 		b := b
 		codec := mailboxCodec(fs, b.mb, hostCodecScope(b.name))
+		// PER TENANT, because pins are per tenant: each user's mailbox arms its
+		// own pins.json and the count must describe THAT mailbox, not the host's
+		// first one. routes[b.name] was built in the loop above, so this wraps
+		// the handler the mux will serve rather than replacing it with a second
+		// spelling of the same router.
+		if h, ok := routes[b.name]; ok {
+			routes[b.name] = statePinning(h, pinnedSendersIn(codec))
+		}
 		fetch := b.mb.LocalFetch
 		errc := make(chan error, 64)
 		hub.Subscribe(ctx, b.mb, codec, fetch, func(msg mailbox.Message) {
