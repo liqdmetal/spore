@@ -368,6 +368,47 @@ func metricsRegistersInSource(t *testing.T, name string, src []byte) bool {
 		t.Fatalf("parse %s: %v -- the metrics census cannot read this file, so "+
 			"it cannot say whether the endpoint shipped", name, err)
 	}
+	// A REGISTRATION IS NOT ALWAYS SPELLED AT THE CALL SITE, and this predicate
+	// used to require that it was. MEASURED 2026-12-23 through the shipped
+	// predicate on this package's own conventions:
+	//
+	//     const metricsPath = "/metrics"; mux.HandleFunc(metricsPath, h) -> false
+	//     var   route       = "/metrics"; mux.Handle(route, h)           -> false
+	//
+	// Both mount the endpoint. The first is how this repository actually wires
+	// routes -- see mailboxhost.go's `routes[name]` dispatch and the `rest ==
+	// "/qr"` comparisons, and cmd/spore's own flag defaults -- so the census
+	// reported "not shipped" for the most likely shape the work would take.
+	//
+	// The direction of that error is the dangerous one for THIS item: `metrics`
+	// is the roadmap's last open P0 line, and a census that under-reports
+	// registrations cannot tell an implementer who ships the endpoint that they
+	// have; it keeps demanding the item stay open while the endpoint answers.
+	// The no-literal-at-the-call-site rule was introduced to reject PROSE
+	// (metrics_predicate_counts_registrations_not_prose_test.go), and prose is
+	// refused here too: a constant that is never passed to a registration call
+	// still counts for nothing, because the call has to happen.
+	packageStrings := map[string]string{}
+	for _, decl := range f.Decls {
+		gd, ok := decl.(*ast.GenDecl)
+		if !ok || (gd.Tok != token.CONST && gd.Tok != token.VAR) {
+			continue
+		}
+		for _, spec := range gd.Specs {
+			vs, ok := spec.(*ast.ValueSpec)
+			if !ok || len(vs.Names) != len(vs.Values) {
+				continue
+			}
+			for i, nm := range vs.Names {
+				lit, ok := vs.Values[i].(*ast.BasicLit)
+				if !ok || lit.Kind != token.STRING {
+					continue
+				}
+				packageStrings[nm.Name] = lit.Value
+			}
+		}
+	}
+
 	found := false
 	ast.Inspect(f, func(n ast.Node) bool {
 		call, ok := n.(*ast.CallExpr)
@@ -384,13 +425,22 @@ func metricsRegistersInSource(t *testing.T, name string, src []byte) bool {
 			return true
 		}
 		for _, arg := range call.Args {
-			lit, ok := arg.(*ast.BasicLit)
-			if !ok || lit.Kind != token.STRING {
+			// A literal at the call site, or a package-level string constant
+			// that resolves to the same route. The `"/metrics"` value is
+			// compared as the parsed literal's source text, so the resolved
+			// identifier must land on the same token.
+			if lit, ok := arg.(*ast.BasicLit); ok && lit.Kind == token.STRING {
+				if lit.Value == `"/metrics"` {
+					found = true
+					return false
+				}
 				continue
 			}
-			if lit.Value == `"/metrics"` {
-				found = true
-				return false
+			if id, ok := arg.(*ast.Ident); ok {
+				if packageStrings[id.Name] == `"/metrics"` {
+					found = true
+					return false
+				}
 			}
 		}
 		return true
