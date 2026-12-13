@@ -71,6 +71,14 @@ const (
 	// refusalsUnattributedHeader carries the sum of counts whose cause this
 	// build cannot name, kept OUT of refusalsHeader for the reason above.
 	refusalsUnattributedHeader = "X-Spore-Refusals-Unattributed"
+	// refusalsBasisHeader states WHAT PERIOD the count covers, because it is the
+	// only header on this response whose number is not recomputed per read.
+	// Without it "3 refused" reads as a fact about this poll and is really a
+	// standing total the client may have already acted on.
+	refusalsBasisHeader = "X-Spore-Refusals-Basis"
+	// refusalsBasisLifetime is the only value this build writes: the durable
+	// record accumulates for the life of the mailbox directory.
+	refusalsBasisLifetime = "durable-lifetime"
 	// refusalsUnreadable is the fixed value of refusalsUnknownHeader. It names
 	// the STATE and never the cause's text, which can carry a filesystem path.
 	refusalsUnreadable = "unreadable"
@@ -144,8 +152,23 @@ func refusalSurfaceOf(counts map[whisper.RefusalCause]int) refusalSurface {
 // stateRefusals writes the refusal headers for this Mailbox, or none at all when
 // nothing was refused and the record was readable.
 //
-// Called AFTER the read that produced the body, for the same reason the skip and
-// undated counts are: the counts describe this response and not a previous one.
+// THE TIME BASE IS NOT THE ONE THE NEIGHBOURING HEADERS USE, and saying so is the
+// point of refusalsBasisHeader. The skip and undated counts beside this one are
+// recomputed on every read, so they really do describe this response. These are
+// not: RefusalCounts() reads a DURABLE record that survives restarts and is
+// incremented only when a payload is dropped, so the same figure is republished
+// on every response until another refusal happens.
+//
+// MEASURED 2026-12-13 on DESKTOP-V52NF2O by driving the real handler twice over
+// ONE unchanged mailbox dir holding {"sender_not_pinned":3}:
+//
+//      read 0  ->  X-Spore-Refusals: 3
+//      read 1  ->  X-Spore-Refusals: 3        (nothing was refused between)
+//
+// and across a restart in the same dir, 1 refusal then a reopen then 1 more:
+// map[sender_not_pinned:1] -> reopened reads 1 -> map[sender_not_pinned:2].
+// So the count is lifetime-of-the-record, and a client that polls cannot tell
+// "3 dropped since I last asked" from "3 dropped ever" without this header.
 func stateRefusals(w http.ResponseWriter, m *Mailbox) {
 	// THE UNREADABLE-RECORD BRANCH COMES FIRST. An error here means the counts
 	// map is empty BECAUSE the record could not be read, not because nothing was
@@ -166,8 +189,13 @@ func stateRefusals(w http.ResponseWriter, m *Mailbox) {
 	if s.knownTotal > 0 {
 		w.Header().Set(refusalsHeader, strconv.Itoa(s.knownTotal))
 		w.Header().Set(refusalsBreakdownHeader, strings.Join(s.known, ";"))
+		w.Header().Set(refusalsBasisHeader, refusalsBasisLifetime)
 	}
 	if s.unattributed > 0 {
 		w.Header().Set(refusalsUnattributedHeader, strconv.Itoa(s.unattributed))
+		// THE BASIS APPLIES TO THIS COUNT TOO. An unattributed total is read off
+		// the SAME durable record, so a client that got here with only the
+		// unattributed header set would otherwise have no period for it.
+		w.Header().Set(refusalsBasisHeader, refusalsBasisLifetime)
 	}
 }

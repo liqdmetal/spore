@@ -674,8 +674,21 @@ func (m *Mailbox) recordRefusal(cause whisper.RefusalCause) {
 	}
 }
 
-// RefusalCounts reports how many payloads were dropped for each cause since this
-// mailbox was opened, including any cause the caller has never seen before.
+// RefusalCounts reports how many payloads were dropped for each cause over the
+// LIFETIME OF THE MAILBOX DIRECTORY -- not since this process opened it.
+//
+// "Since this mailbox was opened" is what this comment used to say, and it was
+// false: the counters are loaded from refusals.json on Open and incremented into
+// that file on every drop, so a restart CONTINUES the series rather than starting
+// a new one. MEASURED 2026-12-13 on DESKTOP-V52NF2O: one refusal, reopen, one
+// more -> {sender_not_pinned: 2}, and refusals.json holds {"sender_not_pinned":2}.
+//
+// The distinction is not pedantry. The HTTP surface republishes this figure on
+// every response, so a client that reads it as "dropped since my last poll" acts
+// on a number that has not moved. stateRefusals states the basis on the wire
+// (X-Spore-Refusals-Basis) so the two surfaces cannot disagree about the period.
+//
+// It includes any cause the caller has never seen before.
 //
 // It returns a COPY so a reader cannot mutate the counters, and an empty map
 // (not nil) when nothing was refused, so "no refusals" is decidable rather than
