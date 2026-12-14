@@ -26,7 +26,8 @@ here, it is a bug in this file, not a hidden document.
 - [`PEER_SETUP.md`](PEER_SETUP.md) — running the direct-body `spore-peer`
   transport between two people.
 - [`SWARM.md`](SWARM.md) — one file of any size as encrypted pieces in any body
-  store: `spore share` / `spore fetch`, the format, and each carrier's size limit.
+  store: `spore share` / `spore fetch`, the format, each carrier's size limit,
+  and finding holders through mycelium holder records.
 - [`MONERO_SETTLEMENT.md`](MONERO_SETTLEMENT.md) — XMR as the money rail, end
   to end, including the parts that refuse rather than pretend.
 - [`PAY_IN_XMR.md`](PAY_IN_XMR.md) — the buyer's walkthrough: one thread, one

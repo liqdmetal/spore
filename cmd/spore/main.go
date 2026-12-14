@@ -191,7 +191,7 @@ func usage() {
   spore msg send -chain evm|xmr|solana ...                         (REFUSED — use msg send-e2 explicitly)
   spore msg recv -chain dero -identity F -spk F -store URL -state-dir D -state-key F ...  (DERO E2 receiver; bare form reads old native mail)
   spore share -store URL -file F -ticket-out F [-ttl 168h] [-piece-size BYTES] [-name NAME|-no-name]   (one file as encrypted pieces in any body store; see docs/SWARM.md)
-  spore fetch [-store URL] [-holders H:P,...] -ticket-file F|- (-out FILE|-out-dir DIR|-info) [-parallel 4] [-cache-dir DIR] [-max-size BYTES]   (fetch a shared file from one or many holders, verifying every byte)
+  spore fetch [-store URL] [-holders H:P,...] [-holder-records F] -ticket-file F|- (-out FILE|-out-dir DIR|-info|-print-topic) [-parallel 4] [-cache-dir DIR] [-max-size BYTES]   (fetch a shared file from one or many holders, verifying every byte)
   spore serve -dir HOLD_DIR [-listen :ADDR] [-reap-every 10m]   (always-on spore-peer body store; sporepeer:// counterpart: your contact points -store sporepeer://<your-addr>:<port> at it)
   spore fabric handle -seed HEX [-session HEX | -state-dir D] [-epoch N]   (derive fabric handles for -route-fabric)
   spore msg recv -chain evm|xmr|solana ...                              (legacy receive compatibility)

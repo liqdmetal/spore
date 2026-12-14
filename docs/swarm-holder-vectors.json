@@ -1,0 +1,330 @@
+{
+ "spec": "spore/swarm-holder-vectors/v1",
+ "topic": "67ef1bc83d8c1f41e10570e2f6e8fdea0a29643437c9458f3528e01bfe8c45eb",
+ "now": 1800000000,
+ "cases": [
+  {
+   "title": "valid ipv4 holder",
+   "valid": true,
+   "record": {
+    "schema": "spore.swarm.holder/v1",
+    "kind": "swarm-holder",
+    "object_id": "4eac8b25cb04aed2e3752a6d066c0b3349f13d53665f52f7ebb2bbe06dbcc85a",
+    "created_at": 1799999940,
+    "expires_at": 1800001140,
+    "issuer": "ed25519:2/6hxAH0UeB6qE/O/RF7ewpHm7Lbs0rUweEgN6v3x3c=",
+    "payload_hash": "d0a2b0fd23593b332453f1cdd5c00ea95f477059a20726f1a0f7c92379b8cf6d",
+    "payload": {
+     "topic": "67ef1bc83d8c1f41e10570e2f6e8fdea0a29643437c9458f3528e01bfe8c45eb",
+     "endpoint": "198.51.100.7:8099",
+     "operator_id": "op-alpha",
+     "asn": "AS64500",
+     "transports": [
+      "sporepeer"
+     ]
+    },
+    "signature": "e9GaccJt0zeWWWGAuIzA2WkMOkglPbIDY4sEcSNOSkXnUVIpL1XeDOygW8a7Q80ffVGJ1h99O0SY5a4TBV0iCw=="
+   }
+  },
+  {
+   "title": "valid ipv6 holder",
+   "valid": true,
+   "record": {
+    "schema": "spore.swarm.holder/v1",
+    "kind": "swarm-holder",
+    "object_id": "1eee53635e7b52e19249fc2fd4b3c9477bc663119afa671c0cc54cdab74d34c8",
+    "created_at": 1799999990,
+    "expires_at": 1800000590,
+    "issuer": "ed25519:7CmGQIcSOEx5NJ0n3xiiiQ5t6hSB0CnKaJVsOhjbDVo=",
+    "payload_hash": "c518cf74f17ce7f198233528fcdeef666e31d6a7ddc0b02098267dfeca753fe3",
+    "payload": {
+     "topic": "67ef1bc83d8c1f41e10570e2f6e8fdea0a29643437c9458f3528e01bfe8c45eb",
+     "endpoint": "[2001:db8::5]:443",
+     "operator_id": "op-beta",
+     "asn": "AS64501",
+     "transports": [
+      "sporepeer"
+     ]
+    },
+    "signature": "u5+tLh2YwbaK/HdLmzUdpVMDHjuABUIhGMrfP60lnG2JzVUTqDEoud20/WN1yt3hRlyy13TtjfJJJAepiWsWCw=="
+   }
+  },
+  {
+   "title": "signature of zeros",
+   "valid": false,
+   "record": {
+    "schema": "spore.swarm.holder/v1",
+    "kind": "swarm-holder",
+    "object_id": "4eac8b25cb04aed2e3752a6d066c0b3349f13d53665f52f7ebb2bbe06dbcc85a",
+    "created_at": 1799999940,
+    "expires_at": 1800001140,
+    "issuer": "ed25519:2/6hxAH0UeB6qE/O/RF7ewpHm7Lbs0rUweEgN6v3x3c=",
+    "payload_hash": "d0a2b0fd23593b332453f1cdd5c00ea95f477059a20726f1a0f7c92379b8cf6d",
+    "payload": {
+     "topic": "67ef1bc83d8c1f41e10570e2f6e8fdea0a29643437c9458f3528e01bfe8c45eb",
+     "endpoint": "198.51.100.7:8099",
+     "operator_id": "op-alpha",
+     "asn": "AS64500",
+     "transports": [
+      "sporepeer"
+     ]
+    },
+    "signature": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+   }
+  },
+  {
+   "title": "issuer swapped, signature from the original key",
+   "valid": false,
+   "record": {
+    "schema": "spore.swarm.holder/v1",
+    "kind": "swarm-holder",
+    "object_id": "5a4273fabf6638e0c97e557aa1fedc664e761589bd5ddc6e0cb98fb6a43ff73c",
+    "created_at": 1799999940,
+    "expires_at": 1800001140,
+    "issuer": "ed25519:7CmGQIcSOEx5NJ0n3xiiiQ5t6hSB0CnKaJVsOhjbDVo=",
+    "payload_hash": "d0a2b0fd23593b332453f1cdd5c00ea95f477059a20726f1a0f7c92379b8cf6d",
+    "payload": {
+     "topic": "67ef1bc83d8c1f41e10570e2f6e8fdea0a29643437c9458f3528e01bfe8c45eb",
+     "endpoint": "198.51.100.7:8099",
+     "operator_id": "op-alpha",
+     "asn": "AS64500",
+     "transports": [
+      "sporepeer"
+     ]
+    },
+    "signature": "e9GaccJt0zeWWWGAuIzA2WkMOkglPbIDY4sEcSNOSkXnUVIpL1XeDOygW8a7Q80ffVGJ1h99O0SY5a4TBV0iCw=="
+   }
+  },
+  {
+   "title": "payload edited after signing",
+   "valid": false,
+   "record": {
+    "schema": "spore.swarm.holder/v1",
+    "kind": "swarm-holder",
+    "object_id": "33a8a67edd75174540e3ab7a136d25b21b659397407cd8d6d8332d19b95eeec8",
+    "created_at": 1799999940,
+    "expires_at": 1800001140,
+    "issuer": "ed25519:2/6hxAH0UeB6qE/O/RF7ewpHm7Lbs0rUweEgN6v3x3c=",
+    "payload_hash": "b44ac1b5b976cf33f4887cc67ab6f790c459be279519b407c2e3a6941bb1e65a",
+    "payload": {
+     "topic": "67ef1bc83d8c1f41e10570e2f6e8fdea0a29643437c9458f3528e01bfe8c45eb",
+     "endpoint": "203.0.113.9:8099",
+     "operator_id": "op-alpha",
+     "asn": "AS64500",
+     "transports": [
+      "sporepeer"
+     ]
+    },
+    "signature": "e9GaccJt0zeWWWGAuIzA2WkMOkglPbIDY4sEcSNOSkXnUVIpL1XeDOygW8a7Q80ffVGJ1h99O0SY5a4TBV0iCw=="
+   }
+  },
+  {
+   "title": "expired",
+   "valid": false,
+   "record": {
+    "schema": "spore.swarm.holder/v1",
+    "kind": "swarm-holder",
+    "object_id": "8b0648dcc24b7ac791821ae3ac597c940aeec62a3b3db31b81c68cb7dbae471e",
+    "created_at": 1799999000,
+    "expires_at": 1799999600,
+    "issuer": "ed25519:2/6hxAH0UeB6qE/O/RF7ewpHm7Lbs0rUweEgN6v3x3c=",
+    "payload_hash": "d0a2b0fd23593b332453f1cdd5c00ea95f477059a20726f1a0f7c92379b8cf6d",
+    "payload": {
+     "topic": "67ef1bc83d8c1f41e10570e2f6e8fdea0a29643437c9458f3528e01bfe8c45eb",
+     "endpoint": "198.51.100.7:8099",
+     "operator_id": "op-alpha",
+     "asn": "AS64500",
+     "transports": [
+      "sporepeer"
+     ]
+    },
+    "signature": "7UFi69US1eLRk9Dsi9Jr9s6ydYQ2Q11vQYMoPRctkQ3G1wvEAZJJNWvURiF8fkUSqRkqpV9DowdVBC3V3aaZAQ=="
+   }
+  },
+  {
+   "title": "dated in the future",
+   "valid": false,
+   "record": {
+    "schema": "spore.swarm.holder/v1",
+    "kind": "swarm-holder",
+    "object_id": "5160a19dd5ccf1a79ab5c3b33d533ce572a1d4da6240d6911208365f81e5b50a",
+    "created_at": 1800003600,
+    "expires_at": 1800003660,
+    "issuer": "ed25519:2/6hxAH0UeB6qE/O/RF7ewpHm7Lbs0rUweEgN6v3x3c=",
+    "payload_hash": "d0a2b0fd23593b332453f1cdd5c00ea95f477059a20726f1a0f7c92379b8cf6d",
+    "payload": {
+     "topic": "67ef1bc83d8c1f41e10570e2f6e8fdea0a29643437c9458f3528e01bfe8c45eb",
+     "endpoint": "198.51.100.7:8099",
+     "operator_id": "op-alpha",
+     "asn": "AS64500",
+     "transports": [
+      "sporepeer"
+     ]
+    },
+    "signature": "FHCQzPPISmmSwq7yfbZsgb2hHjn7vPqhXHfZSjcZd9botnE0IN3Vwagp81wGrzSgdmuQ67G9an3Sugo7L6nfCg=="
+   }
+  },
+  {
+   "title": "another topic",
+   "valid": false,
+   "record": {
+    "schema": "spore.swarm.holder/v1",
+    "kind": "swarm-holder",
+    "object_id": "9bf38b2ba9daeabca5a941e25a17620a0caeb83da729bad15289dfcdc95d91c6",
+    "created_at": 1799999940,
+    "expires_at": 1800001740,
+    "issuer": "ed25519:2/6hxAH0UeB6qE/O/RF7ewpHm7Lbs0rUweEgN6v3x3c=",
+    "payload_hash": "87c64ca7408c9e480164af22caa2d60a63deef0121649041fcbf764c0c7835b6",
+    "payload": {
+     "topic": "1c5996213294f3f166b126c636534737203760f01e71c45a2172038810f48fd4",
+     "endpoint": "198.51.100.7:8099",
+     "operator_id": "op-alpha",
+     "asn": "AS64500",
+     "transports": [
+      "sporepeer"
+     ]
+    },
+    "signature": "FCUzoove3ePQ6BsOtahQuBdro5qiFE+EfbP9zPQt8p7oDB0BEdg8q0d7WWuow+MXMEow4+6ts9UB+k6Hg8vMDA=="
+   }
+  },
+  {
+   "title": "lifetime over 30 minutes",
+   "valid": false,
+   "record": {
+    "schema": "spore.swarm.holder/v1",
+    "kind": "swarm-holder",
+    "object_id": "313e7d20b80f047365f5f3938f92d91873af64b7ea71bf0f04e040478f85c58a",
+    "created_at": 1799999940,
+    "expires_at": 1800001741,
+    "issuer": "ed25519:2/6hxAH0UeB6qE/O/RF7ewpHm7Lbs0rUweEgN6v3x3c=",
+    "payload_hash": "d0a2b0fd23593b332453f1cdd5c00ea95f477059a20726f1a0f7c92379b8cf6d",
+    "payload": {
+     "topic": "67ef1bc83d8c1f41e10570e2f6e8fdea0a29643437c9458f3528e01bfe8c45eb",
+     "endpoint": "198.51.100.7:8099",
+     "operator_id": "op-alpha",
+     "asn": "AS64500",
+     "transports": [
+      "sporepeer"
+     ]
+    },
+    "signature": "qa16XvOH/bwUoRcZCKwVxyGC3PFKPdATSzIikk4W+1rW1JrP+v3RKwTRVYBU9WWUjHsn+8kKEOUIteKIg2UNAw=="
+   }
+  },
+  {
+   "title": "extra payload field",
+   "valid": false,
+   "record": {
+    "schema": "spore.swarm.holder/v1",
+    "kind": "swarm-holder",
+    "object_id": "c9ce4f70144ecb3af1e35c614fe0a56fc5ae072feccf06bdff097ccab20cdcf4",
+    "created_at": 1799999940,
+    "expires_at": 1800001140,
+    "issuer": "ed25519:2/6hxAH0UeB6qE/O/RF7ewpHm7Lbs0rUweEgN6v3x3c=",
+    "payload_hash": "b9b89a107366341876988f9b57eb49641dccbe628b58d4fc92a33a6d6b112ec8",
+    "payload": {
+     "topic": "67ef1bc83d8c1f41e10570e2f6e8fdea0a29643437c9458f3528e01bfe8c45eb",
+     "endpoint": "198.51.100.7:8099",
+     "operator_id": "op-alpha",
+     "asn": "AS64500",
+     "transports": [
+      "sporepeer"
+     ],
+     "price": 1
+    },
+    "signature": "OwxgkGdE2nnP5B5JufWkZYthUg1yv2uGkTy96Rd9CkxuXo3fCd4iP9HqM888wzkM5qgYovkLJb6KdpfuenjNAA=="
+   }
+  },
+  {
+   "title": "endpoint without a port",
+   "valid": false,
+   "record": {
+    "schema": "spore.swarm.holder/v1",
+    "kind": "swarm-holder",
+    "object_id": "a73ddf3b42f7a58a769f72de8707e5037f4fd2ed222f3a21f133657f3bd8363e",
+    "created_at": 1799999940,
+    "expires_at": 1800001140,
+    "issuer": "ed25519:2/6hxAH0UeB6qE/O/RF7ewpHm7Lbs0rUweEgN6v3x3c=",
+    "payload_hash": "46d68016fdac6111859e9354b4016e140d860389ce08fb1f23b01b1068751168",
+    "payload": {
+     "topic": "67ef1bc83d8c1f41e10570e2f6e8fdea0a29643437c9458f3528e01bfe8c45eb",
+     "endpoint": "198.51.100.7",
+     "operator_id": "op-alpha",
+     "asn": "AS64500",
+     "transports": [
+      "sporepeer"
+     ]
+    },
+    "signature": "LV0eud8CRKdV8LwWgwyKF7Z4ZJM9xFru9IUakgMX3SC8Mykz9/WLexMJcpXLDHQdjECwh3YNufgDNPeCbSnNBw=="
+   }
+  },
+  {
+   "title": "unknown transport",
+   "valid": false,
+   "record": {
+    "schema": "spore.swarm.holder/v1",
+    "kind": "swarm-holder",
+    "object_id": "187d7f455468336e13146299e41ceb5e1079f1547b7c4737b259692257e57eb4",
+    "created_at": 1799999940,
+    "expires_at": 1800001140,
+    "issuer": "ed25519:2/6hxAH0UeB6qE/O/RF7ewpHm7Lbs0rUweEgN6v3x3c=",
+    "payload_hash": "5e01caa5aa2057c028af15185a4a59f95c9a6d259e3ce53d0ed10d542c84e28f",
+    "payload": {
+     "topic": "67ef1bc83d8c1f41e10570e2f6e8fdea0a29643437c9458f3528e01bfe8c45eb",
+     "endpoint": "198.51.100.7:8099",
+     "operator_id": "op-alpha",
+     "asn": "AS64500",
+     "transports": [
+      "http"
+     ]
+    },
+    "signature": "bm/MHGUqICEpZJhsEO9FYCQAhjnfX9QMtySIynKdoQ+PHR0MMMpINfSMyL0EDTqVt4A+3oPHUW+it2gPiqNDDQ=="
+   }
+  },
+  {
+   "title": "wrong schema",
+   "valid": false,
+   "record": {
+    "schema": "spore.swarm.holder/v2",
+    "kind": "swarm-holder",
+    "object_id": "10868f19e23c7a0bbda3fa4deb6ccc15fd96f73b0c8ba284209db6d69a998194",
+    "created_at": 1799999940,
+    "expires_at": 1800001140,
+    "issuer": "ed25519:2/6hxAH0UeB6qE/O/RF7ewpHm7Lbs0rUweEgN6v3x3c=",
+    "payload_hash": "d0a2b0fd23593b332453f1cdd5c00ea95f477059a20726f1a0f7c92379b8cf6d",
+    "payload": {
+     "topic": "67ef1bc83d8c1f41e10570e2f6e8fdea0a29643437c9458f3528e01bfe8c45eb",
+     "endpoint": "198.51.100.7:8099",
+     "operator_id": "op-alpha",
+     "asn": "AS64500",
+     "transports": [
+      "sporepeer"
+     ]
+    },
+    "signature": "KoVoNYlHEDGftMnDkeKKS6LwAH9QOs3q5lWTlWQ4TH7b0o1feSsJZ7+9JxUSHfvyE7XTXQLkLnkZhwQ3thOvDQ=="
+   }
+  },
+  {
+   "title": "quote in operator_id",
+   "valid": false,
+   "record": {
+    "schema": "spore.swarm.holder/v1",
+    "kind": "swarm-holder",
+    "object_id": "c1f0ce21f18c3f5e527d6f25439a3111d3174793d5f922d393532422c091e24e",
+    "created_at": 1799999940,
+    "expires_at": 1800001140,
+    "issuer": "ed25519:2/6hxAH0UeB6qE/O/RF7ewpHm7Lbs0rUweEgN6v3x3c=",
+    "payload_hash": "482d6c8746ff87ff7be3b8bd07819cdfb425c80bce48544fba9eeb3b7dfba0b4",
+    "payload": {
+     "topic": "67ef1bc83d8c1f41e10570e2f6e8fdea0a29643437c9458f3528e01bfe8c45eb",
+     "endpoint": "198.51.100.7:8099",
+     "operator_id": "op\"x",
+     "asn": "AS64500",
+     "transports": [
+      "sporepeer"
+     ]
+    },
+    "signature": "Kfr4mXkOgKJYuuYFqFKvkGc9u4DY4+I0PDZ1QlBJ7saQduoOmJfIYOdE0mzZbnQUOnZS1Q7/WwifOeCVcYOUDA=="
+   }
+  }
+ ]
+}

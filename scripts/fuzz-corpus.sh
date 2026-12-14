@@ -86,7 +86,7 @@ USAGE
   esac
 done
 
-# The same twelve targets scripts/fuzz-smoke.sh runs; TestFuzzSmokeListsEveryTarget
+# The same thirteen targets scripts/fuzz-smoke.sh runs; TestFuzzSmokeListsEveryTarget
 # (internal/wirefuzz) keeps BOTH scripts' lists in step with the code.
 TARGETS=(
   "./internal/wirefuzz:FuzzFrameParse"
@@ -101,6 +101,7 @@ TARGETS=(
   "./internal/swarm:FuzzDecodeManifest"
   "./internal/swarm:FuzzParseTicket"
   "./internal/swarm:FuzzHostileHolder"
+  "./internal/swarm:FuzzVerifyHolderRecord"
 )
 
 command -v go >/dev/null 2>&1 || {

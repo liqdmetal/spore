@@ -127,6 +127,7 @@ func TestPublishedVectorsReproduce(t *testing.T) {
 			ManifestCT   string   `json:"manifest_ciphertext_hex"`
 			SwarmID      string   `json:"swarm_id_hex"`
 			TicketString string   `json:"ticket"`
+			HolderTopic  string   `json:"holder_topic"`
 		} `json:"cases"`
 	}
 	if err := json.Unmarshal(raw, &doc); err != nil {
@@ -178,6 +179,9 @@ func TestPublishedVectorsReproduce(t *testing.T) {
 		}
 		if hex.EncodeToString(tk.SwarmID[:]) != c.SwarmID || tk.String() != c.TicketString {
 			t.Fatalf("%s: swarm id or ticket differs", c.Title)
+		}
+		if Topic(tk) != c.HolderTopic {
+			t.Fatalf("%s: holder topic differs from the reference", c.Title)
 		}
 		// And the other direction: the vector's ticket text fetches the file.
 		parsed, err := ParseTicket(c.TicketString)

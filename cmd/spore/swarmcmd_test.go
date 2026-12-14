@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"crypto/sha256"
 	"errors"
 	"os"
@@ -396,4 +397,78 @@ func TestHoldersAndParallelFlagsAreChecked(t *testing.T) {
 			t.Errorf("%s: got %v, want a usage error", name, err)
 		}
 	}
+}
+
+// The mycelium path end to end inside one test: two spore serve nodes each hold
+// half the file; each publishes a signed holder record; the fetch is given
+// nothing but the ticket and the records file (no -store, no -holders).
+func TestFetchFromHolderRecordsAlone(t *testing.T) {
+	tmp := t.TempDir()
+	holdA, holdB := filepath.Join(tmp, "a"), filepath.Join(tmp, "b")
+	data := swarmPattern(3<<20 + 5)
+	src := writeTemp(t, tmp, "f.bin", data)
+	tp := filepath.Join(tmp, "ticket")
+	if err := runShare([]string{"-store", "disk://" + holdA, "-file", src, "-ticket-out", tp, "-piece-size", "262144"}, &bytes.Buffer{}, time.Now); err != nil {
+		t.Fatal(err)
+	}
+	tk, _ := readTicket(tp, nil)
+	a, _ := store.NewDiskStore(holdA)
+	b, _ := store.NewDiskStore(holdB)
+	m, err := swarm.OpenManifest(t.Context(), func(_ context.Context, cid [32]byte) ([]byte, error) { return a.Get(cid) }, tk, swarm.FetchOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, cid := range m.Pieces {
+		if i%2 == 1 {
+			body, _ := a.Get(cid)
+			b.Put(cid, body, time.Now().Add(time.Hour))
+			a.Delete(cid)
+		}
+	}
+	addrA, addrB := serveHold(t, holdA), serveHold(t, holdB)
+
+	var topic bytes.Buffer
+	if err := runFetch([]string{"-ticket-file", tp, "-print-topic"}, nil, &topic); err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(topic.String()) != swarm.Topic(tk) {
+		t.Fatalf("-print-topic printed %q", topic.String())
+	}
+	now := time.Now().Unix()
+	kA := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{1}, 32))
+	kB := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{2}, 32))
+	rA, err := swarm.SignHolderRecord(kA, swarm.Topic(tk), addrA, "op-a", "AS1", now-5, now+600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rB, _ := swarm.SignHolderRecord(kB, swarm.Topic(tk), addrB, "op-b", "AS2", now-5, now+600)
+	stale, _ := swarm.SignHolderRecord(kB, swarm.Topic(tk), "198.51.100.9:1", "op-c", "AS3", now-1000, now-400)
+	recs := writeTemp(t, tmp, "records.json", []byte("["+string(rA)+","+string(rB)+","+string(stale)+"]"))
+
+	var out bytes.Buffer
+	dst := filepath.Join(tmp, "out.bin")
+	if err := runFetch([]string{"-holder-records", recs, "-ticket-file", tp, "-out", dst}, nil, &out); err != nil {
+		t.Fatalf("fetch from records: %v\n%s", err, out.String())
+	}
+	if got, _ := os.ReadFile(dst); !bytes.Equal(got, data) {
+		t.Fatal("bytes differ")
+	}
+	if !strings.Contains(out.String(), "holder records: 2 valid for this ticket, 1 refused, asking 2") {
+		t.Fatalf("report:\n%s", out.String())
+	}
+
+	// Records for another ticket are not this ticket's holders.
+	other := writeTemp(t, tmp, "other.json", []byte("["+string(mustSign(t, kA, strings.Repeat("ab", 32), addrA, now))+"]"))
+	if err := runFetch([]string{"-holder-records", other, "-ticket-file", tp, "-out", filepath.Join(tmp, "x")}, nil, &bytes.Buffer{}); err == nil {
+		t.Fatal("records for another topic were used")
+	}
+}
+
+func mustSign(t *testing.T, k ed25519.PrivateKey, topic, ep string, now int64) []byte {
+	t.Helper()
+	b, err := swarm.SignHolderRecord(k, topic, ep, "op", "AS1", now-5, now+600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
 }

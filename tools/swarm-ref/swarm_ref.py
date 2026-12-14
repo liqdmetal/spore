@@ -127,6 +127,7 @@ def vectors():
             "manifest_ciphertext_hex": r["manifest_ct"].hex(),
             "swarm_id_hex": r["swarm_id"].hex(),
             "ticket": "spore-swarm-1:" + r["swarm_id"].hex() + key.hex(),
+            "holder_topic": hkdf_sha256(key, b"spore/swarm/v1/holder-topic" + r["swarm_id"], 32).hex(),
         })
     return {"spec": "spore/swarm-vectors/v1",
             "plaintext": "byte i of the plaintext is i mod 251",

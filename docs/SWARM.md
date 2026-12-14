@@ -181,7 +181,44 @@ host:port,...` adds `spore serve` nodes to the `-store`, and `-parallel N`
 - At the end the command names every holder and what it served, and always
   names a dropped one.
 
-Finding holders is still the caller's job: there is no tracker yet.
+## Finding holders: mycelium holder records
+
+Holders are found through mycelium, not a spore tracker. A holder publishes a
+signed record, a mycelium envelope with schema `spore.swarm.holder/v1`, and the
+mycelium substrate fabric stores it across several backends run by different
+operators (mycelium: `relay_substrate/spore_swarm.py`).
+
+| Field | Meaning |
+|---|---|
+| `topic` | the swarm's lookup key, derived from the ticket (below) |
+| `endpoint` | `host:port` of the holder's `spore serve` listener |
+| `operator_id`, `asn` | who runs it and on which network, for picking independent holders |
+| `transports` | `sporepeer` |
+
+The record is signed with the fabric's own envelope signature by the holder's
+Ed25519 key, and the issuer field is that key, so a record verifies without a
+registry. A record lives at most 30 minutes, and one dated more than 5 minutes
+ahead is refused.
+
+The topic is HKDF-SHA256 of the file key, no salt, with info
+`spore/swarm/v1/holder-topic` followed by the 32-byte swarm id, 32 bytes out,
+in lowercase hex. Only a ticket holder can compute it, and it tells the nodes
+that store records nothing about the file. `spore fetch -print-topic` prints
+it; a node that only seeds is given the topic, not the ticket.
+
+`spore fetch -holder-records FILE` reads the records mycelium exports
+(`spore_swarm.export`), keeps those that verify for the ticket's topic, keeps
+the newest per issuer, and asks up to 16 of them, independent operators and
+networks first. A record is a claim, not proof of storage: a holder that serves
+wrong bytes is dropped like any other.
+
+What a record exposes: its endpoint, which is a network address. Anyone who
+can read the backends sees which addresses hold something under a topic.
+
+`docs/swarm-holder-vectors.json` is written by mycelium's own code and
+`TestMyceliumHolderVectorsAgreeCaseForCase` requires spore to agree on every
+case. `tools/swarm-mycelium/wire.sh` runs the whole path as separate
+processes.
 
 ## Carrier limits
 

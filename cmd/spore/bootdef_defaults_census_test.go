@@ -123,7 +123,10 @@ const boolCensusPinnedTrueDefaults = 3
 // is untouched. `-no-name` withholds the suggested file name from the sealed
 // manifest; `-info` reads the manifest and fetches no piece. Neither writes,
 // binds or contacts anything the command would not otherwise.
-const boolCensusPinnedSites = 65
+// MEASURED 2026-12-14: 66, up from 65 by ONE, `-print-topic` on `spore fetch`.
+// It defaults to FALSE and, when set, contacts no store at all: it prints the
+// holder topic derived from the ticket and stops.
+const boolCensusPinnedSites = 66
 
 // justifiedTrueDefaults names every bool that is ON unless the user says
 // otherwise, with the reason its ON state is the safe one.

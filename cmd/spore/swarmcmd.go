@@ -105,7 +105,8 @@ func shareUsage() {
 
 func fetchUsage() {
 	fmt.Fprintln(os.Stderr, `usage:
-  spore fetch [-store URL] [-holders HOST:PORT,...] -ticket-file F|- (-out FILE | -out-dir DIR | -info)
+  spore fetch [-store URL] [-holders HOST:PORT,...] [-holder-records FILE] -ticket-file F|-
+              (-out FILE | -out-dir DIR | -info | -print-topic)
               [-parallel 4] [-cache-dir DIR] [-max-size BYTES] [-store-token T] [-store-key F] [-store-dir D]
       fetch the file a ticket names and verify every byte. The output appears
       only once the whole file verified. -cache-dir keeps the verified pieces:
@@ -116,7 +117,12 @@ func fetchUsage() {
       all of the pieces. Pieces are spread across -store and every holder; a
       holder that serves bytes that do not hash to the piece it was asked for
       is dropped for the rest of the fetch. -parallel sets how many pieces are
-      in flight (and so how many sit in memory).`)
+      in flight (and so how many sit in memory).
+      -holder-records reads signed holder records exported by mycelium
+      (relay_substrate.spore_swarm.export) and adds every valid one for this
+      ticket's topic, independent operators first. -print-topic prints the
+      topic a holder announces under (give it to a seed-only holder instead
+      of the ticket) and fetches nothing.`)
 }
 
 func runShare(args []string, stdout io.Writer, now func() time.Time) error {
@@ -233,6 +239,8 @@ func runFetch(args []string, stdin io.Reader, stdout io.Writer) error {
 	out := fs.String("out", "", "file to write (refused if it exists)")
 	outDir := fs.String("out-dir", "", "directory to write into, under the sender's suggested name")
 	info := fs.Bool("info", false, "print the file's length and suggested name, fetch no piece")
+	printTopic := fs.Bool("print-topic", false, "print the holder topic for this ticket and stop (contacts no store)")
+	recordsFile := fs.String("holder-records", "", "JSON file of signed holder records from mycelium (spore_swarm.export)")
 	cacheDir := fs.String("cache-dir", "", "directory that keeps verified pieces, for resume and for serving onward")
 	maxSize := fs.Uint64("max-size", 0, "refuse a file longer than this many bytes (0 = no cap)")
 	holders := fs.String("holders", "", "comma-separated spore serve addresses (host:port) that also hold the pieces")
@@ -241,7 +249,7 @@ func runFetch(args []string, stdin io.Reader, stdout io.Writer) error {
 		return usageError{err.Error()}
 	}
 	modes := 0
-	for _, set := range []bool{*out != "", *outDir != "", *info} {
+	for _, set := range []bool{*out != "", *outDir != "", *info, *printTopic} {
 		if set {
 			modes++
 		}
@@ -252,7 +260,7 @@ func runFetch(args []string, stdin io.Reader, stdout io.Writer) error {
 	case *ticketFile == "":
 		return usageError{"-ticket-file is required (the ticket is never taken from argv)"}
 	case modes != 1:
-		return usageError{"exactly one of -out, -out-dir or -info is required"}
+		return usageError{"exactly one of -out, -out-dir, -info or -print-topic is required"}
 	case *parallel < 1 || *parallel > swarm.MaxParallel:
 		return usageError{fmt.Sprintf("-parallel must be 1 to %d", swarm.MaxParallel)}
 	}
@@ -264,9 +272,29 @@ func runFetch(args []string, stdin io.Reader, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
+	if *printTopic {
+		fmt.Fprintln(stdout, swarm.Topic(ticket))
+		return nil
+	}
+	if *recordsFile != "" {
+		recs, err := readHolderRecords(stdout, *recordsFile, ticket)
+		if err != nil {
+			return err
+		}
+		seen := map[string]bool{}
+		for _, a := range extra {
+			seen[a] = true
+		}
+		for _, r := range recs {
+			if !seen[r.Endpoint] {
+				seen[r.Endpoint] = true
+				extra = append(extra, r.Endpoint)
+			}
+		}
+	}
 	opts := e2StoreOptionsFromFlags(fs)
 	var pool []swarm.Holder
-	if opts.URL != "" || len(extra) == 0 {
+	if opts.URL != "" || (len(extra) == 0 && *recordsFile == "") {
 		st, err := newE2BodyStore(opts)
 		if err != nil {
 			return usageError{err.Error()}
@@ -350,6 +378,48 @@ func parseHolders(list string) ([]string, error) {
 		out = append(out, a)
 	}
 	return out, nil
+}
+
+// maxRecordsFile bounds the -holder-records file.
+const maxRecordsFile = 4 << 20
+
+// maxRecordHolders is how many record holders one fetch will ask.
+const maxRecordHolders = 16
+
+// readHolderRecords verifies a mycelium export against this ticket's topic
+// and returns the holders to ask, independent ones first. Refused records are
+// counted and the first few named; none is fatal, but a file with no valid
+// record for this topic is, since the fetch would have nobody to ask.
+func readHolderRecords(w io.Writer, path string, ticket swarm.Ticket) ([]swarm.HolderRecord, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	raw, err := io.ReadAll(io.LimitReader(f, maxRecordsFile+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) > maxRecordsFile {
+		return nil, fmt.Errorf("-holder-records: file is over %d bytes", maxRecordsFile)
+	}
+	ok, refused, err := swarm.ParseHolderRecords(raw, swarm.Topic(ticket), time.Now().Unix())
+	if err != nil {
+		return nil, fmt.Errorf("-holder-records: %w", err)
+	}
+	sel := swarm.SelectHolders(ok, maxRecordHolders)
+	fmt.Fprintf(w, "holder records: %d valid for this ticket, %d refused, asking %d\n", len(ok), len(refused), len(sel))
+	for i, e := range refused {
+		if i == 3 {
+			fmt.Fprintf(w, "  ... and %d more refused\n", len(refused)-3)
+			break
+		}
+		fmt.Fprintf(w, "  refused %v\n", e)
+	}
+	if len(sel) == 0 {
+		return nil, fmt.Errorf("-holder-records: no valid record for this ticket's topic")
+	}
+	return sel, nil
 }
 
 // reportHolders prints what each holder supplied, when there was more than
