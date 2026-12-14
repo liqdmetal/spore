@@ -158,6 +158,10 @@ func main() {
 		servecmd(os.Args[2:])
 	case "store":
 		storecmd(os.Args[2:])
+	case "share":
+		sharecmd(os.Args[2:])
+	case "fetch":
+		fetchcmd(os.Args[2:])
 	default:
 		usage()
 		os.Exit(2)
@@ -186,6 +190,8 @@ func usage() {
   spore msg send -chain dero -to ADDR -identity F (-bundle F | -bundle-url URL) -pinned-sig HEX [-ringsize 8|16] [-msg-file F|-] ...   (DERO alias for canonical forward-private E2; default ring 16)
   spore msg send -chain evm|xmr|solana ...                         (REFUSED — use msg send-e2 explicitly)
   spore msg recv -chain dero -identity F -spk F -store URL -state-dir D -state-key F ...  (DERO E2 receiver; bare form reads old native mail)
+  spore share -store URL -file F -ticket-out F [-ttl 168h] [-piece-size BYTES] [-name NAME|-no-name]   (one file as encrypted pieces in any body store; see docs/SWARM.md)
+  spore fetch -store URL -ticket-file F|- (-out FILE|-out-dir DIR|-info) [-cache-dir DIR] [-max-size BYTES]   (fetch a shared file, verifying every byte)
   spore serve -dir HOLD_DIR [-listen :ADDR] [-reap-every 10m]   (always-on spore-peer body store; sporepeer:// counterpart: your contact points -store sporepeer://<your-addr>:<port> at it)
   spore fabric handle -seed HEX [-session HEX | -state-dir D] [-epoch N]   (derive fabric handles for -route-fabric)
   spore msg recv -chain evm|xmr|solana ...                              (legacy receive compatibility)

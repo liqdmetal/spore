@@ -118,7 +118,12 @@ const boolCensusPinnedTrueDefaults = 3
 // harder to see rather than easier. Removal is opt-in because this is the one
 // store holding a message before it is encrypted: an unexplained absence is
 // worse than a stale draft, so the default run only STATES the population.
-const boolCensusPinnedSites = 63
+// MEASURED 2026-12-14: 65, up from 63 by TWO, `-no-name` on `spore share` and
+// `-info` on `spore fetch`. Both default to FALSE, so the default-on population
+// is untouched. `-no-name` withholds the suggested file name from the sealed
+// manifest; `-info` reads the manifest and fetches no piece. Neither writes,
+// binds or contacts anything the command would not otherwise.
+const boolCensusPinnedSites = 65
 
 // justifiedTrueDefaults names every bool that is ON unless the user says
 // otherwise, with the reason its ON state is the safe one.
