@@ -37,9 +37,23 @@ package peerstore
 //
 // The server advertises put bodies up to maxPeerBodyBytes (20 MiB) but reads
 // requests with maxRequestFrame (4 KiB), and the client hex-encodes the body,
-// which doubles it. So no body over ~2001 bytes can ever be pushed, however
+// which doubles it. So no body over 2002 bytes can ever be pushed, however
 // correct the JSON. Today the client sends it anyway and reports the server's
 // generic "400 bad request", which names nothing an operator can act on.
+//
+// 2002 IS MEASURED, NOT DERIVED. This line stated a figure one byte short until
+// 2026-12-13 — the retired number is deliberately not reproduced here, because a
+// comment that states two figures states neither and the pin below forbids the
+// old digits anywhere in this file.
+// The old figure came from this file's own private overhead constant below,
+// which is 93 where production's putRequestOverhead is 92 — the literal here
+// spells `,"body":"` with a leading comma, the literal in Put does not. Driven
+// against this package's own server: 2002 bytes accepted, 2003 refused. A
+// one-byte error is not cosmetic in a boundary claim, and the two spellings
+// existed precisely because a control that measured the builder with the
+// builder would not catch a wrong builder. See
+// the_put_size_ceiling_is_measured_test.go, which drives the real boundary and
+// requires this sentence, that constant and production's to agree.
 //
 // These tests are behavioural and reference only symbols that exist at HEAD, so
 // they COMPILE on the pre-change tree and fail on behaviour. That distinction is
@@ -72,8 +86,21 @@ func newServeFixture(t *testing.T) (string, store.Store) {
 // that measured the builder with the builder would not catch a wrong builder.
 //
 //	{"put":{"cid":"<64 hex chars>","body":"<2n hex chars>"}}
+//
+// THE OVERHEAD IS SPELLED EXACTLY AS PRODUCTION SPELLS IT. This literal used to
+// carry the cid's closing quote inside the first fragment and then a second
+// one after the comma, so the model came out 93 against production's 92 and
+// every boundary number derived from it was one byte short, where the
+// measured edge is 2002. Sizing the fragments as the request actually
+// concatenates them (15 + 64 + 10 + 3) is what makes the two agree. My first
+// attempt at this fix dropped the comma as well, giving 90; the boundary arm
+// below caught it by refusing a body that production accepts, which is the
+// whole reason that arm exists. The independence the comment asks for is the
+// ARITHMETIC, not a second transcription: the arm in
+// the_put_size_ceiling_is_measured_test.go asserts this equals
+// putRequestOverhead, so the two cannot drift apart again without going red.
 func putRequestLen(n int) int {
-	const overhead = len(`{"put":{"cid":""`) + 64 + len(`,"body":""`) + len(`"}}`)
+	const overhead = len(`{"put":{"cid":"`) + 64 + len(`","body":"`) + len(`"}}`)
 	return overhead + 2*n
 }
 

@@ -88,13 +88,30 @@ func Fetch(ctx context.Context, addr string, cid [32]byte) ([]byte, error) {
 //
 // TWO LIMITS, and the client owns both.
 //
-// The request is JSON with the body hex-encoded, so it is roughly 2n + 108 bytes
-// for an n-byte body, and the server reads requests with maxRequestFrame (4 KiB)
-// although it advertises put bodies up to maxPeerBodyBytes (20 MiB). Measuring
-// the request BEFORE dialing is the only way to tell an operator why their push
-// failed: the server's own refusal is the generic "400 bad request", which names
-// nothing. The hex encoding is what makes this bite early, and it is stated here
-// rather than left to be rediscovered.
+// The request is JSON with the body hex-encoded, so it is 2n + 92 bytes for an
+// n-byte body (92 = the two key fragments, the 64-character hex CID and the
+// closing braces; putRequestOverhead derives it from the same literal Put uses),
+// and the server reads requests with maxRequestFrame (4 KiB) although it
+// advertises put bodies up to maxPeerBodyBytes (20 MiB). Measuring the request
+// BEFORE dialing is the only way to tell an operator why their push failed: the
+// server's own refusal is the generic "400 bad request", which names nothing.
+// The hex encoding is what makes this bite early, and it is stated here rather
+// than left to be rediscovered.
+//
+// THE CEILING IS 2002 BYTES AND IT IS MEASURED, NOT DERIVED. This comment stated
+// an overhead sixteen bytes larger until 2026-12-13, which would have sized a
+// caller's buffer at the wrong body length. The retired figure is deliberately
+// not reproduced here: a comment that states two numbers states neither, and the
+// pin below forbids the old digits anywhere in this file so the prose cannot
+// quietly re-acquire them. Driven against this package's own server, where a
+// body that is too large is refused before the dial and one that fits reaches
+// the store:
+//
+//	body 2002 bytes -> accepted
+//	body 2003 bytes -> refused, "too large to put"
+//
+// pinned by the_put_size_ceiling_is_measured_test.go, which also requires this
+// sentence's number to equal putRequestOverhead so the prose cannot drift again.
 func Put(ctx context.Context, addr string, cid [32]byte, body []byte) error {
 	encoded := make([]byte, hex.EncodedLen(len(body)))
 	hex.Encode(encoded, body)
