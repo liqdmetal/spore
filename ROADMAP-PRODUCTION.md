@@ -112,7 +112,7 @@ Until those hold, the honest label is "research artifact with a working pipe," n
 
 ## 10. Status (as of the audit)
 
-- **P0 mostly complete.** Loopback defaults + token gating (C1/C2), relay SSRF allowlist + quotas (C3), Solana seq-keyed dedup (H2), Solana burn un-bricked with bank tests (H3), spore-peer status-frame protocol (H4), encrypted + TTL-trimmed message log (H5), footguns removed. All suites green (Go 20 pkgs, Rust 14 tests, Solana program 9 tests).
+- **P0 mostly complete.** Loopback defaults + token gating (C1/C2), relay SSRF allowlist + quotas (C3), Solana seq-keyed dedup (H2), Solana burn un-bricked with bank tests (H3), spore-peer status-frame protocol (H4), encrypted + TTL-trimmed message log (H5), footguns removed. All suites green (Go 60 pkgs, 56 of them carrying tests; Rust 8 tests in `tools/iroh-carrier`; Solana program 9 tests). Measured 2026-12-14; the line previously read `Go 20 pkgs, Rust 14 tests`, which matched neither the Go package count nor the Rust test count on this tree.
 - **P1 sender authentication in progress (H1).** Signed prekeys + envelope v2 (0xE1), HKDF identity binding, strict receive, contact pinning. Threat model: `docs/SENDER_AUTH.md`.
 - **Wire spec done:** `docs/WIRE_SPEC.md` + `docs/interop-vectors.json`, conformance tests in Go and Rust.
 - **P0 items 2/7 still open.** §4 declares SEVEN P0 items.
