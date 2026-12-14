@@ -115,9 +115,16 @@ Until those hold, the honest label is "research artifact with a working pipe," n
 - **P0 mostly complete.** Loopback defaults + token gating (C1/C2), relay SSRF allowlist + quotas (C3), Solana seq-keyed dedup (H2), Solana burn un-bricked with bank tests (H3), spore-peer status-frame protocol (H4), encrypted + TTL-trimmed message log (H5), footguns removed. All suites green (Go 20 pkgs, Rust 14 tests, Solana program 9 tests).
 - **P1 sender authentication in progress (H1).** Signed prekeys + envelope v2 (0xE1), HKDF identity binding, strict receive, contact pinning. Threat model: `docs/SENDER_AUTH.md`.
 - **Wire spec done:** `docs/WIRE_SPEC.md` + `docs/interop-vectors.json`, conformance tests in Go and Rust.
-- **P0 items 1/10 still open; five that this line used to list are SHIPPED and
-  were removed by measurement, four at `86d8846` and one at `df68665`.**
-  Still open: **metrics** (zero `/metrics` handlers in `cmd/spore`).
+- **P0 items 2/7 still open.** §4 declares SEVEN P0 items.
+  This line used to read `1/10`: a denominator that was never this document's
+  population, over a numerator that was not a P0 item. The two open are
+  **P0-6** sender authentication (in progress, see the P1 line below) and
+  **P0-7** reproduce-the-build / sign-the-release (no completion recorded).
+  Five that this line once listed are SHIPPED and were removed by measurement,
+  four at `86d8846` and one at `df68665`.
+  **Open but NOT P0 items, so they do not count toward the fraction:**
+  **metrics** (zero `/metrics` handlers in `cmd/spore`) and the XMR
+  honest-or-off decision below.
 The XMR honest-or-off decision is also still
   open — `billcmd.go` prints the honest limit at run time ("XMR MODE IS
   EXPERIMENTAL — one live round trip completed 2026-10-27/28 ... but no real
