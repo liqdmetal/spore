@@ -17,12 +17,14 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/liqdmetal/spore/internal/nostr"
+	"github.com/liqdmetal/spore/internal/peerstore"
 	"github.com/liqdmetal/spore/internal/store"
 	"github.com/liqdmetal/spore/internal/swarm"
 )
@@ -103,13 +105,18 @@ func shareUsage() {
 
 func fetchUsage() {
 	fmt.Fprintln(os.Stderr, `usage:
-  spore fetch -store URL -ticket-file F|- (-out FILE | -out-dir DIR | -info)
-              [-cache-dir DIR] [-max-size BYTES] [-store-token T] [-store-key F] [-store-dir D]
+  spore fetch [-store URL] [-holders HOST:PORT,...] -ticket-file F|- (-out FILE | -out-dir DIR | -info)
+              [-parallel 4] [-cache-dir DIR] [-max-size BYTES] [-store-token T] [-store-key F] [-store-dir D]
       fetch the file a ticket names and verify every byte. The output appears
       only once the whole file verified. -cache-dir keeps the verified pieces:
       a second run resumes from them, and pointing it at your spore serve -dir
       hold serves the file onward to the next contact. -info prints the length
-      and name without fetching any piece.`)
+      and name without fetching any piece.
+      -holders adds spore serve nodes (sporepeer listeners) that hold some or
+      all of the pieces. Pieces are spread across -store and every holder; a
+      holder that serves bytes that do not hash to the piece it was asked for
+      is dropped for the rest of the fetch. -parallel sets how many pieces are
+      in flight (and so how many sit in memory).`)
 }
 
 func runShare(args []string, stdout io.Writer, now func() time.Time) error {
@@ -228,6 +235,8 @@ func runFetch(args []string, stdin io.Reader, stdout io.Writer) error {
 	info := fs.Bool("info", false, "print the file's length and suggested name, fetch no piece")
 	cacheDir := fs.String("cache-dir", "", "directory that keeps verified pieces, for resume and for serving onward")
 	maxSize := fs.Uint64("max-size", 0, "refuse a file longer than this many bytes (0 = no cap)")
+	holders := fs.String("holders", "", "comma-separated spore serve addresses (host:port) that also hold the pieces")
+	parallel := fs.Int("parallel", 4, "pieces in flight at once, 1 to 32")
 	if err := fs.Parse(args); err != nil {
 		return usageError{err.Error()}
 	}
@@ -244,20 +253,42 @@ func runFetch(args []string, stdin io.Reader, stdout io.Writer) error {
 		return usageError{"-ticket-file is required (the ticket is never taken from argv)"}
 	case modes != 1:
 		return usageError{"exactly one of -out, -out-dir or -info is required"}
+	case *parallel < 1 || *parallel > swarm.MaxParallel:
+		return usageError{fmt.Sprintf("-parallel must be 1 to %d", swarm.MaxParallel)}
+	}
+	extra, err := parseHolders(*holders)
+	if err != nil {
+		return usageError{err.Error()}
 	}
 	ticket, err := readTicket(*ticketFile, stdin)
 	if err != nil {
 		return err
 	}
 	opts := e2StoreOptionsFromFlags(fs)
-	st, err := newE2BodyStore(opts)
+	var pool []swarm.Holder
+	if opts.URL != "" || len(extra) == 0 {
+		st, err := newE2BodyStore(opts)
+		if err != nil {
+			return usageError{err.Error()}
+		}
+		if c, ok := st.(io.Closer); ok {
+			defer c.Close()
+		}
+		pool = append(pool, swarm.Holder{Name: schemeOf(opts.URL) + " store",
+			Get: func(_ context.Context, cid [32]byte) ([]byte, error) { return st.Get(cid) }})
+	}
+	for _, addr := range extra {
+		pool = append(pool, swarm.Holder{Name: addr, Get: func(ctx context.Context, cid [32]byte) ([]byte, error) {
+			ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+			defer cancel()
+			return peerstore.Fetch(ctx, addr, cid)
+		}})
+	}
+	p, err := swarm.NewPool(pool...)
 	if err != nil {
-		return usageError{err.Error()}
+		return err
 	}
-	if c, ok := st.(io.Closer); ok {
-		defer c.Close()
-	}
-	fo := swarm.FetchOptions{MaxLength: *maxSize}
+	fo := swarm.FetchOptions{MaxLength: *maxSize, Parallel: *parallel}
 	if *cacheDir != "" {
 		cache, err := store.NewDiskStore(*cacheDir)
 		if err != nil {
@@ -268,8 +299,9 @@ func runFetch(args []string, stdin io.Reader, stdout io.Writer) error {
 		// default share TTL; the cache is a convenience, not an archive.
 		fo.Deadline = time.Now().Add(7 * 24 * time.Hour)
 	}
-	src := func(_ context.Context, cid [32]byte) ([]byte, error) { return st.Get(cid) }
+	src := p.Source()
 	ctx := context.Background()
+	defer reportHolders(stdout, p, len(pool) > 1)
 
 	m, err := swarm.OpenManifest(ctx, src, ticket, fo)
 	if err != nil {
@@ -295,6 +327,42 @@ func runFetch(args []string, stdin io.Reader, stdout io.Writer) error {
 	fmt.Fprintf(stdout, "fetched %d bytes in %d piece(s), every piece verified, in %s\n", m.Length, len(m.Pieces), time.Since(start).Round(time.Millisecond))
 	fmt.Fprintf(stdout, "wrote %s\n", path)
 	return nil
+}
+
+// parseHolders splits -holders into host:port addresses. Each needs a port;
+// duplicates are refused, since asking one node twice is not two holders.
+func parseHolders(list string) ([]string, error) {
+	if strings.TrimSpace(list) == "" {
+		return nil, nil
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, a := range strings.Split(list, ",") {
+		a = strings.TrimSpace(a)
+		a = strings.TrimPrefix(a, "sporepeer://")
+		if host, port, err := net.SplitHostPort(a); err != nil || host == "" || port == "" {
+			return nil, fmt.Errorf("-holders: %q is not host:port", a)
+		}
+		if seen[a] {
+			return nil, fmt.Errorf("-holders: %s is listed twice", a)
+		}
+		seen[a] = true
+		out = append(out, a)
+	}
+	return out, nil
+}
+
+// reportHolders prints what each holder supplied, when there was more than
+// one, and always names a holder that was dropped.
+func reportHolders(w io.Writer, p *swarm.Pool, many bool) {
+	for _, r := range p.Report() {
+		switch {
+		case r.Dropped != nil:
+			fmt.Fprintf(w, "holder %s DROPPED: %v\n", r.Name, r.Dropped)
+		case many:
+			fmt.Fprintf(w, "holder %s served %d, missed %d\n", r.Name, r.Served, r.Misses)
+		}
+	}
 }
 
 // maxTicketFile bounds what readTicket will read: a ticket is 143 bytes, and a

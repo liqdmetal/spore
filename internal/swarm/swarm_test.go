@@ -881,7 +881,9 @@ func FuzzHostileHolder(f *testing.F) {
 			return st.Get(cid)
 		}
 		var out bytes.Buffer
-		_, err := Fetch(context.Background(), src, tk, &out, FetchOptions{})
+		// The window size rides on the same byte, so the parallel path is
+		// fuzzed too: 1, 2, 3 or 4 pieces in flight.
+		_, err := Fetch(context.Background(), src, tk, &out, FetchOptions{Parallel: 1 + int(which>>4)%4})
 		honest, _ := st.Get(target)
 		if bytes.Equal(answer, honest) {
 			if err != nil || !bytes.Equal(out.Bytes(), data) {

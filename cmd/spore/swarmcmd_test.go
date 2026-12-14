@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"errors"
 	"os"
@@ -319,5 +320,80 @@ func TestAFailedShareLeavesNoTicketFile(t *testing.T) {
 	}
 	if _, statErr := os.Stat(tp); statErr == nil {
 		t.Fatalf("the ticket file survived a failed share (%v)", err)
+	}
+}
+
+// Two spore serve nodes each hold about half the pieces, neither the whole
+// file. Fetching through both with -holders delivers it, and the report
+// credits both.
+func TestFetchFromTwoPartialHoldersOverRealSockets(t *testing.T) {
+	tmp := t.TempDir()
+	holdA, holdB := filepath.Join(tmp, "a"), filepath.Join(tmp, "b")
+	data := swarmPattern(6<<20 + 99)
+	src := writeTemp(t, tmp, "f.bin", data)
+	tp := filepath.Join(tmp, "ticket")
+	if err := runShare([]string{"-store", "disk://" + holdA, "-file", src, "-ticket-out", tp, "-piece-size", "524288"}, &bytes.Buffer{}, time.Now); err != nil {
+		t.Fatal(err)
+	}
+	tk, err := readTicket(tp, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, _ := store.NewDiskStore(holdA)
+	b, _ := store.NewDiskStore(holdB)
+	m, err := swarm.OpenManifest(t.Context(), func(_ context.Context, cid [32]byte) ([]byte, error) { return a.Get(cid) }, tk, swarm.FetchOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, cid := range m.Pieces { // odd pieces move from A to B
+		if i%2 == 1 {
+			body, _ := a.Get(cid)
+			if err := b.Put(cid, body, time.Now().Add(time.Hour)); err != nil {
+				t.Fatal(err)
+			}
+			if err := a.Delete(cid); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	addrA, addrB := serveHold(t, holdA), serveHold(t, holdB)
+	var out bytes.Buffer
+	dst := filepath.Join(tmp, "out.bin")
+	if err := runFetch([]string{"-holders", addrA + ",sporepeer://" + addrB, "-ticket-file", tp, "-out", dst, "-parallel", "3"}, nil, &out); err != nil {
+		t.Fatalf("fetch from two partial holders: %v\n%s", err, out.String())
+	}
+	got, _ := os.ReadFile(dst)
+	if !bytes.Equal(got, data) {
+		t.Fatal("bytes differ")
+	}
+	for _, addr := range []string{addrA, addrB} {
+		if !strings.Contains(out.String(), "holder "+addr+" served ") {
+			t.Fatalf("report does not credit %s:\n%s", addr, out.String())
+		}
+	}
+
+	// Either holder alone cannot deliver it.
+	if err := runFetch([]string{"-holders", addrA, "-ticket-file", tp, "-out", filepath.Join(tmp, "half")}, nil, &bytes.Buffer{}); err == nil {
+		t.Fatal("one partial holder delivered the whole file")
+	}
+	if _, err := os.Stat(filepath.Join(tmp, "half")); err == nil {
+		t.Fatal("a failed fetch left its output")
+	}
+}
+
+func TestHoldersAndParallelFlagsAreChecked(t *testing.T) {
+	tmp := t.TempDir()
+	tp := writeTemp(t, tmp, "t", []byte(swarm.Ticket{}.String()))
+	for name, args := range map[string][]string{
+		"holder without a port":  {"-holders", "example.org", "-ticket-file", tp, "-info"},
+		"holder listed twice":    {"-holders", "h:1,h:1", "-ticket-file", tp, "-info"},
+		"parallel zero":          {"-holders", "h:1", "-ticket-file", tp, "-info", "-parallel", "0"},
+		"parallel over the cap":  {"-holders", "h:1", "-ticket-file", tp, "-info", "-parallel", "33"},
+		"no store and no holder": {"-ticket-file", tp, "-info"},
+	} {
+		var u usageError
+		if err := runFetch(args, nil, &bytes.Buffer{}); !errors.As(err, &u) {
+			t.Errorf("%s: got %v, want a usage error", name, err)
+		}
 	}
 }

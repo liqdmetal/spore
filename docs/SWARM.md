@@ -163,6 +163,26 @@ must be told which CIDs to keep, by CID.
 4. The name is inside the sealed manifest. Should a share be able to omit the
    length from holders more strongly (pad to a size class)?
 
+## Fetching from several holders
+
+A fetch can draw on several holders at once: `spore fetch -holders
+host:port,...` adds `spore serve` nodes to the `-store`, and `-parallel N`
+(default 4, at most 32) sets how many pieces are in flight.
+
+- Each piece request starts at the next holder in rotation and moves on when a
+  holder does not have the piece or cannot be reached. Holding only some of
+  the pieces is normal, and is not held against a holder.
+- A holder that serves bytes which do not hash to the piece it was asked for
+  is dropped for the rest of the fetch. Only the holder can cause that. If
+  every holder is dropped, the fetch fails with the mismatch.
+- Output is in order and is the same at every `-parallel` setting. No more
+  than `-parallel` pieces are ever fetched and not yet written, so memory is
+  bounded by `-parallel` times the piece size however slow one holder is.
+- At the end the command names every holder and what it served, and always
+  names a dropped one.
+
+Finding holders is still the caller's job: there is no tracker yet.
+
 ## Carrier limits
 
 Every body, pieces and manifest alike, must fit the read limit of the store it

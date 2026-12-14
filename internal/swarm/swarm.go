@@ -30,6 +30,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/liqdmetal/spore/internal/crypto"
@@ -301,7 +302,17 @@ type FetchOptions struct {
 	// MaxLength, when non-zero, refuses a file longer than this before any
 	// piece is fetched. The length comes from the authenticated manifest.
 	MaxLength uint64
+	// Parallel is how many pieces may be fetched at once (0 or 1: one at a
+	// time). It also bounds memory: a piece fetched ahead of the one being
+	// written waits in memory, and no more than Parallel pieces are ever
+	// fetched and not yet written. Output order and the verified-prefix
+	// contract are the same at any setting.
+	Parallel int
 }
+
+// MaxParallel caps FetchOptions.Parallel. At the largest piece size it is
+// 1 GiB of pieces in memory, which is already more than any fetch needs.
+const MaxParallel = 32
 
 // OpenManifest fetches, verifies and decrypts the manifest a ticket names,
 // without fetching any piece. It is how a caller learns the length and the
@@ -347,38 +358,145 @@ func Fetch(ctx context.Context, src Source, t Ticket, w io.Writer, opt FetchOpti
 		return nil, err
 	}
 	defer crypto.Zero(pieceKey)
-
-	last := uint64(len(m.Pieces)) - 1
-	for i := uint64(0); i <= last; i++ {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		ct, err := getVerified(ctx, src, opt, m.Pieces[i], fmt.Sprintf("piece %d", i))
-		if err != nil {
-			return nil, err
-		}
-		plainLen, paddedLen := m.pieceShape(i)
-		if uint64(len(ct)) != uint64(paddedLen)+tagSize {
-			return nil, fmt.Errorf("%w: piece %d is %d bytes, the manifest implies %d",
-				ErrPieceAuth, i, len(ct), uint64(paddedLen)+tagSize)
-		}
-		plain, err := crypto.OpenAAD(ct, pieceKey, pieceNonce(i), pieceAAD(i, i == last, plainLen))
-		if err != nil {
-			return nil, fmt.Errorf("%w: piece %d", ErrPieceAuth, i)
-		}
-		for _, b := range plain[plainLen:] {
-			if b != 0 {
-				crypto.Zero(plain)
-				return nil, fmt.Errorf("%w: piece %d has non-zero padding", ErrPieceAuth, i)
-			}
-		}
-		_, err = w.Write(plain[:plainLen])
-		crypto.Zero(plain)
-		if err != nil {
-			return nil, fmt.Errorf("swarm: write piece %d: %w", i, err)
-		}
+	if err := fetchPieces(ctx, src, m, pieceKey, w, opt); err != nil {
+		return nil, err
 	}
 	return m, nil
+}
+
+// openPiece fetches, verifies and decrypts piece i, returning the whole
+// padded plaintext and how much of it is file. The caller zeroes it.
+func openPiece(ctx context.Context, src Source, m *Manifest, pieceKey []byte, i uint64, opt FetchOptions) ([]byte, uint32, error) {
+	ct, err := getVerified(ctx, src, opt, m.Pieces[i], fmt.Sprintf("piece %d", i))
+	if err != nil {
+		return nil, 0, err
+	}
+	last := uint64(len(m.Pieces)) - 1
+	plainLen, paddedLen := m.pieceShape(i)
+	if uint64(len(ct)) != uint64(paddedLen)+tagSize {
+		return nil, 0, fmt.Errorf("%w: piece %d is %d bytes, the manifest implies %d",
+			ErrPieceAuth, i, len(ct), uint64(paddedLen)+tagSize)
+	}
+	plain, err := crypto.OpenAAD(ct, pieceKey, pieceNonce(i), pieceAAD(i, i == last, plainLen))
+	if err != nil {
+		return nil, 0, fmt.Errorf("%w: piece %d", ErrPieceAuth, i)
+	}
+	for _, b := range plain[plainLen:] {
+		if b != 0 {
+			crypto.Zero(plain)
+			return nil, 0, fmt.Errorf("%w: piece %d has non-zero padding", ErrPieceAuth, i)
+		}
+	}
+	return plain, plainLen, nil
+}
+
+type pieceResult struct {
+	plain []byte
+	n     uint32
+	err   error
+}
+
+// fetchPieces writes every piece of m to w in order, with up to opt.Parallel
+// pieces in flight.
+//
+// The window is a token per piece: the producer takes one before handing out
+// piece i, and the writer returns it only after piece i is written. So at most
+// Parallel pieces are ever fetched-but-unwritten, however slow piece 0 is, and
+// a fast holder cannot run the fetch ahead into memory. On the first error the
+// writer stops, cancels the rest, waits for every worker to finish (no
+// goroutine outlives the call) and returns it; w has a verified prefix.
+func fetchPieces(ctx context.Context, src Source, m *Manifest, pieceKey []byte, w io.Writer, opt FetchOptions) error {
+	par := min(max(opt.Parallel, 1), MaxParallel)
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	type job struct {
+		i   uint64
+		out chan pieceResult
+	}
+	count := uint64(len(m.Pieces))
+	tokens := make(chan struct{}, par)
+	jobs := make(chan job)
+	order := make(chan chan pieceResult, par)
+
+	var wg sync.WaitGroup
+	for range par {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case j, ok := <-jobs:
+					if !ok {
+						return
+					}
+					plain, n, err := openPiece(ctx, src, m, pieceKey, j.i, opt)
+					j.out <- pieceResult{plain, n, err} // buffered: never blocks
+				}
+			}
+		}()
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		defer close(order)
+		defer close(jobs)
+		for i := uint64(0); i < count; i++ {
+			select {
+			case <-ctx.Done():
+				return
+			case tokens <- struct{}{}:
+			}
+			out := make(chan pieceResult, 1)
+			select {
+			case <-ctx.Done():
+				return
+			case jobs <- job{i, out}:
+			}
+			order <- out // capacity par, and at most par tokens are out: never blocks
+		}
+	}()
+
+	var failure error
+	var i uint64
+	for out := range order {
+		var r pieceResult
+		select {
+		case r = <-out:
+		case <-ctx.Done():
+			r.err = ctx.Err()
+		}
+		if r.err == nil {
+			_, r.err = w.Write(r.plain[:r.n])
+			crypto.Zero(r.plain)
+			if r.err != nil {
+				r.err = fmt.Errorf("swarm: write piece %d: %w", i, r.err)
+			}
+		}
+		if r.err != nil {
+			failure = r.err
+			break
+		}
+		<-tokens
+		i++
+	}
+	cancel()
+	wg.Wait()
+	// Every worker has stopped, so the producer has closed order. Wipe any
+	// piece a worker finished after the failure; nobody will write it.
+	for out := range order {
+		if r := <-out; r.plain != nil {
+			crypto.Zero(r.plain)
+		}
+	}
+	if failure == nil && i < count {
+		// The producer stopped early without a piece failing: the caller's
+		// context was cancelled.
+		failure = context.Cause(ctx)
+	}
+	return failure
 }
 
 // FetchToFile fetches into path, and path exists afterwards only if the whole
