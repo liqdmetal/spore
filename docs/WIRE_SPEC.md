@@ -370,12 +370,12 @@ so neither can drift from this spec or from each other. The Rust cargo-fuzz
 target's corpus is seeded from those same vectors.
 
 **Local (now the only runner):** the pre-push gate (`scripts/gates.sh`) runs
-`scripts/fuzz-smoke.sh --check`, which proves every `wirefuzz` and `ratchetwire`
+`scripts/fuzz-smoke.sh --check`, which proves every `wirefuzz`, `ratchetwire` and `swarm`
 target still exists and is still in the list — a list check, not a fuzz run.
 The same script with no flag drives each target for a few seconds, so a
 regression is reproducible before it is pushed; nothing runs that
 automatically. For a release pre-flight it takes `--deep` — 60 seconds per
-target, about nine minutes — which the pre-push gate deliberately never
+target, about twelve minutes — which the pre-push gate deliberately never
 invokes. The OSS-Fuzz-shaped build recipe this whole pipeline descends from is
 preserved in the `projects/spore` integration of the oss-fuzz fork.
 

@@ -17,7 +17,7 @@ import (
 // by harvesting Go's fuzz cache into testdata/fuzz/<Target>/.
 //
 // Both scripts keep a hand-written TARGETS list, and both must match the Fuzz
-// functions the two packages actually declare. This keeps every one of the four
+// functions the three packages actually declare. This keeps every one of the four
 // ways they can drift — a target added, renamed, or removed in the code, or an
 // entry left pointing at a target that no longer exists — failing here at unit
 // speed, rather than silently shrinking what the pre-push gate fuzzes or what
@@ -59,14 +59,14 @@ func TestFuzzSmokeListsEveryTarget(t *testing.T) {
 	}
 }
 
-// declaredTargets finds the Fuzz functions the two packages declare, mapped to
+// declaredTargets finds the Fuzz functions the three packages declare, mapped to
 // the package path the scripts use for them.
 func declaredTargets(t *testing.T) map[string]string {
 	t.Helper()
 	funcRe := regexp.MustCompile(`(?m)^func (Fuzz[A-Za-z0-9_]+)\(f \*testing\.F\)`)
 
 	out := map[string]string{}
-	for _, dir := range []string{".", "../ratchetwire"} {
+	for _, dir := range []string{".", "../ratchetwire", "../swarm"} {
 		abs, err := filepath.Abs(dir)
 		if err != nil {
 			t.Fatalf("abs %s: %v", dir, err)

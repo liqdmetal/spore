@@ -621,7 +621,7 @@ else
 fi
 
 echo
-echo "== local fuzz smoke: the wirefuzz + ratchetwire targets, short -fuzztime =="
+echo "== local fuzz smoke: the wirefuzz + ratchetwire + swarm targets, short -fuzztime =="
 # The fuzz targets lost their runner when the workflows (and ClusterFuzzLite)
 # were deleted, so the pre-push gate is the only place they run now. Full mode
 # fuzzes each target for a few seconds; --quick only proves the target list

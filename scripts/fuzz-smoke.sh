@@ -11,13 +11,15 @@
 #   usage: scripts/fuzz-smoke.sh [-t SECONDS] [--check] [--deep]
 #     -t SECONDS  fuzz time per target (default 5; the retired CI matrix used 15)
 #     --check     verify every listed target exists in the source, then stop
-#     --deep      release pre-flight: 60s per target (about nine minutes) instead
+#     --deep      release pre-flight: 60s per target (about twelve minutes) instead
 #                 of the few seconds a push gets. Never run by gates.sh or
 #                 lefthook — invoke it by hand before a release.
 #
 # Coverage: the four standalone SPR2 parser targets in internal/wirefuzz and
 # the five SecureWire seam targets in internal/ratchetwire — the same nine the
-# retired CI matrix ran for those two packages. internal/continuity and
+# retired CI matrix ran for those two packages — and the three swarm targets in
+# internal/swarm (manifest and ticket decoding, and a holder answering with
+# arbitrary bytes). internal/continuity and
 # internal/anchor also carry fuzz targets that only the old matrix ran; add
 # them to TARGETS below to fold them in.
 #
@@ -57,7 +59,7 @@ while [ $# -gt 0 ]; do
       echo "usage: scripts/fuzz-smoke.sh [-t SECONDS] [--check] [--deep]"
       echo "  -t SECONDS  fuzz time per target (default 5; --deep makes it 60)"
       echo "  --check     verify the target list resolves in the source, then stop"
-      echo "  --deep      release pre-flight: 60s per target (~9 minutes), never run"
+      echo "  --deep      release pre-flight: 60s per target (~12 minutes), never run"
       echo "              by the pre-push gate"
       exit 0
       ;;
@@ -80,7 +82,7 @@ esac
 [ "$FUZZTIME" -ge 1 ] || { echo "fuzz-smoke: -t must be at least 1" >&2; exit 2; }
 
 # The single source of truth for what this gate runs. TestFuzzSmokeListsEveryTarget
-# (internal/wirefuzz) compares it against the Fuzz functions the two packages
+# (internal/wirefuzz) compares it against the Fuzz functions the three packages
 # actually declare, so adding, renaming, or dropping one fails `go test` until
 # this list is updated to match.
 TARGETS=(
@@ -93,6 +95,9 @@ TARGETS=(
   "./internal/ratchetwire:FuzzWireMalformedFrames"
   "./internal/ratchetwire:FuzzDurableEndpointRoundtrip"
   "./internal/ratchetwire:FuzzEndpointFullRoundTrip"
+  "./internal/swarm:FuzzDecodeManifest"
+  "./internal/swarm:FuzzParseTicket"
+  "./internal/swarm:FuzzHostileHolder"
 )
 
 if [ "$CHECK" -eq 1 ]; then
@@ -125,7 +130,7 @@ command -v go >/dev/null 2>&1 || {
 # nothing outside the repo or in it.
 #
 # Sweep scratch dirs an interrupted run left behind. Only ones over an hour
-# old: even a --deep run finishes in about nine minutes, so a newer directory
+# old: even a --deep run finishes in about twelve minutes, so a newer directory
 # may belong to a run still in progress and is left alone.
 find "${TMPDIR:-/tmp}" -maxdepth 1 -type d -name 'spore-fuzz-smoke.*' -mmin +60 \
   -exec rm -rf {} + 2>/dev/null || true
@@ -173,7 +178,7 @@ done
 
 label="FUZZ SMOKE GREEN"
 [ "$DEEP" -eq 1 ] && label="FUZZ DEEP GREEN"
-echo "$label — $n target(s), ${FUZZTIME}s each (wirefuzz + ratchetwire)"
+echo "$label — $n target(s), ${FUZZTIME}s each (wirefuzz + ratchetwire + swarm)"
 
 # Say (quietly) when this run discovered inputs worth keeping: the cache
 # compounds on this machine, but only a save puts them where the next clone
