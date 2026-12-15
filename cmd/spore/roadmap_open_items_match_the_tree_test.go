@@ -48,6 +48,7 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -150,7 +151,17 @@ func openItemsLine(t *testing.T, doc string) (line, items string) {
 	return "", ""
 }
 
-// countFuzzTargets counts `func Fuzz` declarations in tracked .go files.
+// fuzzDeclRe matches a top-level `func Fuzz...` DECLARATION, never the phrase
+// inside a comment or a string literal.
+var fuzzTargetDeclRe = regexp.MustCompile(`(?m)^func Fuzz`)
+
+// countFuzzTargets counts `func Fuzz` DECLARATIONS in tracked .go files.
+//
+// MEASURED 2026-12-15: strings.Count(body, "func Fuzz") reported 42 at this
+// HEAD while the tree declares 24. The extra 18 were comments and string
+// literals -- including the pins that quote the phrase to describe this very
+// defect -- so the census counted its own prose. A count that grows when a
+// comment is added is not a population.
 func countFuzzTargets(t *testing.T) int {
 	t.Helper()
 	root := filepath.Dir(roadmapPath(t))
@@ -173,7 +184,7 @@ func countFuzzTargets(t *testing.T) int {
 		if err != nil {
 			return nil
 		}
-		n += strings.Count(string(b), "func Fuzz")
+		n += len(fuzzTargetDeclRe.FindAll(b, -1))
 		return nil
 	})
 	if err != nil {
