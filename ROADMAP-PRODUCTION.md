@@ -136,7 +136,7 @@ The XMR honest-or-off decision is also still
   — MaxLines, MaxPollBytes, MaxRooms, MaxPresence, MaxDataLen, MaxSenderLen,
   MaxAddrLen, MaxNameLen, MaxSaveEvery — with **63** selector references to those
   fields in the non-test Go of `internal/channel/`, and
-  `doscost_test.go` + `load_caps_test.go` policing them), **fuzz targets**
+  `doscost_test.go` + `load_caps_test.go` + `channel_test.go` policing them), **fuzz targets**
   (24 `func Fuzz` targets tracked), and **Tor/proxy support** — corrected
   2026-12-22 at `df68665`: `doctorcmd.go` registers `-tor`, `-tor-proxy` and
   `-tor-timeout` and calls `runTorDoctor(doctorTorOpts{...})`, so the SOCKS5
