@@ -132,11 +132,11 @@ The XMR honest-or-off decision is also still
   XMR live-verify as pending a real `monero-wallet-rpc`, but no document records
   the decision itself, so the item stands. REMOVED because the tree measures them
   done: **`spore doctor`** (`main.go` dispatches `case "doctor"`, `doctorcmd.go`
-  holds 4 checks, 4 test files), **DoS caps on the channel box** (9 `Max*` fields
+  holds 6 check names, 8 test files), **DoS caps on the channel box** (9 `Max*` fields
   — MaxLines, MaxPollBytes, MaxRooms, MaxPresence, MaxDataLen, MaxSenderLen,
   MaxAddrLen, MaxNameLen, MaxSaveEvery — with 40 enforcement references and
   `doscost_test.go` + `load_caps_test.go` policing them), **fuzz targets**
-  (20 `func Fuzz` targets tracked), and **Tor/proxy support** — corrected
+  (24 `func Fuzz` targets tracked), and **Tor/proxy support** — corrected
   2026-12-22 at `df68665`: `doctorcmd.go` registers `-tor`, `-tor-proxy` and
   `-tor-timeout` and calls `runTorDoctor(doctorTorOpts{...})`, so the SOCKS5
   client in `doctortor.go` is reachable from the CLI. Before that, `spore doctor
