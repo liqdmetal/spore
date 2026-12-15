@@ -134,7 +134,8 @@ The XMR honest-or-off decision is also still
   done: **`spore doctor`** (`main.go` dispatches `case "doctor"`, `doctorcmd.go`
   holds 6 check names, 8 test files), **DoS caps on the channel box** (9 `Max*` fields
   — MaxLines, MaxPollBytes, MaxRooms, MaxPresence, MaxDataLen, MaxSenderLen,
-  MaxAddrLen, MaxNameLen, MaxSaveEvery — with 40 enforcement references and
+  MaxAddrLen, MaxNameLen, MaxSaveEvery — with **63** selector references to those
+  fields in the non-test Go of `internal/channel/`, and
   `doscost_test.go` + `load_caps_test.go` policing them), **fuzz targets**
   (24 `func Fuzz` targets tracked), and **Tor/proxy support** — corrected
   2026-12-22 at `df68665`: `doctorcmd.go` registers `-tor`, `-tor-proxy` and
