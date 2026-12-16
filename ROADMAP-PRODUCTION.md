@@ -138,7 +138,7 @@ The XMR honest-or-off decision is also still
   fields in the non-test Go of `internal/channel/`, and
   `doscost_test.go` + `load_caps_test.go` + `channel_test.go` policing them), **fuzz targets**
   (24 `func Fuzz` targets tracked), and **Tor/proxy support** — corrected
-  2026-12-22 at `df68665`: `doctorcmd.go` registers `-tor`, `-tor-proxy` and
+  2026-12-07 at `e8b7c86`: `doctorcmd.go` registers `-tor`, `-tor-proxy` and
   `-tor-timeout` and calls `runTorDoctor(doctorTorOpts{...})`, so the SOCKS5
   client in `doctortor.go` is reachable from the CLI. Before that, `spore doctor
   -tor` died on its own advertised flag with `flag provided but not defined:
