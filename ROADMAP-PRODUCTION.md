@@ -120,8 +120,8 @@ Until those hold, the honest label is "research artifact with a working pipe," n
   population, over a numerator that was not a P0 item. The two open are
   **P0-6** sender authentication (in progress, see the P1 line below) and
   **P0-7** reproduce-the-build / sign-the-release (no completion recorded).
-  Five that this line once listed are SHIPPED and were removed by measurement,
-  four at `86d8846` and one at `df68665`.
+  Four that this line once listed are SHIPPED and were removed by measurement,
+  three at `3179d2b` and one at `e8b7c86`.
   **Open but NOT P0 items, so they do not count toward the fraction:**
   **metrics** (zero `/metrics` handlers in `cmd/spore`) and the XMR
   honest-or-off decision below.
