@@ -5,7 +5,7 @@ Release notes per tag, newest first. Binaries are stamped with
 
 ## v0.14.0 — sender authentication reaches the reader, and every store read leg checks its own bytes (2026-12-06)
 
-196 commits, 468 files, +52,159/−563 vs `v0.13.0`. No breaking change and no
+201 commits, 475 files, +53,211/−579 vs `v0.13.0`. No breaking change and no
 wire-format break: this is a range of fixes and features, not a redesign. Two
 things in it change what a user can actually observe.
 
@@ -112,7 +112,7 @@ became "keep it for ever" on three separate surfaces.
 
 ## v0.13.0 — a holder's vault catches up from the inbox (2026-11-10)
 
-10 commits, 21 files, +2238/−17 vs `v0.12.0`. Continuity shipped as a file you
+11 commits, 21 files, +2322/−25 vs `v0.12.0`. Continuity shipped as a file you
 carried to holders by hand, so a copy that fell behind kept releasing on a
 deadline the owner had already revoked. This release lets the owner's signed
 check-ins travel over the thread they already use, and lets a holder adopt them
@@ -214,7 +214,7 @@ trust rests on the workflow's attestation verified above, not on that local run.
 
 ## v0.12.0 — a Tor probe you can run yourself, with fallbacks that name themselves (2026-11-09)
 
-9 commits, 5 files, +803/−75 vs `v0.11.1`. The first release since v0.11.0 where the
+5 commits, 10 files, +1092/−16 vs `v0.11.1`. The first release since v0.11.0 where the
 product itself moved, and it moves in the direction the docs kept promising: a claim
 you can test instead of one you have to trust.
 
@@ -292,7 +292,7 @@ gate prints its reason and a skip — never a pass it did not earn.
 
 ## v0.11.1 — Tails/Whonix onboarding, and Tor reachability measured (2026-11-09)
 
-6 commits, 7 files, +237/−81 vs `v0.11.0`. No product code changed: the binaries
+8 commits, 8 files, +281/−84 vs `v0.11.0`. No product code changed: the binaries
 are built from the same source as v0.11.0, so behaviour is identical. What moved
 is who the client is for, and what the docs are allowed to claim.
 
@@ -332,7 +332,7 @@ change.
 
 ## v0.11.0 — Monero settles end to end, and a job becomes a signed receipt (2026-11-09)
 
-49 commits, 78 files, +13,951/−233 vs `v0.10.2`. This is the first release since
+52 commits, 78 files, +14,131/−279 vs `v0.10.2`. This is the first release since
 v0.10.0 where the product itself moved, and both features are optional by
 design: a provider chooses whether a receipt exists at all, and Monero billing
 is still behind `-xmr-unverified`.
