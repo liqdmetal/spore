@@ -390,8 +390,11 @@ so a save is additive, exact, and never rewrites one, and
 them. `scripts/fuzz-smoke.sh` prints a one-line nudge when a run has found
 inputs that are not saved yet.
 
-A store that only grows stops being reviewable — the first harvest here added
-515 files, 202 of them from one target — so a save also *minimizes*. The
+A store that only grows stops being reviewable — the first harvest here weighed
+515 discovered entries, 202 of them from one target: the harvest commit added
+514 of them (201 in that target) and the target already held the one entry that
+completes its 202 (the 26 `seedcorpus` seeds sit outside this count) — so a
+save also *minimizes*. The
 harvester runs every entry alone against an instrumented test binary, records
 the statement blocks that entry exercises (with hit-count buckets, so inputs
 that differ only in how often they loop stay distinct), and greedily keeps the
