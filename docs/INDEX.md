@@ -36,6 +36,8 @@ here, it is a bug in this file, not a hidden document.
   receipt rather than a screenshot.
 - [`CLOSE-FREE-ROUTING.md`](CLOSE-FREE-ROUTING.md) — Tron fee economics as an
   assessment and plan (2026-11), not a shipped feature list.
+- [`LORA_BRIDGE.md`](LORA_BRIDGE.md) — the LoRa carrier contract as it stands:
+  DRAFT v0.1, the carrier client exists, no radio or Helium bridge is shipped.
 
 ## Continuity and multiple devices
 
@@ -70,6 +72,8 @@ here, it is a bug in this file, not a hidden document.
   offline-verifiable approval certificate.
 - [`HOOKED_INTEGRATION.md`](HOOKED_INTEGRATION.md) — what an integrator may
   store, what never leaves spore, and the command behind each.
+- [`TOURNAMENT_INBOX.md`](TOURNAMENT_INBOX.md) — SapTournament refund reminders carried
+  to a second device through an existing Spore E2 conversation.
 - [`RELAY_WORK_ORDER.md`](RELAY_WORK_ORDER.md) — the RelayOS integration
   boundary as first shipped.
 - [`PAID_WORK_ORDER_PROTOCOL_V1.md`](PAID_WORK_ORDER_PROTOCOL_V1.md) —
