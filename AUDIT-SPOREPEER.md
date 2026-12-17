@@ -130,4 +130,6 @@ and `TestServeExpiredBodyReports410OnWire`.
 
 Review performed 2026-09-16 against the tree containing `8d31f44`; the backend
 under review was introduced in `25206a2`. This document's own commit citations
-are verified by CI via the doc-refs action (`docs/refs.yml`).
+are verified by the doc-refs checker (`docs/refs.yml`) that the local
+gate suite runs (`scripts/gates.sh`, on every push). No GitHub Actions
+workflow runs it.

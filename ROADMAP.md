@@ -64,8 +64,8 @@ remaining; it does not re-state live status.*
   crash-safe write ordering and sub-second (millisecond) TTL precision that
   old and new binaries read compatibly.
 - **Security review with hash-pinned remediations:**
-  [`AUDIT-SPOREPEER.md`](AUDIT-SPOREPEER.md), enforced by the doc-refs CI
-  check.
+  [`AUDIT-SPOREPEER.md`](AUDIT-SPOREPEER.md), enforced by the doc-refs
+  checker in the local gate suite (`scripts/gates.sh`), not by a workflow.
 
 ### Continuity vault — shipped protocol slices
 - **Continuity chain anchor v1:** optional DERO commitment to the exact vault,

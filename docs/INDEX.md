@@ -116,7 +116,8 @@ here, it is a bug in this file, not a hidden document.
   vectors consumed by independent implementations.
 - [`status-v1.schema.json`](status-v1.schema.json) — the `spore status -json`
   schema.
-- [`refs.yml`](refs.yml) — docs whose commit-hash citations CI verifies.
+- [`refs.yml`](refs.yml) — docs whose commit-hash citations the local gate
+  suite verifies (`scripts/gates.sh`); no workflow runs it.
 
 Adding a document? Add its line here in the same commit, or it is reachable
 only by people who already know it exists.
