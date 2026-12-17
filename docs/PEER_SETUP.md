@@ -241,7 +241,7 @@ so you can verify a tuning change on the running process:
 | `--fabric-per-handle` | 32 | Queued pointers per handle. FIFO, evict-oldest — compost, don't hoard. This is the flood bound: a handle-spammer's garbage evicts itself, and a drain costs at most this much. |
 | `--fabric-horizon` | 604800 (7d) | How far out a pointer's burn deadline may be. Every compost path is deadline-triggered, so uncapped far-future deadlines would be immortal envelopes — unbounded disk. Lower it if you want tighter churn. |
 | `--fabric-max-lease` | 604800 (7d) | freg lease cap in seconds. A recipient re-registers at renewal; leases are memory-only (a restart clears them; clients re-register on their next drain — queues are NOT lost). |
-| `--fabric-fput-rate` | 60 | Per-IP publish rate per minute. fpop shares this window: both are unauthenticated parser paths and neither is cheaper to flood than the other. |
+| `--fabric-fput-rate` | 60 | Per-IP publish rate per **second** — the daemon's limiter window is one second (`RateLimiter::allow` compares `now_sec` in spore-peer). The readiness echo in that daemon prints the number with a `/min` label; the window is still one second, so read the number, not the label. `docs/WIRE_SPEC.md` states the same unit as per-IP/s. fpop shares this window: both are unauthenticated parser paths and neither is cheaper to flood than the other. |
 | `--fabric-max-regs` | 50000 | Live registration budget. freg is unauthenticated, so this — not memory growth — is the DoS answer; a full budget answers 503 and never evicts others' registrations. |
 What a relay operator can and cannot learn: pointers are inert (the
 ratchet is the filter — a relay sees a public handle, timing, and a sender
