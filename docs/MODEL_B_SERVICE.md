@@ -76,6 +76,13 @@ Why it matters — the old design was one process per user, and each process pol
 
 ### Measured (not estimated)
 
+Basis: the six working-set / thread figures below were measured 2026-09-09 in
+commit `12711e6` with a harness that was NOT committed, so a checkout cannot
+re-run them: no file in this tree other than this one carries `15.51`, `21.02`,
+`24.00` or `5.23`, and no test reads them. Run again by `mailbox host` with the
+users directory you care about; the `scanhub` scaling figures in the last bullet
+are the ones a test in the tree actually produces.
+
 | Users in one process | Working set | OS threads |
 |---|---|---|
 | 2 | 15.51 MB | 14 |
@@ -84,8 +91,8 @@ Why it matters — the old design was one process per user, and each process pol
 
 - **Marginal cost: ~44 KB/user** → 10,000 users ≈ **0.43 GB**, 50,000 ≈ 2.1 GB.
 - One-process-per-user measured 5.23 MB each → 10k ≈ **51 GB**. The hub is a **~118× density gain**.
-- **OS threads do not grow with user count** (22 at 200 users). Users are goroutines, so the old "10k × 4 threads = 40,000 threads" ceiling is gone.
-- **Chain RPC is flat**: the hub's scaling test measures 8 polls for 1 subscriber and 9 polls for 50 in the same window. 10k users still poll once.
+- **Users are goroutines, not OS threads.** The table's thread column is 14 / 34 / 22 for 2 / 50 / 200 users — not monotone, so read it as runtime thread counts that move with GOMAXPROCS and GC, not as a per-user cost. The old "10k × 4 threads = 40,000 threads" ceiling is gone because a subscriber adds no thread.
+- **Chain RPC is flat**: `TestScanHubPollScalingIsFlat` (internal/mailbox) measures polls per 200 ms for 1 and 50 subscribers and asserts the larger is at most 3× the smaller + 20 (a per-subscriber design lands near 50×); the absolute counts move run to run — the run recorded 2026-12-17 read 7.0 for 1 and 8.0 for 50. 10k users still poll once.
 - Verified live: **200/200 users served HTTP 200**, and **0 cross-token leaks** across 29 wrong-token probes (each returned 401).
 
 ### Per-user auth
