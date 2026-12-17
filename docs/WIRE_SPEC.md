@@ -3,8 +3,7 @@
 *Source of truth for the canonical payload, envelope, pointer, and spore-peer
 transport formats. Golden test vectors: [`interop-vectors.json`](interop-vectors.json)
 (regenerate: `SPORE_REGEN_VECTORS=1 go test ./internal/secure/ -run TestGenerateWireSpecVectors`).
-Conformance tests: Go `internal/secure` `TestSpec*`; Rust `spore_peer.rs`
-`spec_*`. Byte-order note: canonical length prefixes are BIG-endian; the
+Conformance tests: Go `internal/secure` `TestSpec*` (4 tests in `spec_conformance_test.go`, this tree); Rust `spec_*` in the sibling `spore-peer` repo's `src/spore_peer.rs` — that crate is not vendored here (this repository tracks 0 `.rs` files named `spore_peer.rs`), and its `vectors_path()` skips when the spore checkout is absent. Byte-order note: canonical length prefixes are BIG-endian; the
 spore-peer transport length prefix is LITTLE-endian (historical).*
 
 Implementers MUST read this document together with `interop-vectors.json` —

@@ -114,7 +114,7 @@ Until those hold, the honest label is "research artifact with a working pipe," n
 
 - **P0 mostly complete.** Loopback defaults + token gating (C1/C2), relay SSRF allowlist + quotas (C3), Solana seq-keyed dedup (H2), Solana burn un-bricked with bank tests (H3), spore-peer status-frame protocol (H4), encrypted + TTL-trimmed message log (H5), footguns removed. All suites green (Go 60 pkgs, 56 of them carrying tests; Rust 8 tests in `tools/iroh-carrier`; Solana program 9 tests). Measured 2026-12-14; the line previously read `Go 20 pkgs, Rust 14 tests`, which matched neither the Go package count nor the Rust test count on this tree.
 - **P1 sender authentication in progress (H1).** Signed prekeys + envelope v2 (0xE1), HKDF identity binding, strict receive, contact pinning. Threat model: `docs/SENDER_AUTH.md`.
-- **Wire spec done:** `docs/WIRE_SPEC.md` + `docs/interop-vectors.json`, conformance tests in Go and Rust.
+- **Wire spec done:** `docs/WIRE_SPEC.md` + `docs/interop-vectors.json`; conformance tests: Go in this tree (`internal/secure` `TestSpec*`, 4 tests) and the Rust `spec_*` tests in the sibling `spore-peer` repo (`src/spore_peer.rs`) — that crate is not vendored here, this repository tracks 0 `.rs` files named `spore_peer.rs`.
 - **P0 items 2/7 still open.** §4 declares SEVEN P0 items.
   This line used to read `1/10`: a denominator that was never this document's
   population, over a numerator that was not a P0 item. The two open are
