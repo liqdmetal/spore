@@ -1,0 +1,5 @@
+# Local-runner rule (owner, 2026-12-22): no hosted CI, no CodeRabbit reviews.
+language: en
+reviews:
+  auto_review:
+    enabled: false
