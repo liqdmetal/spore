@@ -46,7 +46,7 @@ phone (Termux/Android)
 
 - The operator sees **that traffic happened + timing** (a tx, a poll). Model B is a *chosen* relay — the phone trades full self-hosting privacy for reachability. Content stays private; some metadata does not.
 - **Tor/I2P** hides the phone's IP from the operator but adds latency.
-- The **chain itself** shows tx timing/volume (ring sig hides sender on DERO).
+- The **chain itself** shows tx timing/volume (do not count on DERO's ring sig to hide the sender; see the README's privacy model).
 - The full "no single operator sees who↔whom" answer is the **relay fabric + decoy traffic**, which is not built yet (roadmap).
 
 ## Operations checklist for a hosted node

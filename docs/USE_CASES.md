@@ -12,7 +12,7 @@ good for. Written from the architecture, not hype.*
 | **Compostable / rot-by-design** | Bodies + keys are ephemeral and erasure-able. Old messages become unrecoverable *by design*, not by trust. |
 | **Key-held identity** | Your spore key is chain-agnostic — the same *you* controls your DERO, EVM, Solana, XMR addresses. |
 | **Multi-chain** | One messenger, any tree. Same UI/crypto/seam on every supported chain. |
-| **Anonymous-by-default sender** | DERO ring-sig; the tx exists but the sender is hidden. |
+| **No anonymity promise** | On public chains, addresses are visible. DERO's ring signatures are meant to hide the sender, but a [May 2024 disclosure](https://gist.github.com/kayabaNerve/b754e9ed9fa4cc2c607f38a83aa3df2a) showed ways to reveal sender, receiver and amount. |
 
 ---
 
@@ -61,10 +61,11 @@ requirement (ephemeral handoffs, short-lived tokens, deniable records).
 
 ### 6. Witness / receipt signaling (anti-censorship notice)
 A no-relay, chain-anchored whisper that a specific event happened or a specific
-statement was made — with the *sender hidden* by ring signature. Unlike a
+statement was made. Unlike a
 tweet or a forum post, it can't be taken down: once mined it's on-chain, dead
-keys or not. For whistleblowing-style signals where the message's *existence and
-receipt* matter but the sender must stay anonymous.
+keys or not. For notices where the message's *existence and receipt* matter and
+the sender does not need to be anonymous. **Not for whistleblowing**: the chain
+record can identify the people involved, and it cannot be deleted.
 
 ### 7. Local-first mesh for offline-ish groups
 Long bodies ride peer-to-peer, store-and-forward between *participants' own

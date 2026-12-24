@@ -77,6 +77,11 @@ Below, `spore …` means your binary. Verify with `spore -version`.
 
 ## Ephemeral clients — Tails and Whonix
 
+> **Tails and Whonix do not make spore safe for people at risk.** They hide your IP
+> address, not the on-chain record of which address wrote to which. Spore has had no
+> independent security audit. If exposure could get you hurt, jailed or fired, use an
+> audited messenger instead.
+
 Both systems are amnesic and Tor-only, and spore fits them: the client is one static
 binary, all state is one directory, and every network path is plain HTTPS. Two things
 change the answer to every question below: **the network is TCP-over-Tor only**, and
@@ -522,7 +527,7 @@ spore panic -confirm        # verifiably shred keys, state, maildb, spool, out-d
 ## Privacy model (honest limits)
 
 - Forward-private + compostable on every NEW send. The DERO command names `whisper send`, `whisper send-long`, `msg send -chain dero`, and `msg send-long` are compatibility aliases for the canonical `*-e2` path; their old native/0xE1 records remain receive-only and are not forward-private.
-- Metadata is visible: "a tx happened at ~time" is chain-wide public. DERO's ring sigs hide the sender; EVM/Solana/Bitcoin/TON expose tx metadata (content stays private via the off-chain ratchet body). ntfy sees "you got a message" + a short txid, never the body.
+- Metadata is visible: "a tx happened at ~time" is chain-wide public. Do not count on DERO's ring sigs to hide the sender or receiver (see "Privacy model" in the README); EVM/Solana/Bitcoin/TON expose tx metadata (content stays private via the off-chain ratchet body). ntfy sees "you got a message" + a short txid, never the body.
 - Local plaintext: `maildb` stores decrypted snippets for search (0600, purge-able); the spool stores queued plaintext (0600, HMAC-sealed). `panic` wipes both.
 - No relay = point-to-point unicast. Group broadcast needs a relay or an SC.
 
