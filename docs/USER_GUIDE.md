@@ -30,8 +30,9 @@ opaque pointer in a ring-8 or ring-16 transaction.
   private rooms are sealed to a key the box itself never holds. Someone has to
   volunteer to host the box.
 
-Because every whisper is a real transaction, the sender's identity is hidden by
-DERO's ring signatures, but **the fact that "a transaction happened around time
+DERO's ring signatures are meant to hide the sender, but a May 2024 disclosure
+showed ways to reveal sender, receiver and amount; do not rely on it (see
+"Privacy model" in the README). Every whisper is a real transaction, so **the fact that "a transaction happened around time
 T" is visible to the whole chain.** Sparse by construction — that's the honest
 limit, spelled out in section 7.
 
@@ -274,8 +275,9 @@ to the participants.
 Be clear-eyed about what spore does *not* hide:
 
 - **Metadata persists.** A whisper is a real transaction; anyone watching the
-  chain can see "a transaction happened at roughly this time." The ring
-  signature hides *who* sent it, but not that a message occurred. Long-body
+  chain can see "a transaction happened at roughly this time." DERO's
+  ring signature is meant to hide who sent it, but do not rely on that (README,
+  "Privacy model"). On other chains the addresses are visible. Long-body
   pointers on-chain are permanent but dead — they point at content that has
   already rotted.
 - **Long messages need both peers online at once** (store-and-forward tax), as

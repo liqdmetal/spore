@@ -77,7 +77,7 @@ not forward-private and are no longer new-send paths.
 ## Privacy/security truths (keep visible)
 - Content: point-to-point encrypted by DERO; only recipient's wallet decrypts.
 - Metadata: "a whisper tx occurred at ~time" is chain-wide visible in every
-  mempool/block; ring sig hides sender. Sparse by construction.
+  mempool/block; DERO's ring sig is meant to hide the sender, but do not rely on it (README, privacy model). Sparse by construction.
 - L1 (~1-2s) makes the pool itself the medium — the tx is in EVERY node's pool
   briefly. L3 is quieter (only blocks).
 - No free lunch: live GROUP broadcast needs a relay (someone's IP) or an SC, or

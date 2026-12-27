@@ -89,7 +89,7 @@ inboxes that store envelopes; the program/contract never holds a key.
 ## Honest residual limits
 
 - **Metadata persists** at the layer used: a whisper tx is chain-wide visible
-  ("a tx at ~time", sender hidden by ring sig on DERO). On EVM/Solana/XMR the
+  ("a tx at ~time", ring sig on DERO is meant to hide the sender, but see the README's privacy model). On EVM/Solana/XMR the
   tx/record exists too — content is private only through the envelope.
   Rendezvous bodies are only transferred when both peers are online; the whisper
   pointer is permanent but dead.

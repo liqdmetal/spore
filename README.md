@@ -237,9 +237,17 @@ read argv) — use `-msg-file` or stdin. Run `spore` with no args for full usage
 - **Forward-private + compostable** on the E2 path; legacy paths are not. DERO E2 posts accept only `-ringsize 8` or `-ringsize 16`, defaulting to 16.
 - **No relay**: a whisper is a real tx that P2P-fans to the recipient's node.
 - **Metadata is visible**: "a tx happened at ~time" is chain-wide public.
-  DERO's ring sigs hide the sender; EVM/Solana/Bitcoin/TON expose tx metadata
+  EVM/Solana/Bitcoin/TON expose tx metadata
   (content stays private via the off-chain ratchet body). ntfy sees "you got a
   message" + a short txid, never the body.
+- **Do not count on DERO to hide who is talking to whom.** Its ring signatures
+  are meant to hide the sender, but a [May 2024 disclosure](https://gist.github.com/kayabaNerve/b754e9ed9fa4cc2c607f38a83aa3df2a)
+  showed that a transaction's payload could be brute-forced to reveal the
+  sender, receiver, amount and payload. Older wallets hid the sender only.
+  We have not verified a fix or tested spore's own DERO transactions. Bodies
+  encrypted by spore's off-chain ratchet use separate keys.
+- **Not for people at risk.** Spore has had no independent security audit. If
+  exposure could get someone hurt, jailed or fired, use an audited messenger.
 - **Immutable carriers keep the pointer scrap forever** — deleting an off-chain
   body does not erase the on-chain pointer. No protocol can promise otherwise.
 - **Local plaintext**: `maildb` stores decrypted snippets for search (0600,
