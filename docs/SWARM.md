@@ -1,10 +1,11 @@
 # Swarm v1: one file as encrypted, content-addressed pieces
 
-Status: draft for review, 2026-12-14. Implemented by `internal/swarm`, driven by
-`spore share` and `spore fetch`. Vectors: `docs/swarm-vectors.json`. This
-document covers the file format, the fetch rules and the two commands. Finding
-holders (a tracker), paying them, and fetching from several at once are later
-stages and are not specified here.
+Status: implemented on `main` since 2026-12-14, unreleased as of v0.15.0.
+Implemented by `internal/swarm`, driven by `spore share` and `spore fetch`.
+Vectors: `docs/swarm-vectors.json`. This document covers the file format, the
+fetch rules and the two commands, plus fetching from several holders at once
+and finding holders through mycelium holder records (no spore tracker). Paying
+holders is not built.
 
 ## What it is for
 

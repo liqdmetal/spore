@@ -138,6 +138,15 @@ remaining; it does not re-state live status.*
 - `relay run` with authenticated mailbox hop + per-body exponential backoff.
 - `status` / `doctor` health + preflight.
 
+### File sharing — Swarm v1 (on main, unreleased as of v0.15.0)
+- **`spore share` / `spore fetch`** (`internal/swarm`, [`docs/SWARM.md`](docs/SWARM.md)):
+  one file of any size as encrypted, content-addressed pieces in any body
+  store, with a 65-byte ticket; every byte is verified on fetch and a holder
+  that serves wrong bytes is dropped.
+- **Multi-holder fetch** (`-holders`, `-parallel`) and **finding holders
+  without a tracker**: signed mycelium holder records (`spore.swarm.holder/v1`)
+  read from the substrate fabric. Paying holders is not built.
+
 ## Remaining (honest, rough priority order)
 
 ### Production evidence gates before broader feature breadth
