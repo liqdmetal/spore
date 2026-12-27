@@ -38,8 +38,11 @@ the E2 direct-body server `cmd/spore-peer` is in-repo Go, built from source.)
 Historical note on peer assets: v0.7.0–v0.8.6 shipped the Rust
 `spore-peer` transport for five of the six platforms (Windows arm64 had
 none — the Rust cross-linker for that target wasn't trustworthy; installers
-skipped it with a note, not an error). Current releases (v0.10.x) ship
-`spore` only: there is no `spore-peer` asset. Run `spore serve` (or build
+skipped it with a note, not an error). Current releases ship `spore` only:
+there is no `spore-peer` asset here. The Rust peer has its own release
+pipeline and tags — github.com/liqdmetal/spore-peer/releases, where v0.2.0
+ships five binaries (linux musl amd64/arm64, windows amd64 gnu, darwin
+amd64/arm64) with checksums and SLSA provenance. Run `spore serve` (or build
 the same server standalone with
 `go install github.com/liqdmetal/spore/cmd/spore-peer@latest`) when a posture
 needs the direct peer.

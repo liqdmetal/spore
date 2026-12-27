@@ -51,7 +51,9 @@ the way CI does with `slsa-verifier … --source-tag v0.16.0` — full recipe in
 [`docs/ONBOARDING.md`](docs/ONBOARDING.md#get-the-binary). One honest
 historical caveat for the Rust peer packages described above: Windows arm64
 was excluded. This does not describe the in-repo Go E2 peer or establish the
-asset inventory of a newer release; check that release before installing.
+asset inventory of a newer release; check that release before installing. The
+Rust peer now tags its own releases at github.com/liqdmetal/spore-peer/releases
+(v0.2.0 ships five binaries with checksums and SLSA provenance).
 
 ---
 
