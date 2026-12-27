@@ -3,6 +3,43 @@
 Release notes per tag, newest first. Binaries are stamped with
 `git describe --tags --always` at build time (`spore version` prints it).
 
+## v0.15.0 — the absent-vs-zero release (2026-12-08)
+
+218 commits, 494 files, +58,911/−625 vs `v0.13.0`. Seventeen fixes since
+`v0.14.0`, every one of them the same class: a surface that answered "nothing"
+when the truth was "never probed", or created the thing it was asked to
+inspect. The range is measured from `v0.13.0`, the last published tag before
+this one: the `v0.14.0` tag was made in a local clone and never pushed, so no
+GitHub release exists for it and this is the first published tag that carries
+its work (see the v0.14.0 entry below).
+
+mailbox / maildb
+- A trim over an absent log CREATED one, via temp file and rename, and reported
+  a clean pass over ten zero counters. `TrimReport.NoLog` now names the state
+  and no file is created.
+- A lookup that created the mailbox it looked in: `get` on a never-created path
+  printed the same bytes as `get` on an existing one and left a fresh key behind.
+- A mailbox that never existed read as an empty one, and reading it made one.
+- A payload the subscriber could not store was counted nowhere.
+- A pass that preserved an unparsable line told the daemon nothing.
+- Every tenant's pin state was announced under one name.
+- A stated-empty pin file was announced as an absent one.
+
+maildb
+- A purge that removed nothing printed one sentence for four different
+  situations.
+- The store's refusal advertised a command this binary does not have.
+
+store / scanhub
+- A mirror that could not be asked was read as a mirror that said no.
+- A payload no subscriber took was counted as delivered.
+
+docs
+- A comment closed the last open roadmap item, and a predicate cannot.
+
+Full suite: `go test ./...` — 55 packages ok, 0 failures. Built for linux,
+darwin and windows on amd64 and arm64, with checksums and SLSA provenance.
+
 ## v0.14.0 — sender authentication reaches the reader, and every store read leg checks its own bytes (2026-12-06)
 
 201 commits, 475 files, +53,211/−579 vs `v0.13.0`. No breaking change and no
@@ -108,7 +145,9 @@ became "keep it for ever" on three separate surfaces.
 `go test ./...` — 55 packages `ok`, rc 0, on `0dec25f`. `writefuzz` (464 s),
 `store` (68 s) and `whisper` (10 s) are the long poles.
 
-
+**Published in v0.15.0, not on its own.** This tag was never pushed to the
+remote, so no GitHub release and no binaries were published under it; the
+first published tag that contains this work is v0.15.0.
 
 ## v0.13.0 — a holder's vault catches up from the inbox (2026-11-10)
 
