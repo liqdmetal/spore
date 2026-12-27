@@ -38,7 +38,7 @@ Release notes per tag, newest first. Binaries are stamped with
 - CodeRabbit reviews disabled (local runners only).
 - The rolling fuzz corpus haul (20 hauls, Oct 7–25) is merged.
 
-Full suite: `go test ./...` — 57 packages ok, 0 failures. Built for linux, darwin and windows on amd64 and arm64, with checksums and SLSA provenance.
+Full suite: `go test ./...` — 57 packages ok, 0 failures. Built for linux, darwin and windows on amd64 and arm64, with checksums and SLSA provenance. Reproducible: all six binaries rebuild byte-for-byte from this tag on an independent host (measured 2026-12-27 at the P0-7 closure) — `scripts/release-reproduce.sh` does the rebuild and compares the digests.
 
 ## v0.15.0 — the absent-vs-zero release (2026-12-08)
 

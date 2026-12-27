@@ -65,6 +65,16 @@ the release `docs/RELEASES.md` calls current — `--tag vTAG` pins one, `--all` 
 six assets, `--artifacts DIR` verifies a directory you already downloaded. Without
 `slsa-verifier` it prints why it skipped instead of reporting a check it could not run.
 
+Rebuild and compare instead of trusting: from a checkout,
+`bash scripts/release-reproduce.sh --tag v0.16.0 --artifacts DIR` rebuilds all six
+binaries from the tag into a scratch worktree with the Go version go.mod pins (via
+GOTOOLCHAIN) and the workflow's own flags (-trimpath, -ldflags "-s -w -X
+main.version=v0.16.0", CGO_ENABLED=0), then compares each digest with the assets in
+the directory you downloaded. Measured 2026-12-27: v0.16.0 rebuilt on a Windows
+amd64 host matches all six published binaries byte for byte, so the release is
+reproducible as well as attested. Drop `--artifacts` to print the rebuilt digests
+instead; exit 1 names any binary that differs, exit 2 says why it could not check.
+
 </details>
 
 Build from source instead: `go install github.com/liqdmetal/spore/cmd/spore@latest`.

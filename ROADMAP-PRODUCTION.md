@@ -60,6 +60,8 @@ P0 is the non-negotiable floor. Items below are not "nice to have" — each one 
 
 **P0-7 — reproduce the build / sign the release.** A user cannot audit a binary they cannot rebuild or verify. Either the build is reproducible or the release is signed and the signing key's trust story is documented. Pick one and make it real.
 
+**Shipped at v0.16.0** — both halves: releases carry SLSA keyless provenance, `SHA256SUMS` and per-asset `.sha256`, and all six v0.16.0 binaries rebuild byte-for-byte from the tag on an independent host with the Go version go.mod pins (`scripts/release-reproduce.sh`). Measured 2026-12-27; see §10 for what moved with it.
+
 ## 5. P1 — make it a real messenger (sender authentication, documented honest limits, one full live chain end-to-end)
 
 P1 is what turns the floor into a product. P0 says "the defaults don't leak and bodies aren't garbage." P1 says "the messenger is actually authenticated and the user knows what 'private' does and does not mean."
@@ -115,13 +117,10 @@ Until those hold, the honest label is "research artifact with a working pipe," n
 - **P0 mostly complete.** Loopback defaults + token gating (C1/C2), relay SSRF allowlist + quotas (C3), Solana seq-keyed dedup (H2), Solana burn un-bricked with bank tests (H3), spore-peer status-frame protocol (H4), encrypted + TTL-trimmed message log (H5), footguns removed. All suites green (Go 61 pkgs, 57 of them carrying tests; Rust 8 tests in `tools/iroh-carrier`; Solana program 9 tests). Measured 2026-12-27 (61/57 after `internal/bulletin` landed; the line read 60/56 from 2026-12-14 to the v0.16.0 cut); the line previously read `Go 20 pkgs, Rust 14 tests`, which matched neither the Go package count nor the Rust test count on this tree.
 - **P1 sender authentication in progress (H1).** Signed prekeys + envelope v2 (0xE1), HKDF identity binding, strict receive, contact pinning. Threat model: `docs/SENDER_AUTH.md`.
 - **Wire spec done:** `docs/WIRE_SPEC.md` + `docs/interop-vectors.json`; conformance tests: Go in this tree (`internal/secure` `TestSpec*`, 4 tests) and the Rust `spec_*` tests in the sibling `spore-peer` repo (`src/spore_peer.rs`) — that crate is not vendored here, this repository tracks 0 `.rs` files named `spore_peer.rs`.
-- **P0 items 2/7 still open.** §4 declares SEVEN P0 items.
+- **P0 items 1/7 still open.** §4 declares SEVEN P0 items.
   This line used to read `1/10`: a denominator that was never this document's
-  population, over a numerator that was not a P0 item. The two open are
-  **P0-6** sender authentication (in progress, see the P1 line below) and
-  **P0-7** reproduce-the-build / sign-the-release (no completion recorded).
-  Four that this line once listed are SHIPPED and were removed by measurement,
-  three at `3179d2b` and one at `e8b7c86`.
+  population, over a numerator that was not a P0 item. The one open is
+  **P0-6** sender authentication (in progress, see the P1 line below).
   **Open but NOT P0 items, so they do not count toward the fraction:**
   **metrics** (zero `/metrics` handlers in `cmd/spore`) and the XMR
   honest-or-off decision below.
@@ -130,7 +129,17 @@ The XMR honest-or-off decision is also still
   EXPERIMENTAL — one live round trip completed 2026-10-27/28 ... but no real
   payment has arrived on a per-order subaddress") and `ROADMAP.md` still carries
   XMR live-verify as pending a real `monero-wallet-rpc`, but no document records
-  the decision itself, so the item stands. REMOVED because the tree measures them
+  the decision itself, so the item stands. One P0 item shipped because
+  v0.16.0 rebuilds reproducibly: on 2026-12-27 all six published binaries were
+  rebuilt byte-for-byte from the tag on an independent host (Windows amd64; Go
+  1.27.1 via GOTOOLCHAIN; the workflow's own flags), and
+  `scripts/release-reproduce.sh` now does that rebuild and digest comparison. The
+  item is **P0-7** reproduce-the-build / sign-the-release: its reproduce half is
+  now measured, and the sign half — SLSA keyless provenance, `SHA256SUMS`,
+  per-asset `.sha256` — has shipped on tag-push releases since v0.10.2. See §4.
+  Four that this line once listed are SHIPPED and were removed by measurement,
+  three at `3179d2b` and one at `e8b7c86`.
+  REMOVED because the tree measures them
   done: **`spore doctor`** (`main.go` dispatches `case "doctor"`, `doctorcmd.go`
   holds 6 check names, 8 test files), **DoS caps on the channel box** (9 `Max*` fields
   — MaxLines, MaxPollBytes, MaxRooms, MaxPresence, MaxDataLen, MaxSenderLen,
