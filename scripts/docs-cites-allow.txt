@@ -12,7 +12,6 @@
 
 # --- the Rust relay (spore-peer), documented here but not shipped here --------
 fabric-per-handle	relay-side queue cap, documented in RELAY_FABRIC.md
-fabric-fput-rate	relay-side put-rate limit, documented in RELAY_FABRIC.md
 fabric-max-regs	relay-side registry budget, documented in RELAY_FABRIC.md
 fabric-max-lease	relay-side lease ceiling, documented in RELAY_FABRIC.md
 fabric-horizon	relay-side horizon knob, documented in RELAY_FABRIC_F4.md
@@ -45,9 +44,6 @@ GbNWrvkTgRgPp8n1BPoh9Erp47fVFDNtoX6f1FKBraAs	an example address in LIVE_NODES.md
 # --- planned work, named before it exists ------------------------------------
 
 # --- external APIs and directives, cited as identifiers but owned elsewhere ---
-getMasterchainInfo	toncenter REST method; an external RPC, not code in this repository (ONBOARDING.md Tor table)
-SocksPort	Tor's torrc directive; configuration of the Tor daemon, not this repository (ONBOARDING.md)
-getHealth	Solana JSON-RPC method; an external RPC, not code in this repository (RELEASES.md)
 
 # --- produced at tag time, by design ----------------------------------------
 release-designs/v0.9.0-tag-message-final.txt	written by scripts/release-tag-message.sh --write at tag time; never committed (NOT_YET in scripts/release-designs-check.sh)
