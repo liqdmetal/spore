@@ -27,7 +27,7 @@ The script downloads from the
 each binary's checksum against the release's `.sha256` files, and only moves
 binaries into place after verification (a failed download never clobbers an
 existing install). Pin a version with `SPORE_RELEASE=vX.Y.Z` — e.g.
-`SPORE_RELEASE=v0.15.0`, the current release (2026-12-08) — the absent-vs-zero fixes, and the first published tag carrying v0.14.0's sender attribution and hash-checked store reads — built end to end by the GitHub Actions pipeline (see docs/RELEASES.md). (v0.7.0 was the first
+`SPORE_RELEASE=v0.16.0`, the current release (2026-12-27) — the swarm release (`spore share`/`spore fetch` over any body store, with multi-holder fetch and holder records), the signed public bulletin library, mailbox-surface and retention fixes, and the DERO sender-privacy correction — built end to end by the GitHub Actions pipeline (see docs/RELEASES.md). (v0.7.0 was the first
 release shipping the full stack: `spore` for all six platforms and the Rust
 `spore-peer` transport for five of them. Current releases ship `spore` only —
 the E2 direct-body server `cmd/spore-peer` is in-repo Go, built from source.)
@@ -58,7 +58,7 @@ slsa-verifier verify-artifact spore-linux-amd64 \
   --source-uri github.com/liqdmetal/spore --source-tag vTAG
 ```
 
-For the current release, `vTAG` is `v0.15.0`.
+For the current release, `vTAG` is `v0.16.0`.
 
 From a checkout, `bash scripts/release-provenance-verify.sh` runs exactly that against
 the release `docs/RELEASES.md` calls current — `--tag vTAG` pins one, `--all` covers all
@@ -104,7 +104,7 @@ spore demo                           # no chain, no wallet, no network — prove
 Pin a release you have already verified (the variable must reach `sh`, not `curl`):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/liqdmetal/spore/main/scripts/install.sh | SPORE_RELEASE=v0.15.0 sh
+curl -fsSL https://raw.githubusercontent.com/liqdmetal/spore/main/scripts/install.sh | SPORE_RELEASE=v0.16.0 sh
 ```
 
 ### Where state lives (`SPORE_HOME`)

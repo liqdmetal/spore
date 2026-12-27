@@ -3,6 +3,43 @@
 Release notes per tag, newest first. Binaries are stamped with
 `git describe --tags --always` at build time (`spore version` prints it).
 
+## v0.16.0 — the swarm release (2026-12-27)
+
+78 commits, 180 files, +21,001/−239 vs `v0.15.0`. Two new capabilities — a ticket that carries a file over any body store, and signed public bulletin snapshots as a library — plus a run of mailbox, retention and machine-surface fixes, the DERO sender-privacy correction, and the roadmap claims turned into derived tests. No wire-format break.
+
+### Swarm v1: one file, any body store
+
+`spore share -store URL -file F -ticket-out TICKET` splits a file into encrypted, content-addressed pieces written to any body store (disk, HTTP mailbox, Nostr, sporepeer, iroh — each to its own read cap) and writes the 65-byte ticket to a new 0600 file. The ticket is the only way to read the file: it never touches argv, stdout or a log line. `spore fetch -ticket-file TICKET -out F` verifies every byte before the output appears (the output is written only once the whole file verified); a holder that serves bytes that do not hash to the piece it was asked for is dropped for the rest of the fetch. `spore fetch -holders HOST:PORT,...` draws pieces from several `spore serve` nodes at once (`-parallel 4`), and `-holder-records FILE` finds holders without a tracker by reading signed mycelium holder records (`spore.swarm.holder/v1`) from the fabric, independent operators first. Pieces carry a deadline (`-ttl`, default 168h). Paying holders is not built. Design and vectors: `docs/SWARM.md`, `docs/swarm-vectors.json`, `docs/swarm-holder-vectors.json`. The pre-push fuzz smoke and the corpus harvest now run the swarm targets.
+
+### Public bulletin snapshots (library only)
+
+`internal/bulletin`: a publisher posts a bounded, expiring public snapshot for a channel — content hash, deadline and monotonically increasing sequence signed with a pinned Ed25519 identity — stored as a content-addressed Nostr event; readers verify publisher signature, body hash, channel, sequence and expiry. The relay key is separate from the publisher identity. It is a best-effort relay commons (no canonical latest pointer, no trusted availability, no global deletion guarantee) and it has no CLI command yet; `internal/bulletin/public-bulletin-v1.dvm` is a simulator-only DVM prototype.
+
+### Mailbox / machine surface — say what it knows
+
+- The machine-readable mailbox surface now states whether signer attribution is possible, whether sender pinning is armed, and how much signer-less mail can never be signed.
+- It also states a record's retention fate, a refused-payload count the CLI printed and the JSON did not, whether rotation would act on the count, and marks the refusal count as lifetime.
+- A corrupt refusal record loaded as one holding no refusals; a prekey queue that could not be persisted answered 404 like an empty one; a held text whisper was re-announced on every re-scan; a list counted a malformed record as a verified signer; a trim's report could not say whether age rot ran.
+- An announced `MaxAge` was never enforced on the worker's own clock.
+
+### Retention and bounds
+
+- A composed draft was plaintext at rest with no lifetime; plaintext `-out-dir` writes had no retention window at all.
+- The saved body name was a display truncation and a path (`e2`).
+- The money ledger was the one disk artifact nothing bounded; a channel box announced a retention it refused to enforce.
+- A `-reap` of zero panicked four daemons after they announced they were up.
+- The store's durable write leg kept a body it could never serve, and a wrong-length substitution was never classified as one; the put ceiling was stated three ways and only one was measured.
+
+### Docs — what is true, and what is tested
+
+- DERO sender privacy: `README.md`, `WHISPER.md`, `design.md`, `docs/ONBOARDING.md`, `docs/USER_GUIDE.md`, `docs/USE_CASES.md` and `docs/MODEL_B_SERVICE.md` now state that a May 2024 disclosure showed a DERO transaction payload can be brute-forced to reveal sender, receiver, amount and payload; that spore has not verified a fix or tested its own DERO transactions; and that DERO should not be counted on to hide who talks to whom.
+- Roadmap and release figures became derived tests rather than prose: the burn-test count read by equality, the 525-line proxy figure, the caps clause's third file, the channel-cap enforcement references, the fuzz-target census (declarations, not phrases), the doctor and fuzz counts, the P0 status denominator, bar 5's listen registrations and the gated bind sites (sites, not files). Per-release diffstats are now derived from the git tag ranges they name.
+- Three docs claimed CI verifies the commit citations — no workflow runs that checker; `docs/INDEX.md` was missing two docs and nothing read it; two fabric docs gave the rate limit in units 60x apart; `docs/WIRE_SPEC.md` now names the sibling `spore-peer` repo the Rust conformance tests live in; the mailbox host's measured figures state their basis.
+- CodeRabbit reviews disabled (local runners only).
+- The rolling fuzz corpus haul (20 hauls, Oct 7–25) is merged.
+
+Full suite: `go test ./...` — 57 packages ok, 0 failures. Built for linux, darwin and windows on amd64 and arm64, with checksums and SLSA provenance.
+
 ## v0.15.0 — the absent-vs-zero release (2026-12-08)
 
 218 commits, 494 files, +58,911/−625 vs `v0.13.0`. Seventeen fixes since
