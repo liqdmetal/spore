@@ -539,6 +539,9 @@ spore panic -confirm        # verifiably shred keys, state, maildb, spool, out-d
 
 `-chain` selects the carrier (`dero` default). Full matrix + invariants: CARRIER_MATRIX.md.
 
+For the two-party Solana mainnet send → receive → burn walkthrough and its
+verification receipt, see [LIVE_CHAIN_WALKTHROUGH.md](LIVE_CHAIN_WALKTHROUGH.md).
+
 ## Privacy model (honest limits)
 
 - Forward-private + compostable on every NEW send. The DERO command names `whisper send`, `whisper send-long`, `msg send -chain dero`, and `msg send-long` are compatibility aliases for the canonical `*-e2` path; their old native/0xE1 records remain receive-only and are not forward-private.

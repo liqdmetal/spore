@@ -72,6 +72,8 @@ P1 is what turns the floor into a product. P0 says "the defaults don't leak and 
 
 **P1-3 — one full end-to-end path on a live chain, documented, with the honest caveats attached.** A real DERO or Solana send → receive → burn, run by a human following the docs, with the known limits stated next to it. Not a script. Not a testnet-only path. A human should be able to follow the docs and get a message end-to-end on a live chain, and the docs should tell them what that does and does not prove.
 
+**Status: in progress.** [`docs/LIVE_CHAIN_WALKTHROUGH.md`](docs/LIVE_CHAIN_WALKTHROUGH.md) now gives the Solana mainnet procedure and evidence checklist. The recorded 2026-09-05 proof covers deployment and cross-wallet delivery, but not the current E2 receive plus burn. Keep this item open until a human run records the delivery signature, burn signature, and independent empty-slot read.
+
 **P1-4 — deprecate or clearly quarantine anything that is not E2.** Legacy paths that are not forward-private must be either deprecated, clearly labeled as legacy in the product, or quarantined behind an explicit opt-in. The default path must be E2. Backward compatibility is a real requirement, but it must not be the default marketing story.
 
 ## 6. P2 — harden for other people (hosted path honest limits, DoS, one external review, fuzz the framing)

@@ -766,6 +766,10 @@ exits. That is the same polarity the local proof asserts.
 - **Cross-wallet delivery LIVE-VERIFIED (2026-09-05):** the deployer sent to a
   second, independently generated keypair, which received with its own keys —
   real two-party messaging on mainnet, not self-messaging.
+- The recorded proof does not include the E2 receive + burn receipt. The
+  current human-run procedure and evidence checklist are in
+  [the live-chain walkthrough](LIVE_CHAIN_WALKTHROUGH.md); P1-3 remains
+  in progress until that receipt is filled from a new mainnet run.
 
 ---
 
