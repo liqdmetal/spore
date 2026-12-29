@@ -263,6 +263,9 @@ func (e *settlementEnv) receiverFlagSet(keys threadKeys, receiptsPath, dir strin
 	t.Helper()
 	fs, _ := newRecvE2Flagset()
 	fs.SetOutput(new(bytes.Buffer))
+	if err := fs.Set("allow-unpinned-e2", "true"); err != nil {
+		t.Fatal(err)
+	}
 	for name, value := range map[string]string{
 		"chain":       "dero",
 		"ringsize":    "16",

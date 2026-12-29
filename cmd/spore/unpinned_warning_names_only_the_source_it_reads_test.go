@@ -176,7 +176,7 @@ func TestTheUnpinnedWarningNamesOnlyTheSourceItReads(t *testing.T) {
 		{"mailbox", mailboxLog},
 		{"msg recv", recvLog},
 	} {
-		if !strings.Contains(c.out, "pin a contact's sig key") {
+		if !strings.Contains(c.out, "out-of-band contact sig key is pinned") {
 			t.Errorf("%s: the warning no longer states the remedy. log=%q", c.name, c.out)
 		}
 	}

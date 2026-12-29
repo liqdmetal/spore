@@ -90,7 +90,7 @@ func TestTournamentWatchE2Inbox(t *testing.T) {
 		t.Fatal(err)
 	}
 	received := t.TempDir()
-	g := e2Ingestor{ep: kit.receiver, st: kit.body, outDir: received}
+	g := e2Ingestor{allowUnpinned: true, ep: kit.receiver, st: kit.body, outDir: received}
 	g.ingest(chain.Incoming{TxID: "fixture"}, frame, ptr, false)
 	file := filepath.Join(received, "fixture.msg")
 	if text, err := os.ReadFile(file); err != nil || !bytes.Equal(text, plaintext) {

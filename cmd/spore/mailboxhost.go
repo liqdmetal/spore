@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"html"
@@ -69,11 +70,11 @@ import (
 // not. Measured 2026-12-10 in a detached probe over two mailboxes served by the
 // same process, one with pins.json arming a key and one without:
 //
-//     alice (armed)    mailbox host: sender pinning ARMED - 1 key(s); mail
-//                      signed by any other key will not decode
-//     bob (unarmed)    mailbox host: sender pinning NOT ARMED - no keys in
-//                      pins.json, and this command registers no -pin flag at
-//                      all, so any validly-signed envelope decodes ...
+//	alice (armed)    mailbox host: sender pinning ARMED - 1 key(s); mail
+//	                 signed by any other key will not decode
+//	bob (unarmed)    mailbox host: sender pinning NOT ARMED - no keys in
+//	                 pins.json, and this command registers no -pin flag at
+//	                 all, so any validly-signed envelope decodes ...
 //
 // Both lines open with the same constant, so an operator serving N tenants
 // read N arm-state announcements and could not attribute one of them. The
@@ -113,9 +114,13 @@ func mailboxHost(args []string) {
 	rate := fs.Uint("rate", 120, "per-IP request throttle per minute on the host mux (0 = unlimited)")
 	notifyFile := fs.String("notify-file", "", "optional JSON map of user -> {email,sms,webhook}; provider secrets/settings come from environment")
 	minHeight := fs.Uint64("min-height", 0, "scan the chain from this height")
+	allowDeroNative := fs.Bool("allow-unauthenticated-dero", false, "DERO only: allow native unsigned whispers; each tenant still needs pinned senders for signed envelopes")
 	autoBurn := fs.Bool("auto-burn", false, "erase each user's on-chain mailbox slot after that user accepts a delivery (per-user, never hub-level)")
 	addChainFlags(fs)
 	_ = fs.Parse(args)
+	if *allowDeroNative && fs.Lookup("chain").Value.String() != "dero" {
+		check(errors.New("-allow-unauthenticated-dero is only valid with -chain dero"))
+	}
 	check(applyMailboxRPCLogin(fs, os.Stderr))
 	if *reclaim {
 		log.Printf("mailbox host: WARNING - reclaim-unreadable is ON for EVERY user; sealed-shaped lines that will not open under a user's key will be DESTROYED at rotation, not preserved")

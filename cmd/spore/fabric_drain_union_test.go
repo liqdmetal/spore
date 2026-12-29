@@ -52,7 +52,7 @@ func TestDrainUnionDedupesAcrossRelays(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ing := &e2Ingestor{st: shared, ep: ep, mdb: db}
+	ing := &e2Ingestor{allowUnpinned: true, st: shared, ep: ep, mdb: db}
 	seen := fabric.NewSeenCIDs("") // memory-only for the loop-level test
 
 	// Relay A delivers the pointer.
@@ -87,13 +87,13 @@ func TestDrainUnionKeepsFailedIngestEligible(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ing := &e2Ingestor{st: shared, ep: ep, mdb: db}
+	ing := &e2Ingestor{allowUnpinned: true, st: shared, ep: ep, mdb: db}
 	seen := fabric.NewSeenCIDs("")
 
 	// Starve the first delivery: an ingestor whose body store cannot fetch
 	// (the sender's store is unreachable — the exact case redundancy exists
 	// for). Same ratchet state, so the RouteKey binding still holds.
-	blocked := &e2Ingestor{st: starvingStore{Store: shared}, ep: ep, mdb: db}
+	blocked := &e2Ingestor{allowUnpinned: true, st: starvingStore{Store: shared}, ep: ep, mdb: db}
 	if ingestWithUnion(blocked, seen, raw) {
 		t.Fatal("the starved first delivery must fail")
 	}
@@ -119,7 +119,7 @@ func TestDrainUnionSurvivesRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ing := &e2Ingestor{st: shared, ep: ep, mdb: db}
+	ing := &e2Ingestor{allowUnpinned: true, st: shared, ep: ep, mdb: db}
 	stateDir := t.TempDir()
 	seen := fabric.NewSeenCIDs(filepath.Join(stateDir, "fabric-seen.txt"))
 

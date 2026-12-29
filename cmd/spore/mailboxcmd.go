@@ -359,14 +359,11 @@ func mailboxCodec(fs *flag.FlagSet, m *mailbox.Mailbox, where string) whisper.Co
 		sc, err := secure.NewRecvCodecLegacy(whisper.DeroCodec{}, m.Key())
 		check(err)
 		armPins(sc, pins, where, src)
-		if len(pins) > 0 {
-			log.Printf("%s: note — DERO native whispers carry no envelope signer, so "+
-				"the %d pinned key(s) refuse any envelope signed by someone else but "+
-				"CANNOT cover non-envelope DERO mail, which still decodes", where, sc.PinnedKeyCount())
+		if !fsFlagBool(fs, "allow-unauthenticated-dero") {
+			sc.RequireSignedSender()
+			log.Printf("%s: DERO native unsigned whispers are refused; signed envelopes require an out-of-band sender pin", where)
 		} else {
-			log.Printf("%s: note — on chain dero a pin would cover only signed "+
-				"ENVELOPES; DERO native (non-envelope) whispers carry no signer, so "+
-				"they decode with or without a pin", where)
+			log.Printf("%s: explicit -allow-unauthenticated-dero enabled; native DERO whispers may decode without a signer", where)
 		}
 		return sc
 	}
@@ -377,6 +374,14 @@ func mailboxCodec(fs *flag.FlagSet, m *mailbox.Mailbox, where string) whisper.Co
 	check(err)
 	armPins(sc, pins, where, src)
 	return sc
+}
+
+func fsFlagBool(fs *flag.FlagSet, name string) bool {
+	if fs == nil {
+		return false
+	}
+	f := fs.Lookup(name)
+	return f != nil && f.Value != nil && f.Value.String() == "true"
 }
 
 // armPins turns the recipient's pinned sender keys from a displayed fact into
@@ -491,6 +496,9 @@ func (s pinSources) cause() string {
 }
 
 func armPins(sc *secure.Codec, pins []string, where string, src pinSources) {
+	// Product receive paths refuse every signed sender until at least one
+	// out-of-band contact key is pinned.
+	sc.RequirePinnedSender()
 	for _, pin := range pins {
 		if err := sc.Pin([]byte(pin)); err != nil {
 			check(fmt.Errorf("%s: -pin %q is not a usable sender key: %w", where, pin, err))
@@ -538,9 +546,7 @@ func armPins(sc *secure.Codec, pins []string, where string, src pinSources) {
 	// "Your file is missing" and "this command takes no file" have opposite
 	// remedies, so they must not be one sentence.
 	cause := src.cause()
-	log.Printf("%s: sender pinning NOT ARMED — %s, so "+
-		"any validly-signed envelope decodes and its signer is only ATTRIBUTED; "+
-		"pin a contact's sig key to refuse mail signed by anyone else", where, cause)
+	log.Printf("%s: sender pinning REQUIRED but NOT ARMED — %s; signed mail is refused until an out-of-band contact sig key is pinned", where, cause)
 }
 
 func mailboxRun(args []string) {
@@ -557,8 +563,9 @@ func mailboxRun(args []string) {
 	reclaim := fs.Bool("reclaim-unreadable", false, "DESTRUCTIVE: during log rotation, drop lines that are shaped like sealed records but will not open under the current -log-key, instead of preserving them for ever. Default off, because a rotated key looks exactly like damage and reclaiming makes those bytes unrecoverable")
 	var pins repeatedPins
 	fs.Var(&pins, "pin", "pin a sender's Ed25519 signing key (hex; repeatable, comma-separated also accepted). "+
-		"Once any key is pinned, mail signed by any other key never decodes — sender authentication becomes "+
-		"enforcement instead of attribution. A malformed pin is fatal rather than silently unenforced.")
+		"At least one out-of-band key is required for signed mail; all other signers are refused. "+
+		"A malformed pin is fatal rather than silently unenforced.")
+	allowDeroNative := fs.Bool("allow-unauthenticated-dero", false, "DERO only: allow native unsigned whispers; signed envelopes still require a pinned sender")
 	cert := fs.String("cert", "", "TLS cert PEM path (serve HTTPS when set with -key)")
 	key := fs.String("key", "", "TLS key PEM path (serve HTTPS when set with -cert)")
 	allowPlaintext := fs.Bool("allow-plaintext", false,
@@ -570,6 +577,9 @@ func mailboxRun(args []string) {
 	token := fs.String("token", "", "shared secret; require `Authorization: Bearer <token>` on every HTTP route")
 	addChainFlags(fs)
 	_ = fs.Parse(args)
+	if *allowDeroNative && fs.Lookup("chain").Value.String() != "dero" {
+		check(errors.New("-allow-unauthenticated-dero is only valid with -chain dero"))
+	}
 
 	if *dir == "" {
 		fmt.Fprintln(os.Stderr, "mailbox run: -dir required")
@@ -1479,11 +1489,10 @@ func printMessage(prefix string, msg mailbox.Message) {
 // is the shape that leaves an operator believing a trust anchor is armed while
 // nothing is enforced, and it is the same rule parsePinFile already applies.
 //
-// THIS IS A FACT ABOUT THE FILE, NOT A CLAIM OF ENFORCEMENT. Whether those keys
-// can be enforced depends on the chain: DERO whisper payloads carry no envelope
-// signer, so both receive paths ignore pins there. Saying "ARMED" without that
-// caveat would tell a DERO operator their mail is authenticated when it cannot
-// be, which is the defect the DERO warning exists to prevent.
+// THIS IS A FACT ABOUT THE FILE, NOT A CLAIM THAT EVERY MESSAGE IS AUTHENTICATED.
+// DERO-native whisper payloads carry no envelope signer, so pins cannot cover
+// those messages. Signed envelopes on DERO do honor pins. Saying "ARMED" without
+// the native-whisper caveat would overstate what the operator's allowlist proves.
 func reportArmState(dir string) {
 	if dir == "" {
 		return

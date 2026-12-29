@@ -50,6 +50,13 @@ type Codec struct {
 	recipientPub []byte
 	// strict: refuse anything but a signed v2 envelope on receive.
 	strict bool
+	// requirePinned denies every signer unless it is in pinned, including the
+	// empty-list case. Product receive paths use this to fail closed at first
+	// contact; library callers retain the opt-in Pin behaviour unless they set it.
+	requirePinned bool
+	// requireSigner denies legacy/native payloads that have no envelope signer.
+	// This is used by DERO receive paths unless the operator explicitly opts in.
+	requireSigner bool
 	// pinned is the recipient's contact list of Ed25519 sender signing keys
 	// (hex). When non-empty, ONLY envelopes signed by a pinned key decode —
 	// this is what turns signature validity into attribution (T1): Mallory
@@ -105,6 +112,15 @@ func (c *Codec) Pin(sigPub []byte) error {
 	c.pinned[key] = true
 	return nil
 }
+
+// RequirePinnedSender makes an empty pin list reject every signed sender.
+// Without this policy, the library's compatibility default attributes any
+// valid signer until the caller pins at least one contact.
+func (c *Codec) RequirePinnedSender() { c.requirePinned = true }
+
+// RequireSignedSender refuses payloads that have no signed envelope, including
+// native DERO whispers and legacy unsigned envelopes.
+func (c *Codec) RequireSignedSender() { c.requireSigner = true }
 
 // canonicalPin normalizes a pin to the exact lowercase-hex form unwrapSender
 // compares against, or reports why it cannot be one.
@@ -380,6 +396,9 @@ func (c *Codec) unwrapSenderCause(p chain.Payload) (plain, senderSigPub []byte, 
 		if c.strict {
 			return nil, nil, whisper.RefusalNotEnvelope
 		}
+		if c.requireSigner {
+			return nil, nil, whisper.RefusalUnsigned
+		}
 		return p, nil, whisper.RefusalNone
 	}
 	if c.senderKey == nil {
@@ -398,7 +417,10 @@ func (c *Codec) unwrapSenderCause(p chain.Payload) (plain, senderSigPub []byte, 
 	// Contact pinning: when the recipient has pinned any sender keys, only
 	// envelopes signed by a pinned identity decode at all. This enforces
 	// attribution instead of merely exposing it.
-	if len(c.pinned) > 0 {
+	if c.requireSigner && sigPub == nil {
+		return nil, nil, whisper.RefusalUnsigned
+	}
+	if len(c.pinned) > 0 || c.requirePinned {
 		if sigPub == nil {
 			return nil, nil, whisper.RefusalUnsigned
 		}

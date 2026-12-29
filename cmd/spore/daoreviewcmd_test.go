@@ -188,6 +188,7 @@ func TestDAOReviewRealCLIThreeReviewerQuorum(t *testing.T) {
 		fs, _ := newRecvE2Flagset()
 		handoffMust(t, fs.Parse([]string{"-config", p.config}))
 		handoffMust(t, loadConfigForFlags(fs))
+		handoffMust(t, fs.Set("allow-unpinned-e2", "true"))
 		ing, cleanup, err := openE2Receiver(fs, "", false)
 		handoffMust(t, err)
 		defer cleanup()

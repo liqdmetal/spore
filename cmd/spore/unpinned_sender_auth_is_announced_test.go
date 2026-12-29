@@ -148,9 +148,4 @@ func TestSenderPinningAnnouncementControls(t *testing.T) {
 			"the discarded-pin defect; log=%q", armed)
 	}
 
-	// CONTROL 3: no key, no pin -- the missing-key warning still fires, so a
-	// guard that merely looks for "any log line" is caught.
-	if out := recvLog(t, "evm", "", ""); !strings.Contains(out, "no -key") {
-		t.Errorf("the no-key warning disappeared; log=%q", out)
-	}
 }

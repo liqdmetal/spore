@@ -240,6 +240,7 @@ func TestFabricSubscribeRefusesInitWithoutTouchingPrekeys(t *testing.T) {
 			"-store", "sporepeer://127.0.0.1:1", "-store-dir", holdDir,
 			"-state-dir", stateDir, "-state-key", fenceHexFile(t, dir, "statekey.hex", stateKey),
 			"-opk-pool", poolPath,
+			"-allow-unpinned-e2", // fixture exercises relay fencing, not invite setup
 			"-receipts", filepath.Join(dir, "receipts.json"),
 			"-fabric-seed", hex.EncodeToString(seed[:]),
 			"-fabric-relay", relayAddr,

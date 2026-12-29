@@ -55,6 +55,7 @@ type e2Ingestor struct {
 	receipts      string // receipts ledger path ("" disables)
 	continuity    string // vault copy that adopts check-in messages ("" = report only)
 	mdb           *maildb.MailDB
+	allowUnpinned bool
 	dispatcher    *notify.Dispatcher // nil disables notifications
 	autoAck       bool
 	ackTTL        time.Duration
@@ -91,6 +92,35 @@ func (g *e2Ingestor) incidentPeer(sid [8]byte) (maildb.Contact, []byte, error) {
 		return maildb.Contact{}, nil, errors.New("incident: E2 peer is not an authenticated pinned contact")
 	}
 	return match, pin, nil
+}
+
+// pinnedPeerIdentity reports whether peerIK is bound to exactly one locally
+// pinned contact. A verified contact bundle ties its X25519 identity to the
+// out-of-band Ed25519 pin; the incoming X3DH transcript then proves possession
+// of the matching identity private key.
+func (g *e2Ingestor) pinnedPeerIdentity(peerIK [32]byte) (bool, error) {
+	if g.mdb == nil {
+		return false, errors.New("E2 receive requires -maildb with an out-of-band pinned contact (use -allow-unpinned-e2 only for an explicit compatibility exception)")
+	}
+	matches := 0
+	for _, contact := range g.mdb.Contacts() {
+		if !verifiedPinnedE2Contact(contact) || contact.Bundle.IKPub != peerIK {
+			continue
+		}
+		matches++
+	}
+	if matches > 1 {
+		return false, errors.New("E2 peer identity ambiguously matches multiple pinned contacts")
+	}
+	return matches == 1, nil
+}
+
+func verifiedPinnedE2Contact(contact maildb.Contact) bool {
+	if contact.Bundle == nil {
+		return false
+	}
+	pin, err := hex.DecodeString(contact.Pinned)
+	return err == nil && len(pin) == 32 && contact.Bundle.Verify(pin) == nil
 }
 
 func (g *e2Ingestor) handleIncident(_ chain.Incoming, sid [8]byte, plain []byte) bool {
@@ -254,6 +284,46 @@ func (g *e2Ingestor) ingest(inc chain.Incoming, frame ratchetwire.Frame, p ratch
 		// fabric. Refuse BEFORE any prekey state is touched.
 		fmt.Fprintf(os.Stderr, "e2 fabric: init frame refused on fabric path (bootstrap rides the chain) cid %x\n", p.CID)
 		return
+	}
+	if !g.allowUnpinned {
+		if g.ep == nil || g.ep.Sessions == nil {
+			fmt.Fprintln(os.Stderr, "e2 authentication: receiver session store is unavailable")
+			return
+		}
+		var peerIK [32]byte
+		switch frame.Kind {
+		case ratchetwire.FrameInit:
+			hs, err := frame.HandshakeMessage()
+			if err != nil {
+				fmt.Fprintln(os.Stderr, "e2 authentication: invalid first-contact handshake:", err)
+				return
+			}
+			peerIK = hs.IKPub
+		case ratchetwire.FrameMessage:
+			session := g.ep.Sessions.Get(frame.SessionID)
+			if session == nil {
+				fmt.Fprintf(os.Stderr, "e2 authentication: unknown session %x\n", frame.SessionID)
+				return
+			}
+			var ok bool
+			peerIK, ok = session.PeerIdentity()
+			if !ok {
+				fmt.Fprintf(os.Stderr, "e2 authentication: session %x has no authenticated peer identity\n", frame.SessionID)
+				return
+			}
+		default:
+			fmt.Fprintln(os.Stderr, "e2 authentication: frame kind has no pinned sender identity")
+			return
+		}
+		pinned, err := g.pinnedPeerIdentity(peerIK)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "e2 authentication:", err)
+			return
+		}
+		if !pinned {
+			fmt.Fprintf(os.Stderr, "e2 authentication: sender identity %x is not an out-of-band pinned maildb contact; refusing message\n", peerIK[:8])
+			return
+		}
 	}
 	if err := g.recoverHandoffReceive(); err != nil {
 		fmt.Fprintln(os.Stderr, "handoff: receive recovery pending:", err)
@@ -514,6 +584,30 @@ func openE2Receiver(fs *flag.FlagSet, outDir string, outDirRequired bool) (*e2In
 	if identity == "" || spk == "" {
 		return nil, nil, errors.New("requires -identity and -spk")
 	}
+	allowUnpinned := flagValueOr(fs, "allow-unpinned-e2", "false") == "true"
+	var mdb *maildb.MailDB
+	maildbPath := fs.Lookup("maildb").Value.String()
+	if maildbPath != "" {
+		var err error
+		mdb, err = maildb.Open(maildbPath)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	if !allowUnpinned {
+		usable := false
+		if mdb != nil {
+			for _, contact := range mdb.Contacts() {
+				if verifiedPinnedE2Contact(contact) {
+					usable = true
+					break
+				}
+			}
+		}
+		if !usable {
+			return nil, nil, errors.New("E2 receive requires -maildb with at least one out-of-band pinned contact bundle (add an invite first, or explicitly opt in with -allow-unpinned-e2)")
+		}
+	}
 	if outDirRequired && outDir != "" {
 		// Validate BEFORE any prekey state can be consumed: a bad output
 		// path must not burn a one-time prekey and then force a replay of
@@ -571,14 +665,6 @@ func openE2Receiver(fs *flag.FlagSet, outDir string, outDirRequired bool) (*e2In
 	if err != nil {
 		return nil, nil, err
 	}
-	var mdb *maildb.MailDB
-	maildbPath := fs.Lookup("maildb").Value.String()
-	if maildbPath != "" {
-		mdb, err = maildb.Open(maildbPath)
-		if err != nil {
-			return nil, nil, err
-		}
-	}
 	creatorSig, err := secure.SigPubOf(ik)
 	if err != nil {
 		return nil, nil, err
@@ -633,8 +719,12 @@ func openE2Receiver(fs *flag.FlagSet, outDir string, outDirRequired bool) (*e2In
 		ackCtx:  context.Background(),
 		outDir:  outDir, receipts: fs.Lookup("receipts").Value.String(),
 		mdb: mdb, dispatcher: dispatcher,
-		autoAck: fs.Lookup("auto-ack").Value.String() == "true",
-		ackTTL:  ackTTL,
+		allowUnpinned: allowUnpinned,
+		autoAck:       fs.Lookup("auto-ack").Value.String() == "true",
+		ackTTL:        ackTTL,
+	}
+	if ing.allowUnpinned {
+		fmt.Fprintln(os.Stderr, "e2 authentication: WARNING -allow-unpinned-e2 is enabled; first-contact senders are accepted without an out-of-band pinned maildb contact")
 	}
 	if err := ing.recoverHandoffReceive(); err != nil {
 		closeBodyStore(st)

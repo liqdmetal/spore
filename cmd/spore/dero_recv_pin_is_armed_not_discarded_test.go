@@ -110,12 +110,16 @@ func newDeroRig(t *testing.T) deroRig {
 
 // deroRecv builds the shipped `msg recv -chain dero` codec and reports what it
 // logged, so an arm can measure either the decode outcome or the announcement.
-func (r deroRig) deroRecv(t *testing.T, pin string) (*secure.Codec, string) {
+func (r deroRig) deroRecv(t *testing.T, pin string, allowNative ...bool) (*secure.Codec, string) {
 	t.Helper()
 	fs := flag.NewFlagSet("msg recv", flag.ContinueOnError)
 	fs.String("chain", "dero", "chain backend")
 	fs.String("key", "", "our spore priv key (64 hex)")
 	fs.String("pin", "", "pin a sender's Ed25519 signing key")
+	fs.Bool("allow-unauthenticated-dero", false, "explicitly accept unsigned DERO whispers")
+	if len(allowNative) > 0 && allowNative[0] {
+		_ = fs.Set("allow-unauthenticated-dero", "true")
+	}
 	if err := fs.Set("key", r.bobHex); err != nil {
 		t.Fatalf("set key: %v", err)
 	}
@@ -205,7 +209,7 @@ func TestControlDeroRecvAdmitsThePinnedSender(t *testing.T) {
 	}
 }
 
-func TestControlDeroRecvStillReadsNativeWhispers(t *testing.T) {
+func TestDeroRecvNativeRequiresExplicitOptIn(t *testing.T) {
 	// THE LOAD-BEARING CONTROL ON THE RESIDUAL. A DERO-native whisper is not an
 	// envelope and has no signer, so no pin can cover it. Switching this branch
 	// to NewRecvCodec would refuse it and lock the user out of exactly the mail
@@ -213,24 +217,27 @@ func TestControlDeroRecvStillReadsNativeWhispers(t *testing.T) {
 	r := newDeroRig(t)
 	sc, _ := r.deroRecv(t, r.aliceHex)
 	text, _, ok := sc.DecodeTextSender(r.native)
+	if ok {
+		t.Fatal("DERO native whisper decoded without explicit opt-in")
+	}
+	sc, _ = r.deroRecv(t, r.aliceHex, true)
+	text, _, ok = sc.DecodeTextSender(r.native)
 	if !ok {
-		t.Fatal("an armed dero pin REFUSED native DERO mail: the pin must cover " +
-			"envelopes only, never the non-envelope mail this branch exists to read")
+		t.Fatal("explicit native DERO opt-in refused the native whisper")
 	}
 	if text != "native dero whisper" {
 		t.Fatalf("native decode text = %q", text)
 	}
 }
 
-func TestControlDeroRecvWithoutAPinKeepsTheUnpinnedMode(t *testing.T) {
+func TestDeroRecvWithoutAPinRefusesSignedAndUnsignedSenders(t *testing.T) {
 	r := newDeroRig(t)
 	sc, _ := r.deroRecv(t, "")
-	if _, _, ok := sc.DecodeTextSender(r.fromMallory); !ok {
-		t.Fatal("with no -pin at all, DERO receive refused a valid signed " +
-			"envelope: the default mode must stay un-pinned")
+	if _, _, ok := sc.DecodeTextSender(r.fromMallory); ok {
+		t.Fatal("DERO receive accepted a signed sender without an out-of-band pin")
 	}
-	if _, _, ok := sc.DecodeTextSender(r.native); !ok {
-		t.Fatal("with no -pin at all, DERO receive refused native mail")
+	if _, _, ok := sc.DecodeTextSender(r.native); ok {
+		t.Fatal("DERO receive accepted native unsigned mail without opt-in")
 	}
 }
 

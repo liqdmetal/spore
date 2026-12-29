@@ -47,6 +47,7 @@ func (r pinRig) recvDecodesPayload(t *testing.T, chainType, pin string, payload 
 	fs.String("chain", chainType, "chain backend")
 	fs.String("key", "", "our spore priv key (64 hex) to decrypt E2E messages")
 	fs.String("pin", "", "pin a sender's Ed25519 signing key")
+	fs.Bool("allow-unauthenticated-dero", false, "explicit unsigned DERO compatibility opt-in")
 	if err := fs.Set("key", hexOf(r.mailbox.Key())); err != nil {
 		t.Fatalf("set key: %v", err)
 	}
@@ -127,16 +128,14 @@ func TestControlMsgRecvDecodesThePinnedSender(t *testing.T) {
 	}
 }
 
-func TestControlMsgRecvWithoutAPinKeepsTheUnpinnedMode(t *testing.T) {
-	// Absent -pin is the documented un-pinned behaviour, not a refusal.
+func TestMsgRecvWithoutAPinRefusesSignedSender(t *testing.T) {
 	r := newPinRig(t)
-	if !r.recvDecodes(t, "evm", "") {
-		t.Fatal("`msg recv` with no -pin at all refused a valid signed message: " +
-			"the default mode must stay un-pinned")
+	if r.recvDecodes(t, "evm", "") {
+		t.Fatal("msg recv accepted a signed sender without an out-of-band pin")
 	}
 }
 
-func TestControlMsgRecvOnDeroDoesNotRefuseLegacyMail(t *testing.T) {
+func TestMsgRecvDeroNativeRequiresExplicitOptIn(t *testing.T) {
 	// DERO receive runs NewRecvCodecLegacy because its native point-to-point
 	// payload encryption is the secrecy layer there, so NON-ENVELOPE whispers
 	// still decode. Arming a pinned list on that path would refuse legitimate
@@ -154,9 +153,17 @@ func TestControlMsgRecvOnDeroDoesNotRefuseLegacyMail(t *testing.T) {
 		t.Fatalf("DeroCodec.EncodeText: %v", err)
 	}
 	r := newPinRig(t)
-	if !r.recvDecodesPayload(t, "dero", r.hexOther, payload) {
-		t.Fatal("`msg recv -chain dero -pin ...` refused a valid non-envelope DERO message: " +
-			"a pinned list must not be enforced on the legacy DERO path, where it cannot " +
-			"cover the mail that actually arrives")
+	if r.recvDecodesPayload(t, "dero", r.hexOther, payload) {
+		t.Fatal("DERO native unsigned whisper decoded without explicit opt-in")
+	}
+	fs := flag.NewFlagSet("msg recv", flag.ContinueOnError)
+	fs.String("key", "", "key")
+	fs.String("pin", "", "pin")
+	fs.Bool("allow-unauthenticated-dero", false, "opt in")
+	_ = fs.Set("key", hexOf(r.mailbox.Key()))
+	_ = fs.Set("allow-unauthenticated-dero", "true")
+	codec := secureRecvCodec(fs, "dero").(*secure.Codec)
+	if _, _, ok := codec.DecodeTextSender(payload); !ok {
+		t.Fatal("explicit DERO unsigned opt-in did not admit native whisper")
 	}
 }

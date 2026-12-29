@@ -121,7 +121,7 @@ func newFabricBlockKit(t *testing.T, senderAddr string) *fabricBlockKit {
 			t.Fatal(err)
 		}
 	}
-	ing := &e2Ingestor{st: st, ep: recvEP, mdb: db, ik: id, sk: spk, op: &opk}
+	ing := &e2Ingestor{allowUnpinned: true, st: st, ep: recvEP, mdb: db, ik: id, sk: spk, op: &opk}
 
 	// The init rides the chain, exactly as the product delivers first contact.
 	// This is what attributes the peer to the session.

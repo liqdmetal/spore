@@ -155,7 +155,7 @@ func TestFabricDrainIngestHappyPath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ing := &e2Ingestor{st: shared, ep: ep, mdb: db}
+	ing := &e2Ingestor{allowUnpinned: true, st: shared, ep: ep, mdb: db}
 	if retry, ok := ing.ingestPointer(raw, time.Now()); !ok {
 		t.Fatalf("drained pointer failed to ingest: %+v", retry)
 	}
@@ -235,7 +235,7 @@ func TestFabricSendConfigRequiresCardFields(t *testing.T) {
 // prekey state is touched, while the SAME frame on the chain path proceeds
 // to (attempted) body fetch — proving the fence is transport-gated only.
 func TestE2IngestorFabricRefusesInit(t *testing.T) {
-	ing := &e2Ingestor{st: store.NewMemStore()}
+	ing := &e2Ingestor{allowUnpinned: true, st: store.NewMemStore()}
 	if ing.Allowed("anyone") != true {
 		t.Fatal("nil maildb must allow all senders")
 	}
@@ -243,7 +243,7 @@ func TestE2IngestorFabricRefusesInit(t *testing.T) {
 	// GetBody. We assert the ingestor's decision function indirectly via a
 	// nil-endpoint safety: fabric ingest of a FrameInit must not panic and
 	// must not touch ep (nil here would panic if the fence were missing).
-	ing2 := &e2Ingestor{st: store.NewMemStore(), ep: nil}
+	ing2 := &e2Ingestor{allowUnpinned: true, st: store.NewMemStore(), ep: nil}
 	ing2.ingestPointer(make([]byte, 74), time.Now()) // must not panic; parses, then fails at FetchFrame
 }
 

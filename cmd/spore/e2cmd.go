@@ -425,7 +425,7 @@ func e2Common(fs *flag.FlagSet) {
 	fs.Duration("session-ttl", 0, "inactivity TTL for durable E2 sessions (zero disables expiry)")
 	// Name resolution: -to accepts a nickname from the address book (which
 	// also supplies that contact's pinned sig) or a DeroNS name via -daemon.
-	fs.String("maildb", "", "local mail store (maildb JSON): supplies -to nickname -> address + pinned-sig, and indexes received messages")
+	fs.String("maildb", "", "local mail store (maildb JSON): supplies pinned contacts for receive authentication and -to nickname -> address + pinned-sig")
 	fs.String("daemon", "", "DERO daemon RPC for DeroNS name resolution of -to (address only; pinned sig still needed out-of-band)")
 	// Relay-fabric route (F2): ALSO queue the pointer at the recipient's
 	// fabric handle(s) on the contact card's relays, in addition to the
@@ -882,6 +882,7 @@ type recvE2Opts struct {
 	outDir, ntfy                      *string
 	outDirTTL                         *time.Duration
 	continuityVault                   *string
+	allowUnpinnedE2                   *bool
 	notifyEmail, notifySMS            *string
 	notifySMTPHost                    *string
 	notifySMTPPort                    *int
@@ -915,6 +916,7 @@ func newRecvE2Flagset() (*flag.FlagSet, *recvE2Opts) {
 	// absence of retention was never stated anywhere the operator could see.
 	o.outDirTTL = fs.Duration("out-dir-ttl", 0, "delete saved -out-dir bodies older than this on the poll cadence; 0 KEEPS THEM FOR EVER (decrypted plaintext, no retention)")
 	o.continuityVault = fs.String("continuity-vault", "", "merge owner-signed continuity check-in messages into this vault copy as they arrive (holder side)")
+	o.allowUnpinnedE2 = fs.Bool("allow-unpinned-e2", false, "compatibility opt-in: accept first-contact E2 sessions without a matching pinned contact in -maildb")
 	o.ntfy = fs.String("ntfy", "", "POST a metadata-only notification to an ntfy/webhook URL on each message (plaintext never leaves the client)")
 	o.notifyEmail = fs.String("notify-email", "", "send a metadata-only email notification to this address (SMTP settings come from environment)")
 	o.notifySMS = fs.String("notify-sms", "", "send a metadata-only SMS notification to this E.164 number (Twilio settings come from environment)")

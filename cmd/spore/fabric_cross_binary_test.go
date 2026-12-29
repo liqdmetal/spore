@@ -251,6 +251,7 @@ func TestFabricSubscribeCrossBinary(t *testing.T) {
 		"-store", "sporepeer://127.0.0.1:1", "-store-dir", filepath.Join(dir, "hold"),
 		"-state-dir", stateDir, "-state-key", stateKeyFile,
 		"-maildb", maildbPath,
+		"-allow-unpinned-e2", // this cross-binary fixture tests fabric transport, not contact setup
 		"-fabric-seed-file", seedFile,
 		"-fabric-relay", relayAddr,
 		"-fabric-epoch", "1",

@@ -229,7 +229,7 @@ func TestControlDeroMailboxStillDeliversNativeWhispers(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		c, _ := deroMailboxRig{mb: mb}.codecFor(t, pin)
+		c, _ := deroMailboxRig{mb: mb}.codecFor(t, pin, true)
 		n, _ := deroMailboxRig{mb: mb}.delivers(t, c, "tx-native", r.native)
 		if n != 1 {
 			t.Fatalf("pin=%-5v: a DERO-native whisper was NOT delivered (%d "+
@@ -242,11 +242,15 @@ func TestControlDeroMailboxStillDeliversNativeWhispers(t *testing.T) {
 
 // codecFor builds the shipped DERO codec against an arbitrary mailbox, so the
 // control can use a fresh inbox per pin state.
-func (r deroMailboxRig) codecFor(t *testing.T, pin string) (whisper.Codec, string) {
+func (r deroMailboxRig) codecFor(t *testing.T, pin string, allowNative ...bool) (whisper.Codec, string) {
 	t.Helper()
 	fs := flag.NewFlagSet("mailbox run", flag.ContinueOnError)
 	fs.String("chain", "dero", "chain backend")
 	fs.String("pin", "", "pin a sender's Ed25519 signing key")
+	fs.Bool("allow-unauthenticated-dero", false, "explicitly accept unsigned DERO whispers")
+	if len(allowNative) > 0 && allowNative[0] {
+		_ = fs.Set("allow-unauthenticated-dero", "true")
+	}
 	if pin != "" {
 		if err := fs.Set("pin", pin); err != nil {
 			t.Fatalf("set pin: %v", err)
@@ -261,19 +265,25 @@ func (r deroMailboxRig) codecFor(t *testing.T, pin string) (whisper.Codec, strin
 	return c, buf.String()
 }
 
-// TestControlUnpinnedDeroMailboxStillDeliversBothSenders pins the documented
-// default: with nothing pinned, any validly-signed envelope decodes. The fix must
-// arm a pin, not impose one.
-func TestControlUnpinnedDeroMailboxStillDeliversBothSenders(t *testing.T) {
+func TestUnpinnedDeroMailboxRefusesBothSignedSenders(t *testing.T) {
 	r := newDeroMailboxRig(t)
 	c, _ := r.codec(t, "")
-	if n, _ := r.delivers(t, c, "tx-alice", r.fromAlice); n != 1 {
-		t.Fatalf("the un-pinned default refused alice's signed envelope: pinning " +
-			"must be an UPGRADE, not a precondition for receiving mail")
+	if n, _ := r.delivers(t, c, "tx-alice", r.fromAlice); n != 0 {
+		t.Fatal("mailbox delivered signed mail without a pinned contact")
 	}
-	if n, _ := r.delivers(t, c, "tx-mallory", r.fromMallory); n != 1 {
-		t.Fatalf("the un-pinned default refused mallory's signed envelope, but " +
-			"nothing is pinned: the documented default is attribution without " +
-			"enforcement and must still deliver")
+	if n, _ := r.delivers(t, c, "tx-mallory", r.fromMallory); n != 0 {
+		t.Fatal("mailbox delivered unknown signed sender without a pinned contact")
+	}
+}
+
+func TestDeroMailboxNativeRequiresExplicitOptIn(t *testing.T) {
+	r := newDeroMailboxRig(t)
+	c, _ := r.codec(t, r.alicePin)
+	if n, _ := r.delivers(t, c, "tx-native-default", r.native); n != 0 {
+		t.Fatal("mailbox delivered native unsigned DERO mail without explicit opt-in")
+	}
+	c, _ = r.codecFor(t, r.alicePin, true)
+	if n, _ := r.delivers(t, c, "tx-native-optin", r.native); n != 1 {
+		t.Fatal("explicit native DERO opt-in did not deliver native mail")
 	}
 }

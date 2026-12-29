@@ -20,6 +20,7 @@ import (
 	_ "embed"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -1275,16 +1276,19 @@ func msgRecv(args []string) {
 	fs.String("rpc-login", "", "RPC basic auth user:pass (dero)")
 	fs.String("from", "", "our address (evm)")
 	fs.String("key", "", "our spore priv key (64 hex) to decrypt E2E messages")
+	allowDeroNative := fs.Bool("allow-unauthenticated-dero", false, "DERO only: allow native whispers without an envelope signer; signed envelopes still require an out-of-band -pin")
 	fs.String("keyfile", "", "solana signer keypair JSON path")
 	fs.String("program", "", "solana mailbox program id (default mainnet)")
 	fs.String("mailbox", "", "evm: MyceliumMailbox contract address (log-based delivery)")
 	autoBurn := fs.Bool("auto-burn", true, "erase each message from on-chain mailbox state right after receiving it (evm/solana only; nothing persists but a spent tx)")
 	var pins repeatedPins
 	fs.Var(&pins, "pin", "pin a sender's Ed25519 signing key (hex; repeatable, comma-separated also accepted). "+
-		"Once any key is pinned, mail signed by any other key does not decode. "+
-		"On DERO a pin polices signed ENVELOPES; DERO-native whispers carry no "+
-		"envelope signer, so those still decode with or without a pin.")
+		"At least one pin is required for signed envelopes; unknown signers are refused. "+
+		"DERO-native unsigned whispers are refused unless -allow-unauthenticated-dero is set.")
 	_ = fs.Parse(args)
+	if *allowDeroNative && fs.Lookup("chain").Value.String() != "dero" {
+		check(errors.New("-allow-unauthenticated-dero is only valid with -chain dero"))
+	}
 	c := msgBackend(fs)
 	codec := secureRecvCodec(fs, c.Name())
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -1409,53 +1413,14 @@ func secureRecvCodec(fs *flag.FlagSet, chainType string) whisper.Codec {
 		base = whisper.DeroCodec{}
 	}
 	keyHex := fs.Lookup("key").Value.String()
+	allowDeroNative := fs.Lookup("allow-unauthenticated-dero") != nil &&
+		fs.Lookup("allow-unauthenticated-dero").Value.String() == "true"
 	if keyHex == "" {
-		// NO KEY IS NOT A NEUTRAL DEFAULT ON A PUBLIC CHAIN.
-		//
-		// Without -key this returns the bare inner codec, which on evm, xmr
-		// and solana is whisper.CanonicalCodec: a payload carrying plain
-		// text decodes as a delivered message. That is P1-4's "the default
-		// path must be E2" read the other way -- the documented receive
-		// path silently is NOT E2 -- and the operator was told nothing, so
-		// a person who lost their -key would read unauthenticated plaintext
-		// believing they were reading sender-authenticated E2 mail.
-		//
-		// WARN RATHER THAN REFUSE, for the reason the DERO pin branch below
-		// gives: mail already sent in this shape is legitimate and a
-		// refusal bricks the only way to read it. The defect was the
-		// silence, not the capability. DERO is exempt because its native
-		// payload encryption really is the secrecy layer there, so this is
-		// not a fallback on that chain.
-		if chainType != "dero" {
-			log.Printf("msg recv: WARNING -- no -key on chain %s: this receiver "+
-				"accepts PLAINTEXT payloads and verifies NO sender signature. "+
-				"Messages shown here are neither encrypted nor authenticated. "+
-				"Pass the -key you generated with `msg keygen`.", chainType)
+		if chainType == "dero" && allowDeroNative && len(pinsFromFlags(fs)) == 0 {
+			log.Printf("msg recv: explicit -allow-unauthenticated-dero enabled; native DERO whispers have no signer and are not authenticated")
+			return base
 		}
-		// A -pin HERE IS ENFORCED BY NOTHING, so it must say so.
-		//
-		// Sender pinning is applied by armPins on the codec this function builds
-		// from a -key; with an empty -key it returns the bare inner codec, whose
-		// arm list cannot exist. The pin is therefore not REJECTED, it is never
-		// read -- and on DERO this branch logged nothing whatsoever, so an
-		// operator who pasted a contact's sig key and forgot the -key believed
-		// sender authentication was armed on a receiver that cannot even see a
-		// signature. The with-key DERO branch already warns for exactly this
-		// shape ("-pin value(s) IGNORED on chain dero"); the silence one branch
-		// earlier was the inconsistency, not a deliberate choice.
-		//
-		// WARN RATHER THAN REFUSE, for the same reason the branches above give:
-		// a pin pasted onto a keyless receiver usually accompanies legitimate
-		// mail the user still needs to read, and a hard failure would lock them
-		// out of it. The defect was the silence.
-		if pins := pinsFromFlags(fs); len(pins) > 0 {
-			log.Printf("msg recv: WARNING -- %d -pin value(s) IGNORED on chain "+
-				"%s: sender pinning is armed on the codec built from -key, and "+
-				"this receiver has no -key, so no pin can be enforced and NO "+
-				"sender signature is checked. Pass the -key you generated with "+
-				"`msg keygen` to arm the pin.", len(pins), chainType)
-		}
-		return base
+		check(fmt.Errorf("msg recv: refusing to start without -key; this path cannot verify signed envelopes (DERO native mail requires explicit -allow-unauthenticated-dero)"))
 	}
 	key, err := hex.DecodeString(keyHex)
 	if err != nil || len(key) != 32 {
@@ -1467,56 +1432,14 @@ func secureRecvCodec(fs *flag.FlagSet, chainType string) whisper.Codec {
 	if chainType == "dero" {
 		sc, err := secure.NewRecvCodecLegacy(base, key)
 		check(err)
-		// DERO ARMS THE PIN ON ENVELOPES. Both halves of the old sentence were
-		// false, and the second half cost the operator enforcement they had
-		// asked for.
-		//
-		// WHAT THE OLD BRANCH CLAIMED: "DERO whisper payloads carry no envelope
-		// signer, so no pinned key can be enforced on this chain", emitted as a
-		// WARNING over a pin it then discarded. MEASURED 2026-12-09 by driving
-		// this function with -key and -pin set and handing it a signed envelope
-		// from a sender whose key was NOT pinned:
-		//
-		//   legacy codec, pin armed directly : cause=sender_not_pinned, refused
-		//   THIS shipped branch               : decoded, sigPub non-nil, cause=""
-		//
-		// So the codec CAN enforce a pin on DERO the moment one is armed -- the
-		// machinery is chain-agnostic and was never the problem -- and this
-		// branch threw the pin away instead. `secureSendCodec` builds a SIGNED
-		// envelope for -chain dero whenever -key and -peer-pub are given, so
-		// signed DERO mail is not hypothetical: it is what `msg send -chain dero
-		// -key ... -peer-pub ...` produces. An operator who pinned a contact and
-		// received forged mail on that chain was told policing was impossible.
-		//
-		// WHAT IS STILL TRUE, and is why this is not the strict codec. A
-		// DERO-native whisper is not an envelope at all: no signer exists to
-		// check, so a pin cannot cover it. That is ONE state, not the chain, and
-		// the armed line below names it instead of using it to refuse everything.
-		// A pin that refused native whispers would lock the user out of exactly
-		// the mail this branch exists to keep readable.
 		pins := pinsFromFlags(fs)
 		armPins(sc, pins, "msg recv", pinSourcesFor(fs, ""))
-		// THE RESIDUAL IS ONE STATE, AND IT IS ALWAYS NAMED -- armed or not.
-		//
-		// A pinned list covers ENVELOPES on this chain because the codec's
-		// enforcement is chain-agnostic; what it can never cover is a DERO-native
-		// whisper, which carries no signer to check. Said unconditionally because
-		// both directions of the mistake are live: an armed operator who is not
-		// told would read "ARMED" as "everything is policed", and an unarmed one
-		// reading only the generic NOT ARMED sentence is left believing pinning
-		// is a pure upgrade on this chain -- when pinning here narrows coverage to
-		// envelopes and cannot reach the rest. That is the operator-visible
-		// difference between this chain and evm/xmr/solana, and it was the one
-		// fact the old "IGNORED on chain dero" warning was reaching for.
-		if len(pins) > 0 {
-			log.Printf("msg recv: note — DERO native whispers carry no envelope "+
-				"signer, so the %d pinned key(s) refuse any envelope signed by "+
-				"someone else but CANNOT cover non-envelope DERO mail, which "+
-				"still decodes", sc.PinnedKeyCount())
+		sc.RequirePinnedSender()
+		if allowDeroNative {
+			log.Printf("msg recv: explicit -allow-unauthenticated-dero enabled; native DERO whispers may decode without a signer")
 		} else {
-			log.Printf("msg recv: note — on chain dero a pin would cover only " +
-				"signed ENVELOPES; DERO native (non-envelope) whispers carry no " +
-				"signer, so they decode with or without a pin")
+			sc.RequireSignedSender()
+			log.Printf("msg recv: DERO native unsigned whispers are refused; signed envelopes require an out-of-band -pin")
 		}
 		return sc
 	}
@@ -1537,6 +1460,7 @@ func secureRecvCodec(fs *flag.FlagSet, chainType string) whisper.Codec {
 	// one place that decides what a malformed pin means (fatal, never a shrug,
 	// because an unarmed list still accepts any valid signature).
 	armPins(sc, pinsFromFlags(fs), "msg recv", pinSourcesFor(fs, ""))
+	sc.RequirePinnedSender()
 	return sc
 }
 

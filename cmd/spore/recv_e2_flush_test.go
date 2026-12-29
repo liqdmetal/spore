@@ -68,6 +68,9 @@ func TestRecvE2CleanupFlushesPendingRejectionCounts(t *testing.T) {
 
 	poolPath := filepath.Join(dir, "opk-pool.json")
 	fs, _ := newRecvE2Flagset()
+	if err := fs.Set("allow-unpinned-e2", "true"); err != nil {
+		t.Fatal(err)
+	}
 	if err := fs.Parse([]string{
 		"-identity", fenceHexFile(t, dir, "identity.key", recvID),
 		"-spk", fenceHexFile(t, dir, "spk.key", recvSPK),

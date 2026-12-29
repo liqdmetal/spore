@@ -130,7 +130,7 @@ func TestHostArmStateNamesItsTenant(t *testing.T) {
 		t.Fatalf("premise: the armed tenant logged no ARMED line, so every arm "+
 			"below measures nothing. log=%q", aliceLog)
 	}
-	if !strings.Contains(bobLog, "sender pinning NOT ARMED") {
+	if !strings.Contains(bobLog, "NOT ARMED") {
 		t.Fatalf("premise: the unarmed tenant logged no NOT ARMED line. log=%q", bobLog)
 	}
 
@@ -181,7 +181,7 @@ func TestHostArmStatePrefixControl(t *testing.T) {
 			"describes (%q), so the arms above are not measuring it", site)
 	}
 	if strings.Contains(body, "hostCodecScope") {
-		t.Fatalf("the pre-fix blob already carries hostCodecScope, so this "+
+		t.Fatalf("the pre-fix blob already carries hostCodecScope, so this " +
 			"control is reading fixed code and measures nothing")
 	}
 }

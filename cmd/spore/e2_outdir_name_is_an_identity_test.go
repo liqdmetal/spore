@@ -131,7 +131,7 @@ func newOutDirKit(t *testing.T) *outDirKit {
 	if err := os.MkdirAll(outDir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	ing := &e2Ingestor{st: st, ep: recvEP, mdb: db, ik: id, sk: spk, op: &opk, outDir: outDir}
+	ing := &e2Ingestor{allowUnpinned: true, st: st, ep: recvEP, mdb: db, ik: id, sk: spk, op: &opk, outDir: outDir}
 
 	// The init rides the chain, exactly as first contact does in the product.
 	ing.ingest(chain.Incoming{TxID: "chain-init", Sender: "der1peer"}, frame, ptr, false)

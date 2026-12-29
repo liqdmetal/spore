@@ -412,6 +412,8 @@ echo "hello" | spore msg send-e2 \
 
 `-bundle-url` fetches a single-use bundle from the recipient's mailbox route. The recipient's pinned-sig is still verified out-of-band.
 
+Before starting `recv-e2`, add each sender from a verified invite to the local mail database (`spore msg mail add -invite ... -pinned ...`). Receive accepts E2 handshakes only when the peer identity matches a bundle signed by one of those pinned contacts. The compatibility flag `-allow-unpinned-e2` disables that first-contact gate and should only be used for a deliberate migration.
+
 ### Trust boundary (read this)
 
 - The operator sees traffic + timing and the ciphertext bodies; it does not see plaintext or keys.

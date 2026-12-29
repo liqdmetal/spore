@@ -207,6 +207,7 @@ func TestHandoffRealCLIPrivateRoundTrip(t *testing.T) {
 		fs, _ := newRecvE2Flagset()
 		handoffMust(t, fs.Parse([]string{"-config", p.config}))
 		handoffMust(t, loadConfigForFlags(fs))
+		handoffMust(t, fs.Set("allow-unpinned-e2", "true"))
 		ing, cleanup, err := openE2Receiver(fs, "", false)
 		handoffMust(t, err)
 		defer cleanup()
@@ -238,6 +239,7 @@ func TestHandoffRealCLIPrivateRoundTrip(t *testing.T) {
 			// The public CLI must recover locally without the old pointer/body,
 			// then startup of the normal receiver must find no unfinished work.
 			run(false, "work-order", "handoff", "recover", "-config", p.config)
+			handoffMust(t, fs.Set("allow-unpinned-e2", "true"))
 			ing, _, err = openE2Receiver(fs, "", false)
 			handoffMust(t, err)
 			defer closeBodyStore(ing.st)
@@ -381,7 +383,7 @@ func TestHandoffReceiverRejectsWrongPeerAndBlockedContact(t *testing.T) {
 	localPub, err := secure.SigPubOf(bytes.Repeat([]byte{7}, 32))
 	handoffMust(t, err)
 	local := handoff.Peer{Address: "local", Pinned: hex.EncodeToString(localPub)}
-	ing := &e2Ingestor{st: body, ep: ep, mdb: db, handoffStore: st, handoffLocal: local}
+	ing := &e2Ingestor{allowUnpinned: true, st: body, ep: ep, mdb: db, handoffStore: st, handoffLocal: local}
 	id, _ := handoff.NewID()
 	eid, _ := handoff.NewID()
 	m := handoff.Message{Version: 1, Terms: handoff.Terms{ID: id, Registration: handoff.Registration{Version: 1, RelayURL: "https://relay.example", ActorID: "did:relay:" + strings.Repeat("a", 40), ObservedAt: time.Now().Add(-time.Minute).Unix(), Objective: sporrelay.WorkOrder{ObjectiveID: "test", OwnerPseudonym: "buyer", DescriptionCommitment: handoff.Commitment([]byte("private")), PolicyHash: handoff.Commitment([]byte("review"))}}, Buyer: peer, Provider: local, ExpiresAt: time.Now().Add(time.Hour).Unix()}, EventID: eid, Kind: "brief", Sequence: 1, Content: []byte("private"), Policy: []byte("review")}

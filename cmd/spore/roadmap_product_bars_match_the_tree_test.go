@@ -27,9 +27,10 @@ package main
 // reality.
 //
 // THE RESIDUALS ARE KEPT. Correcting bar 2 must NOT claim sender authentication
-// is finished: DERO still uses `NewRecvCodecLegacy` because its native payload
-// encryption is the secrecy layer there, and no key-pinning can be enforced on
-// that chain. That is an open item and stays written down.
+// is finished: DERO still uses `NewRecvCodecLegacy` because native payload
+// encryption is the secrecy layer there. Pins are enforced for signed envelopes
+// on DERO; a native, non-envelope whisper has no signer to check. That boundary
+// and the optional first-contact pin policy stay written down.
 
 import (
 	"os"

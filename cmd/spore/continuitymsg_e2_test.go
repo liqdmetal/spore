@@ -156,7 +156,7 @@ func TestContinuityCheckInAdvancesHolderVaultOverSession(t *testing.T) {
 	}
 
 	k := newContinuityE2Kit(t)
-	ing := &e2Ingestor{st: k.body, ep: k.receiver, mdb: k.db, continuity: vaultPath}
+	ing := &e2Ingestor{allowUnpinned: true, st: k.body, ep: k.receiver, mdb: k.db, continuity: vaultPath}
 	k.ingestChain(t, ing, "e2-checkin-1", msg)
 
 	// The far side advanced: seq 0 -> 1 with the deadline the owner signed.
@@ -211,7 +211,7 @@ func TestContinuityCheckInRefusalsLeaveHolderVaultUntouched(t *testing.T) {
 	}
 
 	k := newContinuityE2Kit(t)
-	ing := &e2Ingestor{st: k.body, ep: k.receiver, mdb: k.db, continuity: vaultPath}
+	ing := &e2Ingestor{allowUnpinned: true, st: k.body, ep: k.receiver, mdb: k.db, continuity: vaultPath}
 	k.ingestChain(t, ing, "e2-foreign", foreignMsg)
 	k.ingestChain(t, ing, "e2-claimonly", []byte(`{"type":"`+continuityCheckInType+`"}`))
 
@@ -257,7 +257,7 @@ func TestContinuityCheckInFabricTransportAdopts(t *testing.T) {
 	}
 
 	k := newContinuityE2Kit(t)
-	ing := &e2Ingestor{st: k.body, ep: k.receiver, mdb: k.db, continuity: vaultPath}
+	ing := &e2Ingestor{allowUnpinned: true, st: k.body, ep: k.receiver, mdb: k.db, continuity: vaultPath}
 	_, raw := k.send(t, msg)
 	if _, ok := ing.ingestPointer(raw, time.Now()); !ok {
 		t.Fatal("fabric pointer for a check-in was not ingested")
@@ -281,7 +281,7 @@ func TestContinuityCheckInWithoutVaultFlagStaysOutOfChat(t *testing.T) {
 	}
 
 	k := newContinuityE2Kit(t)
-	k.ingestChain(t, &e2Ingestor{st: k.body, ep: k.receiver, mdb: k.db}, "e2-noflag", msg)
+	k.ingestChain(t, &e2Ingestor{allowUnpinned: true, st: k.body, ep: k.receiver, mdb: k.db}, "e2-noflag", msg)
 	if hits := k.db.SearchSimple("continuity-checkins"); len(hits) != 0 {
 		t.Fatalf("unadopted envelope recorded as chat: %d hit(s)", len(hits))
 	}
@@ -289,7 +289,7 @@ func TestContinuityCheckInWithoutVaultFlagStaysOutOfChat(t *testing.T) {
 		t.Fatalf("payload material reached the mail store: %d hit(s)", len(hits))
 	}
 	// A message that is NOT typed still lands as chat on the same session.
-	k.ingestChain(t, &e2Ingestor{st: k.body, ep: k.receiver, mdb: k.db}, "e2-chat", []byte("plain hello"))
+	k.ingestChain(t, &e2Ingestor{allowUnpinned: true, st: k.body, ep: k.receiver, mdb: k.db}, "e2-chat", []byte("plain hello"))
 	if hits := k.db.SearchSimple("plain hello"); len(hits) != 1 {
 		t.Fatalf("ordinary message after an unadopted check-in: %d hit(s), want 1", len(hits))
 	}

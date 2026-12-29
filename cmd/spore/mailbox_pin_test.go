@@ -193,20 +193,18 @@ func TestControlPinningTheSendersOwnKeyStillAdmitsTheirMail(t *testing.T) {
 	}
 }
 
-func TestControlNoPinFlagKeepsTheDocumentedUnpinnedBehaviour(t *testing.T) {
+func TestMailboxWithoutPinRefusesSignedSender(t *testing.T) {
 	r := newPinRig(t)
-	if !r.decodes(t, func(fs *flag.FlagSet) {}) {
-		t.Fatal("with no -pin at all, a validly signed message was refused: the " +
-			"unpinned default must still deliver")
+	if r.decodes(t, func(fs *flag.FlagSet) {}) {
+		t.Fatal("mailbox decoded a signed sender without an out-of-band pin")
 	}
 }
 
-func TestControlAnEmptyPinValueIsNotAPin(t *testing.T) {
+func TestMailboxEmptyPinValueStillRefusesSignedSender(t *testing.T) {
 	r := newPinRig(t)
-	if !r.decodes(t, func(fs *flag.FlagSet) {
+	if r.decodes(t, func(fs *flag.FlagSet) {
 		fs.String("pin", "", "x") // registered but never set
 	}) {
-		t.Fatal("a registered-but-unset -pin armed the accept list: -pin && empty " +
-			"would then refuse every message for an operator who passed no pin")
+		t.Fatal("a registered-but-unset -pin allowed a sender through without a contact pin")
 	}
 }

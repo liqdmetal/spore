@@ -70,18 +70,18 @@ func TestHostedMailboxDecodesThePinnedSender(t *testing.T) {
 // These must pass on BOTH trees. They bound the pins above: a "fix" that
 // refused everything, or that read a file into every tenant, fails here.
 
-func TestHostedMailboxWithNoPinFileKeepsTheUnpinnedMode(t *testing.T) {
+func TestHostedMailboxWithNoPinFileRefusesSignedMail(t *testing.T) {
 	r := newPinRig(t)
-	if !r.decodes(t, hostRegisters) {
-		t.Fatal("absent pins.json must stay the documented un-pinned mode, not a refusal")
+	if r.decodes(t, hostRegisters) {
+		t.Fatal("hosted mailbox accepted signed mail without a pinned contact")
 	}
 }
 
-func TestHostedMailboxWithAnEmptyPinListKeepsTheUnpinnedMode(t *testing.T) {
+func TestHostedMailboxWithAnEmptyPinListRefusesSignedMail(t *testing.T) {
 	r := newPinRig(t)
 	writePins(t, r.mailbox.Dir(), `{"pins":[]}`)
-	if !r.decodes(t, hostRegisters) {
-		t.Fatal("an EMPTY pins list must behave like an absent one; only a non-empty list arms enforcement")
+	if r.decodes(t, hostRegisters) {
+		t.Fatal("an empty pins list allowed signed mail without a pinned contact")
 	}
 }
 
@@ -91,9 +91,8 @@ func TestHostedMailboxIgnoresAnotherMailboxsPinFile(t *testing.T) {
 	alice := newPinRig(t)
 	bob := newPinRig(t)
 	writePins(t, alice.mailbox.Dir(), `{"pins":["`+alice.hexOther+`"]}`)
-	if !bob.decodes(t, hostRegisters) {
-		t.Fatal("a second mailbox decoded nothing because a DIFFERENT mailbox's pins.json armed it: " +
-			"the allowlist leaked across tenants")
+	if bob.decodes(t, hostRegisters) {
+		t.Fatal("a second mailbox accepted signed mail without its own pinned contact")
 	}
 }
 
