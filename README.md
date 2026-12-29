@@ -33,10 +33,10 @@ manual workflow-dispatch runs skip it. Check the selected release for
 
 ## Releases
 
-**Receive security update (2026-12-28):** Spore now refuses unpinned senders
-by default. `msg recv` needs `-key` and an out-of-band `-pin`; E2 receive
-requires a verified pinned contact in `-maildb`. Native unsigned DERO whispers
-and unpinned E2 first contact each require explicit compatibility flags:
+**P0-6 sender authentication is complete (2026-12-28).** Spore refuses
+unpinned senders by default. `msg recv` needs `-key` and an out-of-band
+`-pin`; E2 receive requires a verified pinned contact in `-maildb`. Native
+unsigned DERO whispers and unpinned E2 first contact each require explicit compatibility flags:
 `-allow-unauthenticated-dero` and `-allow-unpinned-e2`. Details:
 [`docs/SENDER_AUTH.md`](docs/SENDER_AUTH.md) and
 [`docs/RELEASES.md`](docs/RELEASES.md).
