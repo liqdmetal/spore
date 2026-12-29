@@ -3,6 +3,18 @@
 Release notes per tag, newest first. Binaries are stamped with
 `git describe --tags --always` at build time (`spore version` prints it).
 
+## Post-v0.16.0 security hardening (2026-12-28)
+
+Receive paths now fail closed on first contact. `msg recv` requires its local
+`-key` and at least one out-of-band `-pin`; mailbox receive rejects signed
+mail until a sender pin is configured; `msg recv-e2` and `fabric subscribe`
+require a verified pinned contact bundle in `-maildb` before accepting that
+peer's handshake or messages. On DERO, native unsigned whispers are refused by
+default; `-allow-unauthenticated-dero` is the explicit compatibility opt-in.
+Unpinned E2 first contact can be enabled only with `-allow-unpinned-e2`.
+Signed DERO envelopes still require a pinned signer, including when native
+unsigned whispers are opted in. No wire-format change.
+
 ## v0.16.0 — the swarm release (2026-12-27)
 
 78 commits, 180 files, +21,001/−239 vs `v0.15.0`. Two new capabilities — a ticket that carries a file over any body store, and signed public bulletin snapshots as a library — plus a run of mailbox, retention and machine-surface fixes, the DERO sender-privacy correction, and the roadmap claims turned into derived tests. No wire-format break.

@@ -33,6 +33,14 @@ manual workflow-dispatch runs skip it. Check the selected release for
 
 ## Releases
 
+**Receive security update (2026-12-28):** Spore now refuses unpinned senders
+by default. `msg recv` needs `-key` and an out-of-band `-pin`; E2 receive
+requires a verified pinned contact in `-maildb`. Native unsigned DERO whispers
+and unpinned E2 first contact each require explicit compatibility flags:
+`-allow-unauthenticated-dero` and `-allow-unpinned-e2`. Details:
+[`docs/SENDER_AUTH.md`](docs/SENDER_AUTH.md) and
+[`docs/RELEASES.md`](docs/RELEASES.md).
+
 | Version | Date | Highlights |
 |---|---|---|
 | **[v0.16.0](https://github.com/liqdmetal/spore/releases/tag/v0.16.0)** | 2026-12-27 | **The swarm release**: one file of any size, split into encrypted content-addressed pieces in any body store and fetched back with every byte verified — `spore share` writes a 65-byte ticket to a 0600 file, `spore fetch` draws pieces from several `spore serve` holders (a holder serving wrong bytes is dropped) or finds them through signed mycelium holder records with no tracker; paying holders is not built. Also `internal/bulletin` (signed, expiring public snapshots on Nostr — library only, no CLI yet); the machine-readable mailbox surface now states what it knows (signer attribution possible, pinning armed, signer-less mail, retention fate, lifetime refusal count); retention gaps closed (plaintext drafts, `-out-dir` writes, the money ledger, channel boxes); the DERO sender-privacy correction after the May 2024 disclosure; roadmap figures turned into derived tests; and the rolling fuzz corpus haul merged. No wire-format break. Full history: docs/RELEASES.md |
