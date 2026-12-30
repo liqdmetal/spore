@@ -233,6 +233,34 @@ func (c *Client) PostPayloadAmountWithRing(ctx context.Context, recipientAddr st
 	return result.TXID, nil
 }
 
+// Transfer sends a plain payment (no payload) to recipientAddr and returns the
+// txid. ringsize 0 uses the wallet's configured default. It is the browser
+// wallet route's primitive: unlike PostPayload it refuses a zero amount instead
+// of bumping it to 1 atomic (postage), because the user typed the number.
+func (c *Client) Transfer(ctx context.Context, recipientAddr string, amount, ringsize uint64) (string, error) {
+	if _, err := ValidateAddress(recipientAddr); err != nil {
+		return "", err
+	}
+	if amount == 0 {
+		return "", errors.New("dero: transfer amount must be greater than zero")
+	}
+	if ringsize != 0 && (ringsize < 2 || ringsize > 128 || ringsize&(ringsize-1) != 0) {
+		return "", fmt.Errorf("dero: ringsize must be 0 or a power of two in [2,128], got %d", ringsize)
+	}
+	params := TransferParams{
+		Transfers: []Transfer{{Destination: recipientAddr, Amount: amount}},
+		Ringsize:  ringsize,
+	}
+	var result TransferResult
+	if err := c.call(ctx, "transfer", params, &result); err != nil {
+		return "", err
+	}
+	if result.TXID == "" {
+		return "", errors.New("dero: transfer returned empty txid")
+	}
+	return result.TXID, nil
+}
+
 // GetTransfersParams mirrors the subset of Get_Transfers_Params we use.
 //
 // In/Out/Coinbase are the wallet's own filters and they INTERACT: from

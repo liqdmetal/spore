@@ -590,7 +590,7 @@ func webchat(args []string) {
 	// therefore off unless explicitly enabled, and a non-loopback bind with
 	// the proxy on requires a token.
 	allowSpend := fs.Bool("allow-browser-spend", false, "enable the /whisper/send + /whisper/recv browser proxy (UNSAFE: wallet spend + inbox read; requires -token on non-loopback binds)")
-	webToken := fs.String("token", "", "shared secret; require `Authorization: Bearer <token>` on every data route (/line, /lines, /online, /presence, /e2/*, /whisper/*). Required for any non-loopback bind; the static chat page stays readable so the browser can ask for the token")
+	webToken := fs.String("token", "", "shared secret; require `Authorization: Bearer <token>` on every data route (/line, /lines, /online, /presence, /e2/*, /wallet/*, /whisper/*). Required for any non-loopback bind; the static chat page stays readable so the browser can ask for the token")
 	dir := fs.String("dir", "", "persist rooms to this dir (survives restart); empty = in-memory")
 	// E2 browser messaging: the server holds the account's ratchet state so
 	// the browser can send and receive forward-private messages without
@@ -696,6 +696,7 @@ func webchat(args []string) {
 				"e2":       e2 != nil,
 				"can_send": e2 != nil && *wrc != "" && *allowSpend,
 				"can_recv": e2 != nil && *wrc != "" && *allowSpend,
+				"wallet":   *wrc != "" && *allowSpend,
 				"chain":    "",
 			}
 			if e2 != nil {
@@ -706,7 +707,17 @@ func webchat(args []string) {
 		}
 		// Wallet-proxied routes: the browser posts/reads without holding keys.
 		if *wrc != "" && *allowSpend {
-			if r.URL.Path == "/e2/send" && r.Method == "POST" {
+			// Browser wallet strip: read-only balance/address probe and a
+			// plain DERO payment from the local wallet RPC.
+			if r.URL.Path == "/wallet/status" && r.Method == http.MethodGet {
+				webWalletStatus(w, r, *wrc, *wlogin, true)
+				return
+			}
+			if r.URL.Path == "/wallet/send" && r.Method == http.MethodPost {
+				webWalletSend(w, r, *wrc, *wlogin)
+				return
+			}
+			if r.URL.Path == "/e2/send" && r.Method == http.MethodPost {
 				if e2 == nil {
 					writeJSON(w, map[string]string{"error": "E2 disabled — start `spore web` with -e2-dir"})
 					return
