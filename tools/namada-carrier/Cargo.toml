@@ -1,0 +1,11 @@
+[package]
+name = "spore-namada-carrier"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+masp_primitives = "=3.2.0"
+
+[dev-dependencies]
+group = "0.13"

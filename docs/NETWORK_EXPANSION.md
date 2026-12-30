@@ -17,8 +17,8 @@
 > | A3 | Solana second-party confirmation receipt | `[ ]` blocked: a second person's wallet on their own machine |
 > | B1 | Zcash shielded memo carrier — feasibility | `[x]` findings below: feasible as a **Zallet wallet-RPC carrier** (like DERO's wallet RPC), not as a pure-Go light client (building the shielded tx needs librustzcash; a light mode would be a Rust sidecar) |
 > | B1a | Zcash E2 carrier | `[x]` Verified Ironwood delivery and body expiry on testnet, blocked-contact handling in local E2 tests and wallet privacy policy with unsigned controls. Testnet only. |
-> | B2 | Namada shielded memo carrier | `[~]` MASP memo round trip verified offline. Rust transaction builder and live receive remain open. |
-> | B3 | Zano wallet comment carrier | `[~]` Comment codec and v3 wallet history fixtures pass. Live wallet checks remain open. |
+> | B2 | Namada shielded memo carrier | `[~]` Offline MASP outputs and note encryption tested. Funded testnet transaction and live receive remain open. |
+> | B3 | Zano wallet comment carrier | `[~]` Authenticated read-only history client tested against a stub. Live wallet checks remain open. |
 > | B4 | Penumbra / Aleo / Aztec | `[ ]` watch-only: needs the sidecar architecture decision first |
 > | C1 | EVM chains beyond Base (same contract, one deploy per chain id) | `[ ]` after A1 |
 > | D1 | `derohe-rs` `wasm-light-client` address/key check in the extension | `[ ]` optional |
@@ -125,7 +125,9 @@ The [standard transaction memo](https://github.com/namada-net/namada/blob/eaeaeb
 
 Offline check on 2026-12-30. The shared Go note encoder produced 81-byte V1 and 113-byte V2 frames. The unmodified [masp_primitives 3.2.0 memo module](https://docs.rs/crate/masp_primitives/3.2.0/source/src/memo.rs) parsed both as arbitrary data. Go recovered both original pointers from the padded 512-byte fields. This exercised serialization only.
 
-Next, build a Rust test transaction with exactly one memo-bearing recipient output, leaving change and public memo fields empty. Verify the receiver can extract the full memo from its decrypted notes, deduplicate split outputs and reject unpinned senders. Inspect the public transaction for pointer disclosure and document the fee payer before enabling a carrier.
+The offline Rust library in `tools/namada-carrier` starts a MASP testnet builder for one recipient and optional shielded change. Only the recipient gets the pointer. A separate encryption fixture round-trips both versions with the recipient viewing key and rejects a different key. Run `cargo test --locked --manifest-path tools/namada-carrier/Cargo.toml`. The fixture contains no valid proof and cannot be broadcast.
+
+Next, integrate asset resolution, spends and proofs with a Namada test wallet. Deduplicate split outputs and reject unpinned senders. Inspect the public transaction for pointer disclosure and document the fee payer before enabling a carrier.
 
 ### B3. Zano wallet comments
 
@@ -133,7 +135,9 @@ The [wallet transfer handler](https://github.com/hyle-team/zano/blob/63dc5b2915f
 
 The offline decoder consumes one `get_recent_txs_and_info3` result. The proposed comment is `spore:e2:` plus unpadded base64url of the canonical pointer (108 or 151 ASCII bytes). It requires a mined, non-service, non-mining transfer with one positive incoming subtransfer. It ignores wallet-provided remote addresses for authentication. No send RPC or CLI switch is enabled.
 
-Next, check both lengths against a test wallet, compare raw transaction data with decrypted history and verify pagination, sender disclosure settings, fees and pinned receive before a live send. Body expiry on either network cannot remove a historical encrypted note or comment.
+The read-only Go client requires a literal loopback address and a JWT secret. It signs each request using the [wallet authentication format](https://docs.zano.org/docs/build/exchange-guidelines/jwt-guide/), refuses redirects and scans up to 10,000 history entries in pages of 50. A stub verifies the signature and body hash, fresh salts, pagination past irrelevant transfers and refusal of incomplete history. Run `go test -race ./internal/zano`.
+
+Next, check authentication and both comment lengths against a test wallet, compare raw transaction data with decrypted history and verify pagination, sender disclosure settings, fees and pinned receive before enabling a send command. Body expiry on either network cannot remove a historical encrypted note or comment.
 
 ## 4. Phase C — cheap seams on chains we already carry
 
