@@ -304,7 +304,7 @@ Be clear-eyed about what spore does *not* hide:
 | `spore whisper keygen [-key KFILE]` | Create a persistent long-term pub/priv key (writes priv to `KFILE` at 0600). |
 | `spore keygen` | Print a fresh medium-term key (pub + priv hex) for the Model A mailbox mode. |
 | `spore daemon -listen :PORT -dir DIR -priv HEX -rpc URL [-rpc-login u:p]` | Run a recipient mailbox: durable HTTP inbox + chain scanner that decrypts and burns bodies (Model A). |
-| `spore send -to ADDR -peer-pub HEX -peer-inbox URL -msg TEXT [-ttl 1h] [-rpc URL]` | Model A: encrypt to the recipient's medium-term key, push the body to their inbox, post an anchor. |
+| `spore send -to ADDR -peer-pub HEX -peer-inbox URL -msg TEXT [-ttl 1h] [-rpc URL]` | **LEGACY compatibility sender — NOT forward-private E2** (no X3DH/Double Ratchet, no sender pins, plaintext on argv). Model A: encrypt to the recipient's medium-term key, push the body to their inbox, post an anchor. New messages: `spore msg send-e2`. |
 | `spore channel -listen :PORT [-linettl 168h] [-presencettl 1m]` | Run an IRC-style channel box (public/private rooms, presence, TTL lines). |
 | `spore chat -box URL -channel NAME -nick X [-key HEX] [-interval 3s] [-say TEXT] [-online]` | Join a channel box room: tail it, post a line, list who's online, or decrypt a private room. |
 | `spore web -listen :PORT [-cert C -key K] [-wallet-rpc URL]` | Run a channel box **and** serve the in-browser chat UI on the same origin; optional HTTPS. |

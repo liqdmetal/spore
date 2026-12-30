@@ -177,7 +177,7 @@ func usage() {
   spore provision -users DIR -name USER -tokens FILE -batch PUBLIC_BATCH.json [-notify-file FILE] [-email ADDRESS] [-sms E164] [-mailbox-url HTTPS_URL]
              (operator: provision blind mailbox, token, notification route, and public prekeys)
   spore daemon -listen :PORT -dir DIR -priv HEX -rpc URL [-rpc-login u:p]
-  spore send -to ADDR -peer-pub HEX -peer-inbox URL -msg TEXT [-rpc URL] [-rpc-login u:p] [-ttl 1h]
+  spore send -to ADDR -peer-pub HEX -peer-inbox URL -msg TEXT [-rpc URL] [-rpc-login u:p] [-ttl 1h]   (LEGACY compatibility sender — NOT forward-private E2; use msg send-e2)
   spore channel -listen :PORT [-linettl 7d] [-presencettl 1m] [-dir D]   (run an IRC box; rooms rot after linettl)
   spore chat -box URL -channel NAME -nick X [-key HEX] [-interval 3s]
              [-say "text"] [-online]
@@ -438,6 +438,11 @@ func daemon(args []string) {
 	}
 }
 
+// legacyTopSendBanner labels the top-level `spore send` mailbox-session path.
+// It predates the 0xE2 X3DH + Double Ratchet path: no sender pins and -msg puts
+// plaintext on argv. Kept only so old senders still work; never the default.
+const legacyTopSendBanner = "LEGACY: `spore send` is not the forward-private E2 path (no X3DH/Double Ratchet, no sender pins, and -msg puts plaintext on argv). New messages: `spore msg send-e2`."
+
 // send encrypts a message, pushes the ciphertext to the recipient's mailbox
 // (peer-inbox), then posts the anchor on-chain. The body never touches a
 // shared store or the chain.
@@ -451,6 +456,7 @@ func send(args []string) {
 	ringsize := fs.Uint64("ringsize", dero.DefaultSporeRingSize, "DERO Spore ring size: 8 or 16 (default 16)")
 	addRPCFlags(fs)
 	_ = fs.Parse(args)
+	fmt.Fprintln(os.Stderr, legacyTopSendBanner)
 	if err := dero.ValidateSporeRingSize(*ringsize); err != nil {
 		check(err)
 	}
