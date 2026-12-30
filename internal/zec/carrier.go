@@ -1,7 +1,6 @@
 package zec
 
 import (
-	"bytes"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -12,10 +11,6 @@ import (
 	"github.com/liqdmetal/spore/internal/chain"
 	"github.com/liqdmetal/spore/internal/ratchetwire"
 )
-
-// ZIP 302 arbitrary data. The length byte preserves binary pointer suffixes
-// (including zero bytes in the little-endian deadline or the locator).
-const prefix = "\xffSPORE"
 
 type Carrier struct {
 	wallet        *Client
@@ -48,11 +43,11 @@ func (c *Carrier) PostPayload(ctx context.Context, to string, p chain.Payload, h
 	if !shielded(to) || hint != 1 {
 		return chain.PostResult{}, errors.New("zec: only shielded testnet E2 postage supported")
 	}
-	if _, err := ratchetwire.ParsePointerPayload(p); err != nil {
+	memo, err := ratchetwire.EncodeNoteMemo(p)
+	if err != nil {
 		return chain.PostResult{}, err
 	}
-	memo := append([]byte(prefix), byte(len(p)))
-	op, err := c.wallet.SendMemo(ctx, c.from, to, "0.00000001", append(memo, p...))
+	op, err := c.wallet.SendMemo(ctx, c.from, to, "0.00000001", memo)
 	if err != nil {
 		return chain.PostResult{}, err
 	}
@@ -68,18 +63,10 @@ func pointerMemo(s string) chain.Payload {
 		return nil
 	}
 	raw, err := hex.DecodeString(s)
-	if err != nil || !bytes.HasPrefix(raw, []byte(prefix)) {
+	if err != nil {
 		return nil
 	}
-	start := len(prefix) + 1
-	end := start + int(raw[start-1])
-	if len(bytes.Trim(raw[end:], "\x00")) != 0 {
-		return nil
-	}
-	p := raw[start:end]
-	if _, err := ratchetwire.ParsePointerPayload(p); err != nil {
-		return nil
-	}
+	p, _ := ratchetwire.DecodeNoteMemo(raw)
 	return p
 }
 

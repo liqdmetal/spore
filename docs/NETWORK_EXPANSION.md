@@ -17,8 +17,8 @@
 > | A3 | Solana second-party confirmation receipt | `[ ]` blocked: a second person's wallet on their own machine |
 > | B1 | Zcash shielded memo carrier — feasibility | `[x]` findings below: feasible as a **Zallet wallet-RPC carrier** (like DERO's wallet RPC), not as a pure-Go light client (building the shielded tx needs librustzcash; a light mode would be a Rust sidecar) |
 > | B1a | Zcash E2 carrier | `[x]` Verified Ironwood delivery and body expiry on testnet, blocked-contact handling in local E2 tests and wallet privacy policy with unsigned controls. Testnet only. |
-> | B2 | Namada shielded memo carrier | `[ ]` |
-> | B3 | Zano encrypted attachment carrier | `[ ]` |
+> | B2 | Namada shielded memo carrier | `[~]` MASP memo round trip verified offline. Rust transaction builder and live receive remain open. |
+> | B3 | Zano wallet comment carrier | `[~]` Comment codec and v3 wallet history fixtures pass. Live wallet checks remain open. |
 > | B4 | Penumbra / Aleo / Aztec | `[ ]` watch-only: needs the sidecar architecture decision first |
 > | C1 | EVM chains beyond Base (same contract, one deploy per chain id) | `[ ]` after A1 |
 > | D1 | `derohe-rs` `wasm-light-client` address/key check in the extension | `[ ]` optional |
@@ -74,11 +74,11 @@ spore, hides who paid whom.
 | Candidate | Room | What hides the pointer | Cost | Shape | Notes |
 |---|---|---|---|---|---|
 | **Zcash** (shielded memo) | 512 bytes | Orchard/Sapling shielded pool | **M** | Pure-Go possible (lightwalletd gRPC or a Go ZIP-302 lib; no CGO) | `zcashd`/lightwalletd JSON-RPC is gRPC (HTTP/2). A pure-Go client is feasible but adds a dependency tree. Most mature shielded memo in the set. |
-| **Namada** | 512-byte `memo` field on a shielded transfer | MASP shielded transfers | **M** | Tendermint/CometBFT JSON-RPC + a transparent/shielded tx builder — Namada tx building is not JSON-only; needs a Rust SDK or a shielded sidecar | Highest payoff per byte if built; the memo rides the transfer. |
+| **Namada** | 512-byte `memo` field on a shielded transfer | MASP shielded transfers | **M** | Tendermint/CometBFT JSON-RPC + a transparent/shielded tx builder — Namada tx building is not JSON-only; needs a Rust SDK or a shielded sidecar | Requires a custom shielded output. The regular memo is public. |
 | **Penumbra** | encrypted memo on a shielded note | Shielded notes (authority + nullifiers) | **L** | Needs the Penumbra view-service (Rust) as a sidecar; Go cannot do the proofs | Good privacy; heavy operational footprint. |
 | **Aleo** | encrypted record payload | Encrypted records (snarkVM) | **L** | snarkVM is Rust; records are decrypted client-side | Record-oriented, not a memo; a very different integration. |
 | **Aztec** | private logs / private events | Private state in the Aztec network | **L+** | Noir + PXE (TypeScript) sidecar; testnet-era | The strongest "private logs" story, the furthest from a static Go binary. Watch, do not build yet. |
-| **Zano** | encrypted attachment | CryptoNote-style encrypted attachments | **M** | Small C++ wallet RPC; an HTTP daemon like DERO's wallet RPC | Easiest to reuse the DERO wallet-RPC pattern; small ecosystem. |
+| **Zano** | wallet comment | Encrypted transaction extra | **M** | Small C++ wallet RPC; an HTTP daemon like DERO's wallet RPC | Easiest to reuse the DERO wallet-RPC pattern; small ecosystem. |
 
 Recommended order inside Phase B: **Zcash → Namada → Zano**, then re-evaluate
 Penumbra/Aztec/Aleo once the sidecar architecture question is settled.
@@ -118,6 +118,22 @@ Verdict: **go** for a Zallet wallet-RPC carrier (`internal/zec`: `z_sendmany`
 with the pointer as memo hex, opid polling, memo scan from history), designed
 exactly like the DERO wallet RPC carrier; **no-go** for a self-contained
 light-client carrier without a sidecar decision. B1a covers testnet only. Mainnet remains disabled.
+
+### B2. Namada shielded notes
+
+The [standard transaction memo](https://github.com/namada-net/namada/blob/eaeaeb77e52cebe8501bd462270159720970c825/crates/tx/src/types.rs#L820-L829) goes into an extra data section. Never use it for private pointers. The [shielded wallet builder](https://github.com/namada-net/namada/blob/eaeaeb77e52cebe8501bd462270159720970c825/crates/shielded_token/src/masp/shielded_wallet.rs#L2218-L2234) passes an empty memo to recipient outputs. A shielded transfer alone does not solve delivery.
+
+Offline check on 2026-12-30. The shared Go note encoder produced 81-byte V1 and 113-byte V2 frames. The unmodified [masp_primitives 3.2.0 memo module](https://docs.rs/crate/masp_primitives/3.2.0/source/src/memo.rs) parsed both as arbitrary data. Go recovered both original pointers from the padded 512-byte fields. This exercised serialization only.
+
+Next, build a Rust test transaction with exactly one memo-bearing recipient output, leaving change and public memo fields empty. Verify the receiver can extract the full memo from its decrypted notes, deduplicate split outputs and reject unpinned senders. Inspect the public transaction for pointer disclosure and document the fee payer before enabling a carrier.
+
+### B3. Zano wallet comments
+
+The [wallet transfer handler](https://github.com/hyle-team/zano/blob/63dc5b2915f8783911735ce0be66d70d91068a7d/src/wallet/wallet_rpc_server.cpp#L749-L754) adds a comment to transaction extra. The [payload visitor](https://github.com/hyle-team/zano/blob/63dc5b2915f8783911735ce0be66d70d91068a7d/src/currency_core/currency_format_utils.cpp#L1950-L1955) encrypts that field. Use a single recipient and no payment ID. The [wallet RPC map](https://github.com/hyle-team/zano/blob/63dc5b2915f8783911735ce0be66d70d91068a7d/src/wallet/wallet_rpc_server.h#L133-L135) flags older history methods as legacy or incompatible with some post-HF6 transactions.
+
+The offline decoder consumes one `get_recent_txs_and_info3` result. The proposed comment is `spore:e2:` plus unpadded base64url of the canonical pointer (108 or 151 ASCII bytes). It requires a mined, non-service, non-mining transfer with one positive incoming subtransfer. It ignores wallet-provided remote addresses for authentication. No send RPC or CLI switch is enabled.
+
+Next, check both lengths against a test wallet, compare raw transaction data with decrypted history and verify pagination, sender disclosure settings, fees and pinned receive before a live send. Body expiry on either network cannot remove a historical encrypted note or comment.
 
 ## 4. Phase C — cheap seams on chains we already carry
 
@@ -167,6 +183,6 @@ These do not add privacy; they add reach. Only worth it when someone asks.
 | 4 | Zcash shielded memo | M | First private-pointer carrier |
 | 5 | A3 Solana second-party receipt | S | Removes the last caveat |
 | 6 | Namada memo | M | Second private-pointer carrier |
-| 7 | Zano attachments | M | Reuses DERO wallet-RPC pattern |
+| 7 | Zano wallet comments | M | Reuses DERO wallet-RPC pattern |
 | 8 | Penumbra / Aleo / Aztec | L+ | Watch; needs sidecar decision |
 | 9 | Cosmos/TON/Tron polish | S | Reach only, no privacy |
