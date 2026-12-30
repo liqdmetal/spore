@@ -29,7 +29,7 @@ The script downloads from the
 each binary's checksum against the release's `.sha256` files, and only moves
 binaries into place after verification (a failed download never clobbers an
 existing install). Pin a version with `SPORE_RELEASE=vX.Y.Z` — e.g.
-`SPORE_RELEASE=v0.17.0`, the current release (2026-12-30) — the fail-closed release (receive paths refuse unknown senders by default, with explicit compatibility flags; the Solana mailbox is live on mainnet again with a recorded delivery → decryption → burn receipt; chain-by-chain privacy guide) — built end to end by the GitHub Actions pipeline (see docs/RELEASES.md). (v0.7.0 was the first
+`SPORE_RELEASE=v0.18.0`, the current release (2026-12-30) — the browser release (the MV3 side-panel extension over a local `spore web` daemon; DERO `/wallet/status` + `/wallet/send` routes and a wallet strip; an EIP-1193 / EIP-6963 EVM wallet bridge for Phantom / MetaMask / Rabby; `spore send` labelled LEGACY; `/e2/send` capped at 1 MiB) — built end to end by the GitHub Actions pipeline (see docs/RELEASES.md). (v0.7.0 was the first
 release shipping the full stack: `spore` for all six platforms and the Rust
 `spore-peer` transport for five of them. Current releases ship `spore` only —
 the E2 direct-body server `cmd/spore-peer` is in-repo Go, built from source.)
@@ -63,7 +63,7 @@ slsa-verifier verify-artifact spore-linux-amd64 \
   --source-uri github.com/liqdmetal/spore --source-tag vTAG
 ```
 
-For the current release, `vTAG` is `v0.17.0`.
+For the current release, `vTAG` is `v0.18.0`.
 
 From a checkout, `bash scripts/release-provenance-verify.sh` runs exactly that against
 the release `docs/RELEASES.md` calls current — `--tag vTAG` pins one, `--all` covers all
@@ -71,10 +71,10 @@ six assets, `--artifacts DIR` verifies a directory you already downloaded. Witho
 `slsa-verifier` it prints why it skipped instead of reporting a check it could not run.
 
 Rebuild and compare instead of trusting: from a checkout,
-`bash scripts/release-reproduce.sh --tag v0.17.0 --artifacts DIR` rebuilds all six
+`bash scripts/release-reproduce.sh --tag v0.18.0 --artifacts DIR` rebuilds all six
 binaries from the tag into a scratch worktree with the Go version go.mod pins (via
 GOTOOLCHAIN) and the workflow's own flags (-trimpath, -ldflags "-s -w -X
-main.version=v0.17.0", CGO_ENABLED=0), then compares each digest with the assets in
+main.version=v0.18.0", CGO_ENABLED=0), then compares each digest with the assets in
 the directory you downloaded. (Measured 2026-12-27 for v0.16.0: six of six published binaries matched
 byte for byte from a Windows amd64 host, so that release is reproducible as well as attested.) Drop `--artifacts` to print the rebuilt digests
 instead; exit 1 names any binary that differs, exit 2 says why it could not check.
@@ -118,7 +118,7 @@ spore demo                           # no chain, no wallet, no network — prove
 Pin a release you have already verified (the variable must reach `sh`, not `curl`):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/liqdmetal/spore/main/scripts/install.sh | SPORE_RELEASE=v0.17.0 sh
+curl -fsSL https://raw.githubusercontent.com/liqdmetal/spore/main/scripts/install.sh | SPORE_RELEASE=v0.18.0 sh
 ```
 
 ### Where state lives (`SPORE_HOME`)

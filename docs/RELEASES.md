@@ -3,6 +3,67 @@
 Release notes per tag, newest first. Binaries are stamped with
 `git describe --tags --always` at build time (`spore version` prints it).
 
+## v0.18.0 — the browser release (2026-12-30)
+
+Thirteen commits, 45 files, +4,799/−40 vs `v0.17.0`. The extension
+side panel ships, the daemon grows a DERO wallet surface, and the EVM wallet
+bridge lands for Phantom / MetaMask / Rabby. No wire-format change.
+
+### Browser side panel (MV3) — `extension/`
+
+A toolbar side panel over the user's own local `spore web` daemon: 4-second
+active / 60-second idle polling, contacts with recipient resolution, typed
+receipt cards (raw JSON hidden), txid replay dedupe, bearer-token settings
+with an auth banner on 401, and a `GET /e2/status` readiness probe that is
+read-only (never drains `/e2/recv`). The service worker is the sole
+`/e2/recv` consumer; `chrome.alarms` backs up the unread badge. The extension
+holds no spore identity key, ratchet state or wallet key. Tests: 18 unit
+tests, 22 mock E2E checks in headless Chromium (`Extensions.loadUnpacked` —
+branded Chrome 159 ignores `--load-extension`), 11 real-daemon checks against
+a real `spore web` binary with a stub DERO wallet RPC.
+
+### DERO wallet routes and strip
+
+`spore web` with `-wallet-rpc` + `-allow-browser-spend` now serves read-only
+`GET /wallet/status` (address, balance, unlocked, height) and a plain
+payload-less `POST /wallet/send` (ringsize 0 = wallet default, zero amounts
+refused, whole-unit DERO parsed to atomic with 5 decimals, 4 KiB body cap →
+413), both behind the existing bearer token. `/e2/status` reports whether they
+are mounted, and `internal/dero` gains `Client.Transfer`. The extension shows
+the balance and address in a wallet strip and a send form that confirms the
+txid and refreshes the balance.
+
+### EVM wallet bridge (EIP-1193 / EIP-6963)
+
+Content scripts on loopback tabs discover page-provided wallets (EIP-6963
+announcements with a `window.ethereum` fallback) and relay `provider.request`
+through the service worker. The options page connects (shows address + chain;
+`Base` for `0x2105`) and the worker can submit `eth_sendTransaction`. The
+wallet signs in its own process and returns only an address or tx hash —
+spore identity keys never come from the wallet. The daemon side of EVM send
+(an unsigned `deliver()` tx) and a Base mailbox deployment are the next unit
+(`docs/NETWORK_EXPANSION.md` Phase A).
+
+### Hardening and honesty (P1-4, P2-1..P2-4)
+
+`spore send` (Model A, plaintext on argv, no X3DH) is labelled LEGACY on every
+run and in the help and user guide. `POST /e2/send` caps its request body at
+1 MiB (413 over cap). `FuzzHTTPServerHandler` fuzzes the body-store HTTP
+handler (over-cap PUT is 413, never 200; 200 bodies always hash to their CID).
+`docs/SECURITY_STATUS.md` states the single-reviewer/unaudited status and the
+hosted-path limits, and the P0 status lines were reconciled with the tree. The
+two-machine Solana mainnet receipt (Linux sender → Windows recipient, v0.17.0
+binaries) is recorded in `docs/LIVE_CHAIN_WALKTHROUGH.md`.
+
+### Network plan
+
+`docs/NETWORK_EXPANSION.md` (new; `ROADMAP-PRODUCTION.md` §11) ranks the next
+carriers: Phase A is already-wired work (Base mailbox, `spore web` EVM mode,
+panel EVM UI, second-party Solana receipt); Phase B is private-pointer chains
+(Zcash shielded memo, Namada, Zano first; Penumbra, Aleo, Aztec watch-only
+pending a sidecar decision); Phase C is reach-only; Phase D covers wallets and
+notes that no DERO light wallet exists upstream.
+
 ## v0.17.0 — the fail-closed release (2026-12-30)
 
 11 commits, 54 files, +1,086/−576 vs `v0.16.0`. Receive paths now fail closed on first contact, and the Solana mailbox is live on mainnet again after its November closure.
