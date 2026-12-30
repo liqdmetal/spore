@@ -1,7 +1,26 @@
 # Network expansion — which chains come next, and why in that order
 
-This is the working plan for adding carriers and wallet surfaces beyond the ten
-that exist today. It answers three questions for each candidate:
+> **Mission board** — this document is the standing mission; each session
+> chips at the first unchecked item below. Status labels: `[x]` shipped and
+> verified, `[~]` partially shipped, `[ ]` open, `(blocked: …)` needs a person
+> or a key.
+>
+> | ID | Item | Status |
+> |---|---|---|
+> | A1 | Base mainnet `MyceliumMailbox` deploy | `[ ]` blocked: funded deployer key + Base RPC, then `scripts/preflight-base.sh` → deploy → `KnownMailboxDeployments["8453"]` |
+> | A2a | `spore web` EVM mode: `/e2/send` returns unsigned `deliver()` tx, `/e2/recv` scans Inbox logs | `[x]` `-e2-chain evm -evm-rpc -evm-mailbox -evm-address`; verified against a stub JSON-RPC node (chain id 0x2105, ABI calldata decoded back to a JSON pointer, cursor advances past the scanned block, status reports `chain:"evm"`); NOT yet run against Base mainnet |
+> | A2b | Real Base RPC + deployed mailbox round trip | `[ ]` needs A1 |
+> | A3 | Solana second-party confirmation receipt | `[ ]` blocked: a second person's wallet on their own machine |
+> | A4 | Extension panel EVM send/receive UI | `[ ]` **next**: daemon already answers `{unsigned:{chain_id,to,data,value},session}`; panel must route it through the existing EIP-1193 bridge (`eth_sendTransaction`), refuse a wallet on the wrong chain id, show the txid, and render EVM replies |
+> | B1 | Zcash shielded memo carrier | `[ ]` |
+> | B2 | Namada shielded memo carrier | `[ ]` |
+> | B3 | Zano encrypted attachment carrier | `[ ]` |
+> | B4 | Penumbra / Aleo / Aztec | `[ ]` watch-only: needs the sidecar architecture decision first |
+> | C1 | EVM chains beyond Base (same contract, one deploy per chain id) | `[ ]` after A1 |
+> | D1 | `derohe-rs` `wasm-light-client` address/key check in the extension | `[ ]` optional |
+> | D2 | Multi-device E2 over the EVM backend | `[ ]` after A2b |
+
+Each candidate answers three questions:
 
 1. **Does a Spore E2 pointer fit?** The pointer is 74 bytes
    (`docs/WIRE_SPEC.md`: the `PointerPayload` verbatim). A chain needs ~74

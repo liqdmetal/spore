@@ -197,3 +197,10 @@ The carrier plan for everything beyond the ten live carriers lives in
 Every candidate keeps the 74-byte pointer rule, keeps the static pure-Go
 binary where it can, states what the chain reveals in `docs/CHAIN_PRIVACY.md`,
 and needs one real mainnet receipt before it is called live.
+
+**Status (mission board in `docs/NETWORK_EXPANSION.md`):** A2a shipped —
+`spore web -e2-chain evm` answers `/e2/send` with an unsigned
+`MyceliumMailbox.deliver()` transaction and scans Inbox logs in `/e2/recv`
+(verified against a stub JSON-RPC node; real Base run gated on A1). Next
+checks: A4 (extension EVM wallet flow), then A1 when a funded deployer key is
+available.
