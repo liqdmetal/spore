@@ -116,7 +116,7 @@ func (c *Carrier) ListIncoming(ctx context.Context, minHeight uint64) ([]chain.I
 				continue
 			}
 			for _, out := range tx.Outputs {
-				if out.To != c.account || out.Change || (out.Pool != "sapling" && out.Pool != "orchard") {
+				if out.To != c.account || out.Change || (out.Pool != "sapling" && out.Pool != "orchard" && out.Pool != "ironwood") {
 					continue
 				}
 				if p := pointerMemo(out.Memo); p != nil {

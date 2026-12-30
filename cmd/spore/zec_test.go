@@ -48,11 +48,11 @@ func TestZecE2Carrier(t *testing.T) {
 			}
 			m := <-memo
 			m += strings.Repeat("0", 1024-len(m))
-			output := func(to string, change bool, s string) any {
-				return map[string]any{"pool": "orchard", "to_account": to, "is_change": change, "memo": s}
+			output := func(pool, to string, change bool, s string) any {
+				return map[string]any{"pool": pool, "to_account": to, "is_change": change, "memo": s}
 			}
 			tx := func(height int) any {
-				return map[string]any{"txid": "sent", "account_uuid": "mine", "mined_height": height, "outputs": []any{output("other", false, m), output("mine", true, m), output("mine", false, "hello"), output("mine", false, m[:1022]+"01"), output("mine", false, m)}}
+				return map[string]any{"txid": "sent", "account_uuid": "mine", "mined_height": height, "outputs": []any{output("ironwood", "other", false, m), output("ironwood", "mine", true, m), output("ironwood", "mine", false, "hello"), output("ironwood", "mine", false, m[:1022]+"01"), output("transparent", "mine", false, m), output("orchard", "mine", false, m), output("ironwood", "mine", false, m)}}
 			}
 			result = []any{tx(0), tx(19), tx(20)}
 		default:
@@ -92,7 +92,7 @@ func TestZecE2Carrier(t *testing.T) {
 			t.Fatalf("send %v %v", post, err)
 		}
 		got, err := c.Chain.ListIncoming(ctx, 20)
-		if err != nil || len(got) != 1 || got[0].Sender != "" || got[0].ScanHeight != 20 || !bytes.Equal(got[0].Payload, raw) {
+		if err != nil || len(got) != 2 || !bytes.Equal(got[1].Payload, raw) || got[0].Sender != "" || got[0].ScanHeight != 20 || !bytes.Equal(got[0].Payload, raw) {
 			t.Fatalf("history %v %v", got, err)
 		}
 	}
