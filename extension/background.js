@@ -99,6 +99,58 @@ chrome.tabs?.onRemoved?.addListener((tabId) => {
   bridgeTabs.delete(tabId);
 });
 
+// EVM carrier (/e2/send answered {unsigned}): the daemon cannot sign, so ask
+// the connected wallet to submit the deliver() call. The wallet's own address
+// is the sender; the chain must match what the daemon expects.
+async function signEVMUnsigned(unsigned) {
+  const cur = await chrome.storage.local.get({ evmWallet: null });
+  const wallet = cur.evmWallet;
+  if (!wallet || !wallet.address) {
+    return {
+      ok: false,
+      error: "no EVM wallet connected — open Settings → Connect wallet, then send again",
+      kind: "evm-nowallet",
+    };
+  }
+  const want = Number(unsigned.chain_id) || 0;
+  let have = Number(wallet.chainId) || 0;
+  let haveName = wallet.chainName || evmChainName(have);
+  // Ask the wallet for its live chain: the user may have switched networks
+  // after connecting.
+  const ch = await bridgeCall({ method: "eth_chainId", params: [], rdns: wallet.rdns });
+  if (ch.ok && typeof ch.result === "string") {
+    const live = parseInt(ch.result, 16) || 0;
+    if (live !== have) {
+      have = live;
+      haveName = evmChainName(have);
+      await chrome.storage.local.set({ evmWallet: { ...wallet, chainId: have, chainName: haveName } });
+      await broadcast({ type: "spore:update", reason: "evm-wallet" });
+    }
+  }
+  if (want && have !== want) {
+    return {
+      ok: false,
+      error: `wallet is on ${haveName} (chain ${have}) but the daemon expects chain ${want} — switch networks in the wallet and send again`,
+      kind: "evm-chain",
+    };
+  }
+  const tx = {
+    from: wallet.address,
+    to: unsigned.to,
+    data: unsigned.data,
+    value: unsigned.value || "0x0",
+  };
+  const sent = await bridgeCall({ method: "eth_sendTransaction", params: [tx], rdns: wallet.rdns });
+  if (!sent.ok) {
+    return { ok: false, error: "wallet did not send the transaction: " + (sent.error || "rejected"), kind: "evm-sign" };
+  }
+  const txid = typeof sent.result === "string" ? sent.result : "";
+  if (!/^0x[0-9a-fA-F]{64}$/.test(txid)) {
+    return { ok: false, error: "wallet returned no transaction hash: " + String(sent.result).slice(0, 80), kind: "evm-sign" };
+  }
+  return { ok: true, txid };
+}
+
 async function getSettings() {
   const s = await chrome.storage.local.get({ baseUrl: DEFAULT_BASE_URL, token: "" });
   return { baseUrl: s.baseUrl || DEFAULT_BASE_URL, token: s.token || "" };
@@ -189,6 +241,19 @@ async function sendMessageToPeer(to, msg) {
   const client = await makeClient();
   try {
     const r = await client.send(recipient, text);
+    let txid = r.txid || "";
+    const viaEVM = !!r.unsigned;
+    if (viaEVM) {
+      // EVM carrier: the daemon answered with an unsigned deliver() tx; the
+      // browser wallet must sign and broadcast it before the send counts.
+      const signed = await signEVMUnsigned(r.unsigned);
+      if (!signed.ok) {
+        lastError = signed.error;
+        await broadcast({ type: "spore:state", ok: false, error: lastError, kind: signed.kind || "evm-sign" });
+        return signed;
+      }
+      txid = signed.txid;
+    }
     const cur = await chrome.storage.local.get({ history: [] });
     const history = appendHistory(cur.history, [
       {
@@ -196,7 +261,8 @@ async function sendMessageToPeer(to, msg) {
         dir: "out",
         peer: recipient,
         text,
-        txid: r.txid || "",
+        txid,
+        via: viaEVM ? "evm" : "",
         session: r.session || "",
         ts: Date.now(),
       },
@@ -204,7 +270,7 @@ async function sendMessageToPeer(to, msg) {
     await chrome.storage.local.set({ history });
     lastError = null;
     await broadcast({ type: "spore:update", reason: "sent" });
-    return { ok: true, txid: r.txid || "", session: r.session || "" };
+    return { ok: true, txid, via: viaEVM ? "evm" : "", session: r.session || "" };
   } catch (e) {
     lastError = e.message || String(e);
     await broadcast({ type: "spore:state", ok: false, error: lastError, kind: e.kind || "error" });

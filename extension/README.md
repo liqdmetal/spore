@@ -6,7 +6,7 @@ messaging. The extension is a UI: every message goes to the user's own local
 the ratchet state, the identity kit and the DERO wallet RPC connection. **The
 extension never holds a spore key or a wallet key.**
 
-> Status: v0.3.0, single-reviewer and unaudited — see
+> Status: v0.4.0, single-reviewer and unaudited — see
 > [docs/SECURITY_STATUS.md](../docs/SECURITY_STATUS.md).
 
 ## What it does
@@ -18,6 +18,13 @@ extension never holds a spore key or a wallet key.**
   signs inside its own process and returns only an address or tx hash — the
   extension never sees a private key, and a wallet key is never used as a
   spore message identity.
+- **EVM message send when the daemon runs `-e2-chain evm`**: `POST /e2/send`
+  answers `{unsigned:{chain_id,to,data,value}, session}` instead of a txid.
+  The panel asks the connected wallet for its live chain id, refuses (banner,
+  no bubble) if it does not match the daemon's chain, otherwise submits
+  `eth_sendTransaction` with the mailbox `deliver()` calldata and records the
+  wallet's txid, labelled `evm tx` in the thread. No wallet connected → a
+  banner that says so before anything is signed.
 - **DERO wallet strip**: balance + address from the daemon's wallet RPC
   (`GET /wallet/status`, read-only) and a plain payment form
   (`POST /wallet/send`, destination + whole DERO amount, 5-decimal precision).
@@ -48,8 +55,10 @@ extension never holds a spore key or a wallet key.**
 - A `spore` binary built from this repo. The extension probes
   `GET /e2/status`, which was added alongside this extension (`cmd/spore/main.go`);
   older binaries answer 404 to the probe.
-- A DERO wallet RPC reachable by the daemon. The current `spore web` E2 routes
-  are DERO-only; the Solana/EVM mailboxes are CLI/backend carriers today.
+- Default DERO carrier: a DERO wallet RPC reachable by the daemon. EVM carrier
+  (optional): `spore web -e2-chain evm -evm-rpc URL -evm-mailbox 0x… -evm-address 0x…`
+  needs no DERO wallet RPC — the browser wallet signs. Solana has no browser
+  route yet.
 
 ## Install (developer mode)
 
@@ -130,7 +139,7 @@ options.html/js    ──(chrome.runtime messages)──▶        │
 ```bash
 cd extension
 node --test tests/                                  # API client + state helpers (18 tests)
-node tests/e2e-cdp.mjs                              # headless Chromium + mock spore web (22 checks)
+node tests/e2e-cdp.mjs                              # headless Chromium + mock spore web (28 checks)
 SPORE_BIN=/path/to/spore.exe node tests/e2e-real-daemon.mjs   # headless Chromium + real spore web + wallet stub (11 checks)
 ```
 
@@ -149,6 +158,12 @@ SPORE_BIN=/path/to/spore.exe node tests/e2e-real-daemon.mjs   # headless Chromiu
   bridge against a mock EIP-6963 provider page: no-bridge-tab message,
   relay hello, provider discovery, Connect wallet → address + Base, and
   `eth_sendTransaction` echoing its calldata through the page provider.
+  The EVM carrier steps flip the mock to `{unsigned}` mode and prove the panel
+  signs through the wallet: `eth_sendTransaction` carries `from` = wallet
+  address, `to` = mailbox, `data` = calldata, `value` 0x0; the outgoing entry
+  records the wallet txid with `via: evm`; the bubble is labelled `evm tx`;
+  and a wallet on Ethereum (chain 1) while the daemon expects 8453 is refused
+  with the chain names before any transaction is requested (no bubble added).
 - `tests/e2e-real-daemon.mjs` — the real Go `spore web` binary behind the
   extension: `/e2/status` gating, 401 without token, poll loop hits
   `get_transfers` on the wallet RPC, unpinned-recipient refusal text reaches
@@ -168,17 +183,18 @@ when present because branded Chrome 137+ ignores `--load-extension`; set
   key-holding client: the daemon holds the identity kit and ratchet state and
   performs `/e2/send` on its own wallet RPC. That is the same trust boundary as
   `spore web` today ("your own server as a convenience surface").
-- **DERO only for now.** `spore web`'s E2 routes call the DERO backend; the
-  status probe reports `chain: "dero"`.
-- **EVM wallet signing: bridge only so far.** The EIP-1193/EIP-6963 bridge is
-  built and E2E-tested with a mock provider; wiring `spore web` in EVM mode
-  (unsigned `deliver()` transaction out, signed tx back) and a Base
-  `MyceliumMailbox` deployment are the remaining pieces before the panel's
-  message send can be signed by Phantom.
+- **DERO is the default; EVM is a daemon flag away.** `spore web` without
+  `-e2-chain evm` reports `chain: "dero"`. With `-e2-chain evm` it reports
+  `chain: "evm"`, answers `/e2/send` with an unsigned `deliver()` tx and reads
+  Inbox logs in `/e2/recv`.
+- **EVM chain is mock-/stub-tested, not Base-live.** The daemon EVM mode is
+  verified against a stub JSON-RPC node and the panel flow against a mock
+  EIP-6963 provider. No `MyceliumMailbox` is deployed on Base mainnet yet, so
+  a real wallet has not signed a real message transaction.
 - **No self-contained wallet mode yet.** A future self-contained mode would
   compile the pure-Go crypto core to WASM in an offscreen document with keys
   encrypted at rest in IndexedDB.
 - **Wallet strip is DERO-only and daemon-custodied today.** It reads the
-  daemon's `-wallet-rpc`; no Solana/EVM wallet signing exists yet (EVM carrier
-  wiring lands in a later phase, with the mailbox deployment listed in
-  `docs/ROADMAP-PRODUCTION.md`).
+  daemon's `-wallet-rpc`. EVM signing is only the message `deliver()` tx — not
+  a balance/send strip (that contract is a mailbox, not a token). No Solana
+  wallet signing exists yet. See `docs/NETWORK_EXPANSION.md`.

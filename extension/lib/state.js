@@ -62,6 +62,7 @@ export function appendHistory(history, entries, { cap = HISTORY_CAP } = {}) {
       peer: String(e.peer || ""),
       text: e.text,
       txid: String(e.txid || ""),
+      via: e.via === "evm" ? "evm" : "",
       session: String(e.session || ""),
       card: e.card && e.card.kind ? e.card : null,
       ts: Number.isFinite(e.ts) ? e.ts : Date.now(),

@@ -22,14 +22,18 @@ const BRIDGE_HTML = `<!doctype html>
 <script>
 (() => {
   const ADDR = "${BRIDGE_ADDR}";
+  const qs = new URLSearchParams(location.search);
+  const CHAIN = qs.get("chain") || "0x2105";
+  const REJECT = qs.get("reject") === "1";
   const calls = [];
   const provider = {
     request(args) {
       calls.push(args);
       const m = args && args.method;
       if (m === "eth_requestAccounts" || m === "eth_accounts") return Promise.resolve([ADDR]);
-      if (m === "eth_chainId") return Promise.resolve("0x2105");
+      if (m === "eth_chainId") return Promise.resolve(CHAIN);
       if (m === "eth_sendTransaction") {
+        if (REJECT) return Promise.reject(new Error("User rejected the request."));
         const data = ((args.params && args.params[0] && args.params[0].data) || "0x").replace(/^0x/, "");
         return Promise.resolve("0x" + data.padEnd(64, "0"));
       }
@@ -57,6 +61,13 @@ export function startMockServer({ token = "", canSend = true } = {}) {
   const state = {
     incoming: [],
     sends: [],
+    // EVM carrier mode: /e2/send answers {unsigned:{chain_id,to,data,value}}
+    // like `spore web -e2-chain evm`, and the panel must sign via the wallet.
+    evm: false,
+    evmChainId: 8453,
+    evmMailbox: "0x2222222222222222222222222222222222222222",
+    evmData: "0xdeadbeef",
+    unsignedSends: [],
     authorized: 0,
     unauthorized: 0,
     statusCalls: 0,
@@ -78,7 +89,8 @@ export function startMockServer({ token = "", canSend = true } = {}) {
       res.end(JSON.stringify(obj));
     };
     const authed = !token || req.headers.authorization === `Bearer ${token}`;
-    if (req.method === "GET" && (req.url === "/bridge" || req.url === "/bridge/")) {
+    const pathname = new URL(req.url, "http://127.0.0.1").pathname;
+    if (req.method === "GET" && (pathname === "/bridge" || pathname === "/bridge/")) {
       // A plain page (no bearer) so the wallet content script can inject into it.
       res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
       res.end(BRIDGE_HTML);
@@ -95,10 +107,11 @@ export function startMockServer({ token = "", canSend = true } = {}) {
       return sendJSON(200, {
         ok: true,
         e2: true,
-        can_send: canSend,
-        can_recv: canSend,
-        wallet: canSend,
-        chain: "dero",
+        can_send: state.evm ? true : canSend,
+        can_recv: state.evm ? true : canSend,
+        wallet: state.evm ? false : canSend,
+        evm: !!state.evm,
+        chain: state.evm ? "evm" : "dero",
       });
     }
     if (req.method === "GET" && req.url === "/wallet/status") {
@@ -157,6 +170,18 @@ export function startMockServer({ token = "", canSend = true } = {}) {
         }
         if (!parsed.to || !parsed.msg) return sendJSON(200, { error: "to and msg are required" });
         seq++;
+        if (state.evm) {
+          state.unsignedSends.push(parsed);
+          return sendJSON(200, {
+            unsigned: {
+              chain_id: state.evmChainId,
+              to: state.evmMailbox,
+              data: state.evmData,
+              value: "0x0",
+            },
+            session: `mocksess${seq}`,
+          });
+        }
         state.sends.push(parsed);
         return sendJSON(200, { txid: `mocktx${String(seq).padStart(4, "0")}`, session: `mocksess${seq}` });
       });

@@ -494,6 +494,141 @@ async function main() {
       JSON.stringify(seen)
     );
 
+    // ---- EVM carrier: /e2/send answers {unsigned}; the panel signs via the wallet ----
+    // The daemon cannot sign in EVM mode. The panel must take {unsigned} and
+    // call eth_sendTransaction on the connected wallet with the daemon's
+    // mailbox + calldata, then record the wallet's txid.
+    mock.state.evm = true;
+    // Step 9 switched the panel to a wrong token and never restored it; put
+    // the right one back and reload the panel before the EVM carrier steps.
+    await evalIn(cdp, sessionId, `chrome.storage.local.set({ token: ${JSON.stringify(TOKEN)} }).then(() => true)`);
+    await cdp.send("Page.navigate", { url: panelUrl }, sessionId);
+    await sleep(300);
+    await waitReady();
+    await waitFor(
+      () => evalIn(cdp, sessionId, `document.getElementById("connLabel").textContent`).then((v) => (v === "connected" ? v : null)),
+      { timeout: 15000, label: "panel reconnected with the right token" }
+    );
+    const outBefore = await evalIn(
+      cdp,
+      sessionId,
+      `chrome.storage.local.get({history:[]}).then(s => s.history.filter(m => m.dir === "out").length)`
+    );
+    const EVM_TEXT = "evm carrier hello";
+    await evalIn(
+      cdp,
+      sessionId,
+      `(() => {
+        const to = document.getElementById("to");
+        const msg = document.getElementById("msg");
+        to.value = "bob";
+        to.dispatchEvent(new Event("input", { bubbles: true }));
+        msg.value = ${JSON.stringify(EVM_TEXT)};
+        msg.dispatchEvent(new Event("input", { bubbles: true }));
+        document.getElementById("send").click();
+        return true;
+      })()`
+    );
+    await waitFor(() => mock.state.unsignedSends.length === 1, { timeout: 10000, label: "POST /e2/send returning {unsigned}" });
+    const evmSendCalls = await waitFor(
+      () =>
+        evalIn(cdp, bridgeSession, `window.__mockWalletCalls.filter((c) => c.method === "eth_sendTransaction")`).then((a) =>
+          a && a.length ? a : null
+        ),
+      { timeout: 10000, label: "wallet eth_sendTransaction for the unsigned deliver() tx" }
+    );
+    const evmTx = evmSendCalls[0].params[0];
+    check(
+      "panel routes the unsigned deliver() tx through the connected wallet",
+      evmTx.from === "0x1111111111111111111111111111111111111111" &&
+        evmTx.to === mock.state.evmMailbox &&
+        evmTx.data === "0xdeadbeef" &&
+        evmTx.value === "0x0",
+      JSON.stringify(evmTx).slice(0, 220)
+    );
+    const evmOut = await waitFor(
+      () =>
+        evalIn(
+          cdp,
+          sessionId,
+          `chrome.storage.local.get({history:[]}).then(s => s.history.find(m => m.dir === "out" && /^0xdeadbeef/.test(m.txid || "")) || null)`
+        ).then((m) => (m ? m : null)),
+      { timeout: 10000, label: "outgoing EVM history entry" }
+    );
+    check(
+      "outgoing EVM entry records the wallet txid and via=evm",
+      evmOut.via === "evm" && evmOut.txid === "0xdeadbeef" + "0".repeat(56) && evmOut.text === EVM_TEXT,
+      JSON.stringify(evmOut).slice(0, 160)
+    );
+    const evmTxLabel = await waitFor(
+      () =>
+        evalIn(
+          cdp,
+          sessionId,
+          `(() => { const t = [...document.querySelectorAll(".msg.out .tx")].map((e) => e.textContent).find((s) => s.startsWith("evm tx ")); return t || ""; })()`
+        ).then((v) => v || null),
+      { timeout: 8000, label: "evm tx label on the outgoing bubble" }
+    );
+    check("EVM outgoing bubble is labelled evm tx", /^evm tx 0xdeadbe/.test(evmTxLabel), evmTxLabel);
+
+    // Wrong chain: the wallet reports Ethereum (0x1) while the daemon expects
+    // chain 8453. The panel must refuse before asking the wallet to sign.
+    await cdp.send("Page.enable", {}, bridgeSession);
+    await cdp.send("Page.navigate", { url: mock.url + "/bridge?chain=0x1" }, bridgeSession);
+    await waitFor(
+      () =>
+        evalIn(cdp, bridgeSession, `document.readyState === "complete" && !!window.__mockWalletCalls`).catch(() => false),
+      { timeout: 10000, label: "bridge page reloaded on chain 0x1" }
+    );
+    await waitFor(
+      () =>
+        evalIn(cdp, optAttach.sessionId, `chrome.runtime.sendMessage({type:"spore:evm-wallet-state"})`).then((r) =>
+          r && r.ok && r.bridgeTabs > 0 && r.providers && r.providers.length ? r : null
+        ),
+      { timeout: 10000, label: "bridge relay back after reload" }
+    );
+    await evalIn(
+      cdp,
+      sessionId,
+      `(() => {
+        const to = document.getElementById("to");
+        const msg = document.getElementById("msg");
+        to.value = "bob";
+        to.dispatchEvent(new Event("input", { bubbles: true }));
+        msg.value = "evm wrong chain";
+        msg.dispatchEvent(new Event("input", { bubbles: true }));
+        document.getElementById("send").click();
+        return true;
+      })()`
+    );
+    await waitFor(() => mock.state.unsignedSends.length === 2, { timeout: 10000, label: "second POST /e2/send {unsigned}" });
+    const chainErr = await waitFor(
+      () =>
+        evalIn(
+          cdp,
+          sessionId,
+          `(() => { const b = document.getElementById("banner"); return b && !b.hidden ? document.getElementById("bannerText").textContent : ""; })()`
+        ).then((v) => (/expects chain 8453/.test(v || "") ? v : null)),
+      { timeout: 12000, label: "chain mismatch banner" }
+    );
+    check(
+      "wrong-chain wallet is refused with the chain names",
+      /wallet is on Ethereum \(chain 1\) but the daemon expects chain 8453/.test(chainErr),
+      chainErr.slice(0, 170)
+    );
+    const wrongChainCalls = await evalIn(
+      cdp,
+      bridgeSession,
+      `window.__mockWalletCalls.filter((c) => c.method === "eth_sendTransaction").length`
+    );
+    check("no transaction was requested on the wrong chain", wrongChainCalls === 0, `sendTx calls=${wrongChainCalls}`);
+    const outAfter = await evalIn(
+      cdp,
+      sessionId,
+      `chrome.storage.local.get({history:[]}).then(s => s.history.filter(m => m.dir === "out").length)`
+    );
+    check("refused EVM send adds no outgoing message", outAfter === outBefore + 1, `out=${outAfter} before=${outBefore}`);
+
     const failed = checks.filter((c) => !c.ok);
     console.log(`\n${checks.length - failed.length}/${checks.length} checks passed`);
     if (failed.length) throw new Error("E2E checks failed: " + failed.map((f) => f.name).join("; "));

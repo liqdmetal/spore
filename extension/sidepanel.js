@@ -196,7 +196,7 @@ function renderMessage(m) {
   if (m.txid) {
     const tx = document.createElement("div");
     tx.className = "tx";
-    tx.textContent = "tx " + shortAddr(m.txid);
+    tx.textContent = (m.via === "evm" ? "evm tx " : "tx ") + shortAddr(m.txid);
     tx.title = m.txid;
     wrap.appendChild(tx);
   }
