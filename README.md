@@ -31,6 +31,16 @@ manual workflow-dispatch runs skip it. Check the selected release for
 `multiple.intoto.jsonl`, verifiable with
 [slsa-verifier](https://github.com/slsa-framework/slsa-verifier).
 
+## Security status
+
+**Single-reviewer, unaudited.** The protocol, the Go implementation, the
+Solana mailbox program and the live receipts below were written and reviewed
+by one person (the author). There is no external security audit, no published
+external review record, and no bug bounty. Treat it as research-grade
+software: use fresh keys and small amounts, and do not rely on it where a
+defect could hurt, expose or fire someone. Details:
+[`docs/SECURITY_STATUS.md`](docs/SECURITY_STATUS.md).
+
 ## Releases
 
 **P0-6 sender authentication is complete (2026-12-28).** Spore refuses
@@ -281,7 +291,7 @@ read argv) — use `-msg-file` or stdin. Run `spore` with no args for full usage
 | Off-chain bodies | `nostr://` public relay commons (`-store nostr://relay1,relay2`) | your mailbox over TLS + token | the service's mailbox (blind courier) |
 | Prekey discovery | manual bundle exchange (`-bundle FILE`), or your own mailbox | your mailbox serves `GET /prekey` | the service's mailbox |
 | Who's in the middle | nobody you pay; relays see ciphertext-by-CID | nobody | the service sees traffic + timing, never content |
-| Trade-off | 256 KiB body cap, deletion is best-effort (the ratchet is the real erasure) | needs an always-on box | you trust the operator with metadata |
+| Trade-off | 256 KiB body cap, deletion is best-effort (the ratchet is the real erasure) | needs an always-on box | **not metadata-private** — the operator can see IP, timing, volume and body sizes; self-host is the privacy default |
 
 The serverless posture is the no-servers endgame: point `-store` at
 `sporepeer://` (the two endpoints run everything — see the store table

@@ -16,13 +16,20 @@ here, it is a bug in this file, not a hidden document.
   home node, hosted) and why the parts fit together.
 - [`USE_CASES.md`](USE_CASES.md) — what these properties are actually good for,
   written from the architecture rather than from the pitch.
+- [`SECURITY_STATUS.md`](SECURITY_STATUS.md) — the honest status: single-reviewer,
+  unaudited, and what that means for use.
 
 ## Carriers, money, and what is verified
 
 - [`CARRIER_MATRIX.md`](CARRIER_MATRIX.md) — every carrier: pointer transport,
   compost behaviour, body stores, and the honest limits of each.
+- [`CHAIN_PRIVACY.md`](CHAIN_PRIVACY.md) — what each chain reveals about a
+  spore conversation, and what it cannot hide.
 - [`LIVE_NODES.md`](LIVE_NODES.md) — what has been run against real EVM,
   Solana and XMR endpoints, and what has not.
+- [`LIVE_CHAIN_WALKTHROUGH.md`](LIVE_CHAIN_WALKTHROUGH.md) — the Solana mainnet
+  walkthrough with the two run receipts (same-host and two-machine) and the
+  privacy limits of each.
 - [`PEER_SETUP.md`](PEER_SETUP.md) — running the direct-body `spore-peer`
   transport between two people.
 - [`SWARM.md`](SWARM.md) — one file of any size as encrypted pieces in any body

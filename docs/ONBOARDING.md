@@ -4,6 +4,8 @@ In one line: an E2E-encrypted, forward-private, compostable messenger. You talk 
 
 Copy-paste first, prose second. The E2 path (`*-e2`) is the real messenger — forward-secret, single-use prekeys, off-chain bodies. The legacy `whisper`/`msg send` paths are at the bottom for compatibility and are not forward-private.
 
+**Security status: single-reviewer, unaudited** — one author wrote and reviewed the protocol and code; there is no external audit. Use fresh keys and small amounts, and do not rely on it where a defect could hurt or expose someone. See [`SECURITY_STATUS.md`](SECURITY_STATUS.md).
+
 ## Get the binary
 
 One command — installs `spore` (and the `spore-peer` transport when the

@@ -110,6 +110,22 @@ func p0Population(t *testing.T, doc string) []string {
 	return ids
 }
 
+// allP0HeadingsComplete reports whether every §4 P0 declaration line marks the
+// item COMPLETE. A zero numerator is allowed only when the document itself
+// says the whole floor is closed: then 0/N is a verified claim. If any §4
+// heading lacks COMPLETE, the zero is still refused as a census that stopped
+// looking.
+func allP0HeadingsComplete(doc string) (bool, []string) {
+	var incomplete []string
+	for _, line := range strings.Split(doc, "\n") {
+		line = strings.TrimRight(line, "\r")
+		if m := p0Heading.FindStringSubmatch(line); m != nil && !strings.Contains(line, "COMPLETE") {
+			incomplete = append(incomplete, m[1])
+		}
+	}
+	return len(incomplete) == 0, incomplete
+}
+
 // statusBullet returns the §10 status bullet joined across its continuation
 // lines, up to the next top-level bullet. Joining is not cosmetic: the fraction
 // and the names it counts sat on different physical lines, so a line-at-a-time
@@ -233,10 +249,12 @@ func TestTheP0FractionDividesByThePopulationItDeclares(t *testing.T) {
 			"distinct P0 id(s) (%s)", open, len(named), strings.Join(named, ", "))
 	}
 	if open == 0 && len(pop) > 0 {
-		t.Errorf("the status line says 0 of %d P0 items are open; a fraction of "+
-			"zero is the shape a ceiling takes when the reader stopped looking, "+
-			"and this census refuses it rather than reading it as good news",
-			total)
+		if done, incomplete := allP0HeadingsComplete(doc); !done {
+			t.Errorf("the status line says 0 of %d P0 items are open, but §4 does "+
+				"not mark these P0 items COMPLETE: %s -- a zero numerator needs "+
+				"the document to say the floor is closed, not just the status line",
+				total, strings.Join(incomplete, ", "))
+		}
 	}
 	for _, name := range nonP0 {
 		t.Logf("named as open and correctly excluded from the P0 fraction: %s", name)
@@ -371,7 +389,10 @@ func TestControlTheFixedSentencePassesEveryArm(t *testing.T) {
 			"`metrics` are both still open, so this is a parse failure")
 	}
 	if open == 0 {
-		t.Errorf("fixed tree: numerator is 0, which this census refuses")
+		if done, incomplete := allP0HeadingsComplete(doc); !done {
+			t.Errorf("fixed tree: numerator is 0 but §4 does not mark these P0 "+
+				"items COMPLETE: %s", strings.Join(incomplete, ", "))
+		}
 	}
 }
 

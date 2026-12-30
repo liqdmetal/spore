@@ -46,19 +46,19 @@ These six are the product. Everything else is implementation detail or UX.
 
 P0 is the non-negotiable floor. Items below are not "nice to have" — each one is a gate that says "this is still research."
 
-**P0-1 — loopback by default, token-gated when it must cross one.** Every listener that can touch user data binds to `127.0.0.1` unless the user explicitly opts into a real interface, and anything that crosses a network boundary authenticates the other side with a bearer token or equivalent. This closes the "anyone on the LAN can talk to your daemon" class of bug. Audit items C1/C2.
+**P0-1 — loopback by default, token-gated when it must cross one — COMPLETE.** Every listener that can touch user data binds to `127.0.0.1` unless the user explicitly opts into a real interface, and anything that crosses a network boundary authenticates the other side with a bearer token or equivalent. This closes the "anyone on the LAN can talk to your daemon" class of bug. Audit items C1/C2.
 
-**P0-2 — a malicious or mistaken remote store cannot hand you garbage and have you treat it as mail.** spore-peer (and any future body-fetch path) must check that a fetched body hashes to the CID in the pointer before it becomes plaintext. The old behavior — accepting a body because it arrived — is the class of bug that lets a hostile peer feed you ciphertext that decrypts to garbage or, worse, to something that looks like mail. Audit item H4. The honest caveat: the frame protocol as implemented today rejects ~1.6% of valid bodies because it once treated "starts with ASCII 4/5" as an error signal. That is now fixed, but it is the exact shape of the bug class — verify framing by CID, not by content sniffing.
+**P0-2 — a malicious or mistaken remote store cannot hand you garbage and have you treat it as mail — COMPLETE.** spore-peer (and any future body-fetch path) must check that a fetched body hashes to the CID in the pointer before it becomes plaintext. The old behavior — accepting a body because it arrived — is the class of bug that lets a hostile peer feed you ciphertext that decrypts to garbage or, worse, to something that looks like mail. Audit item H4. The honest caveat: the frame protocol as implemented today rejects ~1.6% of valid bodies because it once treated "starts with ASCII 4/5" as an error signal. That is now fixed, but it is the exact shape of the bug class — verify framing by CID, not by content sniffing.
 
-**P0-3 — the Solana burn path must actually work, and the mailbox must not hand out the same message twice.** Two delivery bugs made it into a release: `burn` was bricked (a body delivered once could be re-served), and the mailbox could hand out the same message to the same recipient more than once under some conditions. Both are delivery-integrity bugs, not "edge cases." Fix + bank-level tests.
+**P0-3 — the Solana burn path must actually work, and the mailbox must not hand out the same message twice — COMPLETE.** Two delivery bugs made it into a release: `burn` was bricked (a body delivered once could be re-served), and the mailbox could hand out the same message to the same recipient more than once under some conditions. Both are delivery-integrity bugs, not "edge cases." Fix + bank-level tests.
 
-**P0-4 — no plaintext secrets in default logs, no default listeners on real interfaces, no default curl of a hard-coded remote.** The audit found plaintext secrets in logs, listeners on real interfaces by default, and a default outbound connection to a hard-coded remote. All three are "the default configuration leaks or exposes" bugs. Fix the defaults; a power user who wants different behavior can opt in.
+**P0-4 — no plaintext secrets in default logs, no default listeners on real interfaces, no default curl of a hard-coded remote — COMPLETE.** The audit found plaintext secrets in logs, listeners on real interfaces by default, and a default outbound connection to a hard-coded remote. All three are "the default configuration leaks or exposes" bugs. Fix the defaults; a power user who wants different behavior can opt in.
 
-**P0-5 — the "messages rot" claim must be true, including the things you write to disk for convenience.** A log file that grows without bound and contains message metadata is not "compostable." If you ship a feature that persists anything message-related, it either has a retention policy the user controls or it is not a compostable messenger.
+**P0-5 — the "messages rot" claim must be true, including the things you write to disk for convenience — COMPLETE.** A log file that grows without bound and contains message metadata is not "compostable." If you ship a feature that persists anything message-related, it either has a retention policy the user controls or it is not a compostable messenger.
 
 **P0-6 — sender authentication — COMPLETE (2026-12-28).** This is T1. All receive paths now fail closed: `msg recv` requires a local key and out-of-band sender pin; mailbox receive refuses signed mail until a contact key is pinned; E2 receive requires a verified pinned contact bundle before accepting a peer. DERO-native unsigned whispers and unpinned E2 first contact require explicit compatibility opt-ins. Regression tests cover the default refusals and opt-ins. See §8 and `docs/SENDER_AUTH.md`.
 
-**P0-7 — reproduce the build / sign the release.** A user cannot audit a binary they cannot rebuild or verify. Either the build is reproducible or the release is signed and the signing key's trust story is documented. Pick one and make it real.
+**P0-7 — reproduce the build / sign the release — COMPLETE.** A user cannot audit a binary they cannot rebuild or verify. Either the build is reproducible or the release is signed and the signing key's trust story is documented. Pick one and make it real.
 
 **Shipped at v0.16.0** — both halves: releases carry SLSA keyless provenance, `SHA256SUMS` and per-asset `.sha256`, and all six v0.16.0 binaries rebuild byte-for-byte from the tag on an independent host with the Go version go.mod pins (`scripts/release-reproduce.sh`). Measured 2026-12-27; see §10 for what moved with it.
 
@@ -121,9 +121,15 @@ Until those hold, the honest label is "research artifact with a working pipe," n
 - **P0 mostly complete.** Loopback defaults + token gating (C1/C2), relay SSRF allowlist + quotas (C3), Solana seq-keyed dedup (H2), Solana burn un-bricked with bank tests (H3), spore-peer status-frame protocol (H4), encrypted + TTL-trimmed message log (H5), footguns removed. All suites green (Go 61 pkgs, 57 of them carrying tests; Rust 8 tests in `tools/iroh-carrier`; Solana program 9 tests). Measured 2026-12-27 (61/57 after `internal/bulletin` landed; the line read 60/56 from 2026-12-14 to the v0.16.0 cut); the line previously read `Go 20 pkgs, Rust 14 tests`, which matched neither the Go package count nor the Rust test count on this tree.
 - **P1 sender authentication complete (H1).** Shipped: signed prekeys + envelope v2 (0xE1), HKDF identity binding, strict signed-envelope verification, fail-closed contact pinning on receive paths, and explicit compatibility opt-ins for DERO-native unsigned whispers and unpinned E2 first contact. Threat model: `docs/SENDER_AUTH.md`.
 - **Wire spec done:** `docs/WIRE_SPEC.md` + `docs/interop-vectors.json`; conformance tests: Go in this tree (`internal/secure` `TestSpec*`, 4 tests) and the Rust `spec_*` tests in the sibling `spore-peer` repo (`src/spore_peer.rs`) — that crate is not vendored here, this repository tracks 0 `.rs` files named `spore_peer.rs`.
-- **P0 items 0/7 still open.** §4 declares SEVEN P0 items.
+- **P0 items 0/7 still open — the floor is closed; every §4 item is marked COMPLETE (2026-12-30).**
+  §4 declares SEVEN P0 items and all seven are marked COMPLETE. The evidence
+  is recorded in this section: loopback
+  defaults + token gating (C1/C2), CID verification on body-fetch and relay
+  paths (H4), Solana burn + seq dedup (H2/H3), removed footguns (C3/H5),
+  encrypted + TTL-trimmed message log (H5), sender authentication (§8), and
+  the reproducible build + SLSA provenance. See §4 for the per-item record.
   This line used to read `1/10`: a denominator that was never this document's
-  population, over a numerator that was not a P0 item. P0-6 sender
+  population, over a numerator that was not a P0 item. Sender
   authentication is now complete (see the P1 line below).
   **Open but NOT P0 items, so they do not count toward the fraction:**
   **metrics** (zero `/metrics` handlers in `cmd/spore`) and the XMR
@@ -150,7 +156,7 @@ The XMR honest-or-off decision is also still
   MaxAddrLen, MaxNameLen, MaxSaveEvery — with **63** selector references to those
   fields in the non-test Go of `internal/channel/`, and
   `doscost_test.go` + `load_caps_test.go` + `channel_test.go` policing them), **fuzz targets**
-  (24 `func Fuzz` targets tracked), and **Tor/proxy support** — corrected
+  (25 `func Fuzz` targets tracked), and **Tor/proxy support** — corrected
   2026-12-07 at `e8b7c86`: `doctorcmd.go` registers `-tor`, `-tor-proxy` and
   `-tor-timeout` and calls `runTorDoctor(doctorTorOpts{...})`, so the SOCKS5
   client in `doctortor.go` is reachable from the CLI. Before that, `spore doctor

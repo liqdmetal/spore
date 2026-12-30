@@ -130,12 +130,25 @@ func TestControlThePreFixIndexBlobIsTheOneMissingTwoDocs(t *testing.T) {
 	if strings.Contains(pre, "LORA_BRIDGE.md") || strings.Contains(pre, "TOURNAMENT_INBOX.md") {
 		t.Fatalf("the pinned blob %s already links the two docs -- it is not the pre-fix index", indexPreFixBlob)
 	}
-	// the same reader that passes above must name exactly the two on the pre-fix text
+	// the same reader that passes above must name the two pre-fix omissions on
+	// the pre-fix text (it will also name docs added after the blob)
 	missing := docsIndexMissing(t, root, pre)
 	sort.Strings(missing)
+	// Docs added after the pinned blob are not in it either, so the reader
+	// rightly reports them too; the two pre-fix omissions must be present and
+	// every reported name must really be a docs/*.md the blob does not link.
 	want := []string{"LORA_BRIDGE.md", "TOURNAMENT_INBOX.md"}
-	if strings.Join(missing, ",") != strings.Join(want, ",") {
-		t.Fatalf("pre-fix index: reader found %v missing, want %v", missing, want)
+	missingSet := map[string]bool{}
+	for _, m := range missing {
+		missingSet[m] = true
+		if strings.Contains(pre, "]("+m+")") {
+			t.Fatalf("pre-fix index: reader reported %s missing, but the blob links it", m)
+		}
+	}
+	for _, w := range want {
+		if !missingSet[w] {
+			t.Fatalf("pre-fix index: reader did not report %s missing (got %v)", w, missing)
+		}
 	}
 }
 

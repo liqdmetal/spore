@@ -2,6 +2,26 @@
 
 *The service for phone / low-power users who can't run a DERO or XMR node. Phone holds the spore keys; the service is a BLIND courier — it relays and stores ciphertext, never keys or plaintext. Model B preserves spore's privacy promise for devices that can't self-host.*
 
+## Read this first: hosted is the convenience path, not metadata-private
+
+**Self-hosting ([`HOME_NODE.md`](HOME_NODE.md)) is the privacy default.** A hosted
+Model B mailbox is for devices that cannot run a node, and it trades metadata
+privacy for reachability. Before buying, know what the operator can see:
+
+- **Traffic and timing:** that a mailbox received something, when, how often,
+  and from which IP address (unless the client hides it with Tor/I2P).
+- **Volume and sizes:** how many messages and roughly how big (body padding
+  reduces size leakage but does not remove it).
+- **Delivery metadata:** the chain pointer reveals tx timing and volume; the
+  hosted prekey and inbox endpoints see polls.
+- **What it never sees:** message plaintext or your E2 private keys. The phone
+  holds the keys and decrypts locally.
+
+`-privacy` blanks sender identity in the hosted log, but it does **not** make
+the hosted path metadata-private — timing, IP and volume correlation remain.
+If hiding that you or your contact are talking matters, self-host or use the
+serverless postures. Operator logs may also be reachable by legal process.
+
 ## Why this exists
 
 A phone can't run a DERO node or a Monero node. But it CAN hold its spore keys and sign/decrypt locally. What a phone user needs from a service is:
@@ -44,7 +64,11 @@ phone (Termux/Android)
 
 ## Honest limits (say these plainly to users)
 
-- The operator sees **that traffic happened + timing** (a tx, a poll). Model B is a *chosen* relay — the phone trades full self-hosting privacy for reachability. Content stays private; some metadata does not.
+- **Not metadata-private.** The operator sees **that traffic happened, when,
+  from which IP and roughly how much** (a tx, a poll). Model B is a *chosen*
+  relay — the phone trades metadata privacy for reachability. Content stays
+  private; the fact, timing and volume of conversations do not. Self-host is
+  the privacy default; the hosted path is the convenience path.
 - **Tor/I2P** hides the phone's IP from the operator but adds latency.
 - The **chain itself** shows tx timing/volume (do not count on DERO's ring sig to hide the sender; see the README's privacy model).
 - The full "no single operator sees who↔whom" answer is the **relay fabric + decoy traffic**, which is not built yet (roadmap).
