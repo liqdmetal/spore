@@ -127,7 +127,16 @@ Offline check on 2026-12-30. The shared Go note encoder produced 81-byte V1 and 
 
 The offline Rust library in `tools/namada-carrier` starts a MASP testnet builder for one recipient and optional shielded change. Only the recipient gets the pointer. A separate encryption fixture round-trips both versions with the recipient viewing key and rejects a different key. Run `cargo test --locked --manifest-path tools/namada-carrier/Cargo.toml`. The fixture contains no valid proof and cannot be broadcast.
 
-Local rehearsal (2026-12-30). No tested Housefire endpoint returned a verifiable chain ID. On a separate single-validator local chain, Namada v201.0.12 and CometBFT 0.37.16 produced blocks with verified MASP parameters. Two encrypted wallets joined and independently completed shielded synchronization by viewing key. Both fee accounts started empty. This checks the local wallet setup only. Keep the public fixture validator keys confined to the isolated lab.
+Local rehearsal (2026-12-30). No tested Housefire endpoint returned a verifiable chain ID. On a separate single-validator local chain, Namada v201.0.12 and CometBFT 0.37.16 produced blocks with verified MASP parameters. Two encrypted wallets joined and independently completed shielded synchronization by viewing key. Both fee accounts started empty. Keep the public fixture validator keys confined to the isolated lab.
+
+**Local shielded transfer receipts.** The fixture funded each fee address with 50 local NAM and shielded 10 NAM to Alice. Both native transfers below paid fees from the shielded pool. The batch IDs matched CometBFT block results with code zero on local chain `spore-lab.ce94eb72d2c0ebe3451a`.
+
+| Height | Local transfer | Shielded fee (NAM) | Namada batch ID |
+| --- | --- | ---: | --- |
+| 33 | Alice to Bob, 3 NAM | 5 | `804B9D61F9BA4682AD8EC9B8CA32A0F31A7ADBC44909C5C1A0838F2B6CDF13B3` |
+| 36 | Bob to Alice, 1 NAM | 1 | `2660700A8A43FAB0D041936373078A76F11FF309AB95F78370E7FB829C758672` |
+
+After shielded sync, Alice held 3 NAM and Bob held 1 NAM. Both transparent accounts still held 50 NAM. The gas limits were 500,000 and 100,000 respectively. These local fees are specific to this configuration. Neither transaction carried a Spore pointer. The memo round trip remains an offline test.
 
 Next, integrate asset resolution, spends and proofs with a Namada test wallet. Deduplicate split outputs and reject unpinned senders. Inspect the public transaction for pointer disclosure and document the fee payer before enabling a carrier.
 
@@ -140,6 +149,8 @@ The offline decoder consumes one `get_recent_txs_and_info3` result. The proposed
 The read-only Go client requires a literal loopback address and a JWT secret. It signs each request using the [wallet authentication format](https://docs.zano.org/docs/build/exchange-guidelines/jwt-guide/), refuses redirects and scans up to 10,000 history entries in pages of 50. A stub verifies the signature and body hash, fresh salts, pagination past irrelevant transfers and refusal of incomplete history. Run `go test -race ./internal/zano`.
 
 Testnet rehearsal (2026-12-30). Zano v2.2.3.614 testnet reached the peer tip at height 5449. Spore authenticated to two fresh wallets over loopback and read zero messages from each. The v3 response omitted the transfers array with zero total and last index. The client accepts this case and still rejects incomplete nonempty pages. The temporary wallet servers used JWT with browser extension ID checking disabled for CLI access and were stopped after the probe. Keep this exception confined to isolated test wallets.
+
+Funding check (2026-12-30). The [official faucet](https://docs.zano.org/docs/build/testnet-resources/testnet-faucet/) returned HTTP 500 on one request. Its asset status reported 0.0000 tZANO. Both wallets still reported zero balance and zero transfers on recheck. Check balances and pending transfers before requesting more.
 
 Next, fund a test wallet and check both comment lengths, compare raw transaction data with decrypted history and verify pagination, sender disclosure settings, fees and pinned receive before enabling a send command. Body expiry on either network cannot remove a historical encrypted note or comment.
 
