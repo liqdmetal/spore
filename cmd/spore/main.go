@@ -686,6 +686,24 @@ func webchat(args []string) {
 				return
 			}
 		}
+		// /e2/status: read-only readiness probe for browser clients (the
+		// extension side panel). Unlike /e2/recv it decrypts nothing and
+		// never advances the cursor, so a UI can check the daemon without
+		// draining the user's mail.
+		if r.URL.Path == "/e2/status" && r.Method == http.MethodGet {
+			st := map[string]any{
+				"ok":       true,
+				"e2":       e2 != nil,
+				"can_send": e2 != nil && *wrc != "" && *allowSpend,
+				"can_recv": e2 != nil && *wrc != "" && *allowSpend,
+				"chain":    "",
+			}
+			if e2 != nil {
+				st["chain"] = "dero"
+			}
+			writeJSON(w, st)
+			return
+		}
 		// Wallet-proxied routes: the browser posts/reads without holding keys.
 		if *wrc != "" && *allowSpend {
 			if r.URL.Path == "/e2/send" && r.Method == "POST" {
