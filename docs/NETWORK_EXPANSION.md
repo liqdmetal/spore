@@ -1,0 +1,113 @@
+# Network expansion — which chains come next, and why in that order
+
+This is the working plan for adding carriers and wallet surfaces beyond the ten
+that exist today. It answers three questions for each candidate:
+
+1. **Does a Spore E2 pointer fit?** The pointer is 74 bytes
+   (`docs/WIRE_SPEC.md`: the `PointerPayload` verbatim). A chain needs ~74
+   bytes of arbitrary per-message data. Any 512-byte memo qualifies; a chain
+   with 64-byte `OP_RETURN` does not.
+2. **Is the pointer hidden or public?** A public pointer + a public fee is
+   metadata. A memo inside a shielded pool hides the pointer from everyone but
+   the recipient.
+3. **What does it cost in engineering?** A pure-Go carrier that keeps the
+   static single binary (HTTP/JSON-RPC or a simple SDK) is cheap. A chain that
+   needs a Rust/JS SDK or a light client sidecar is an architecture decision.
+
+## 1. What shipped (status at v0.18.0)
+
+| Carrier | How the pointer travels | Chain data | Status |
+|---|---|---|---|
+| DERO | wallet RPC transfer payload | public | live (mainnet), default |
+| EVM (Base) | `MyceliumMailbox.deliver(to, payload)` calldata | public | Anvil-verified; **Base deployment pending** |
+| Solana | `MyceliumMailbox` program instruction data | public | live, mainnet (2026-12-29, SBPF v3) |
+| Nostr | `kind` event content | public | live |
+| Bitcoin | Esplora / tx calldata | public | live |
+| Cosmos | tx memo | public | live |
+| TON | tx comment | public | live |
+| Tron | tx memo (74-byte limit) | public | live |
+| LoRa | pager payload | public (RF) | live |
+| Monero | **not an E2 carrier** (`xmr unsupported`) | — | settlement only |
+
+Browser surfaces at v0.18.0: MV3 side panel over the local `spore web`
+daemon, DERO wallet strip, and an EIP-1193/EIP-6963 EVM wallet bridge
+(Phantom, MetaMask, Rabby — bridge tested against a mock provider; the daemon
+side of EVM send/receive is not built yet).
+
+## 2. Phase A — finish what is already wired (no new chain code)
+
+| # | Item | Why it is first | Exit criterion |
+|---|---|---|---|
+| A1 | Base mainnet `MyceliumMailbox` deploy | The EVM carrier and extension bridge are useless for messages without a deployed mailbox. Cheapest real transaction in the set (≈ $0.01/tx on Base). | Preflight GO, deploy tx mined at the predicted address, `KnownMailboxDeployments["8453"]` entry with the receipt ref, two-party round trip |
+| A2 | `spore web` EVM mode: `/e2/send` returns an unsigned `deliver()` tx, EVM inbox scan for receive | Unlocks the Phantom/EVM bridge already in the extension: the wallet signs only the fee tx. | `POST /e2/send` in EVM mode returns `{unsigned: {chainId, to, data, value, from}}`; E2 receive lists inbox logs; E2E: mock wallet signs, tx accepted by an anvil node, recipient decrypts |
+| A3 | Solana second-party confirmation | Current receipts are one operator. Removes the last "same-host" caveat in `docs/LIVE_CHAIN_WALKTHROUGH.md`. | Delivery + burn signed by a second person's wallet on their own machine |
+| A4 | Extension panel: EVM send/receive UI once A1–A2 land | Turns the bridge into a usable product surface | Panel send in EVM mode passes the unsigned tx to the connected wallet, shows the txid, renders the reply |
+
+## 3. Phase B — chains whose memo is *private* (the real privacy step)
+
+For every chain here the pointer fits (512 bytes ≥ 74), and the chain, not
+spore, hides who paid whom.
+
+| Candidate | Room | What hides the pointer | Cost | Shape | Notes |
+|---|---|---|---|---|---|
+| **Zcash** (shielded memo) | 512 bytes | Orchard/Sapling shielded pool | **M** | Pure-Go possible (lightwalletd gRPC or a Go ZIP-302 lib; no CGO) | `zcashd`/lightwalletd JSON-RPC is gRPC (HTTP/2). A pure-Go client is feasible but adds a dependency tree. Most mature shielded memo in the set. |
+| **Namada** | 512-byte `memo` field on a shielded transfer | MASP shielded transfers | **M** | Tendermint/CometBFT JSON-RPC + a transparent/shielded tx builder — Namada tx building is not JSON-only; needs a Rust SDK or a shielded sidecar | Highest payoff per byte if built; the memo rides the transfer. |
+| **Penumbra** | encrypted memo on a shielded note | Shielded notes (authority + nullifiers) | **L** | Needs the Penumbra view-service (Rust) as a sidecar; Go cannot do the proofs | Good privacy; heavy operational footprint. |
+| **Aleo** | encrypted record payload | Encrypted records (snarkVM) | **L** | snarkVM is Rust; records are decrypted client-side | Record-oriented, not a memo; a very different integration. |
+| **Aztec** | private logs / private events | Private state in the Aztec network | **L+** | Noir + PXE (TypeScript) sidecar; testnet-era | The strongest "private logs" story, the furthest from a static Go binary. Watch, do not build yet. |
+| **Zano** | encrypted attachment | CryptoNote-style encrypted attachments | **M** | Small C++ wallet RPC; an HTTP daemon like DERO's wallet RPC | Easiest to reuse the DERO wallet-RPC pattern; small ecosystem. |
+
+Recommended order inside Phase B: **Zcash → Namada → Zano**, then re-evaluate
+Penumbra/Aztec/Aleo once the sidecar architecture question is settled.
+
+## 4. Phase C — cheap seams on chains we already carry
+
+These do not add privacy; they add reach. Only worth it when someone asks.
+
+- **Cosmos memo**: already a carrier. A cleaner tx builder for the memo path
+  (no CosmWasm) is small.
+- **TON comment / Tron memo**: already carriers (Tron's 74-byte limit is the
+  pointer size exactly — no slack). No work needed unless the encoding breaks.
+- **EVM beyond Base**: the same mailbox contract on any EVM chain (Arbitrum,
+  Optimism, Gnosis). `KnownMailboxDeployments` is keyed by chain id. Cost is
+  one deploy per chain.
+
+## 5. Phase D — wallets, light clients, and devices
+
+| Item | What it is | Effort | Value |
+|---|---|---|---|
+| DERO light wallet | **Does not exist upstream.** DERO's own docs list CLI, Engram GUI and browser wallets, no official mobile wallet. DERO HE's "light" model is a registry lookup against a node. | — | Nothing to adopt |
+| `derohe-rs` `wasm-light-client` | Our crate: address parse, key derivation, tx/block deserialise, bulletproof verify | S–M | Could validate addresses/keys in the extension without a daemon, not a wallet |
+| Phantom/EVM signing | Built at v0.18.0 (bridge); A2 wires it to messages | — | Already owned |
+| Multi-device E2 | Second-device capability needs an EVM backend + configured mailbox today (`cmd/spore/e2cmd.go`) | M | Real user ask; unblocked by A2 |
+| Self-contained WASM mode | Compile the pure-Go crypto core to WASM in an offscreen document, keys encrypted in IndexedDB | L | Removes the "daemon must hold keys" limit; not needed until people use the panel |
+
+## 6. Evaluation rules (for every new candidate)
+
+- **Fits 74 bytes or it is not a carrier.** No "pointer in two transactions."
+- **Public pointer is allowed, never advertised as private.** It goes in
+  `docs/CHAIN_PRIVACY.md` with what the chain reveals.
+- **Keep the static pure-Go binary while possible.** A candidate that needs a
+  Rust/JS sidecar is an architecture decision: write the sidecar boundary
+  (process, port, auth) before writing code.
+- **No custody, no wrapped coins, no token.** The carrier only carries; money
+  stays on its native chain.
+- **One live receipt per carrier before it is called live.** Anvil/regtest
+  counts are labelled as local; only a real mainnet delivery + decrypt counts
+  as live.
+- **Failed chains stay failed.** If the pointer room, fee, or SDK is wrong,
+  the row says "no-go" with the reason — it is not quietly retried.
+
+## 7. Ranking (value vs work)
+
+| Rank | Item | Work | Value |
+|---|---|---|---|
+| 1 | A1 Base mailbox deploy | S | Unblocks EVM entirely |
+| 2 | A2 `spore web` EVM mode | M | Makes the built wallet bridge useful |
+| 3 | A4 panel EVM UI | S (after A2) | First wallet-signed message |
+| 4 | Zcash shielded memo | M | First private-pointer carrier |
+| 5 | A3 Solana second-party receipt | S | Removes the last caveat |
+| 6 | Namada memo | M | Second private-pointer carrier |
+| 7 | Zano attachments | M | Reuses DERO wallet-RPC pattern |
+| 8 | Penumbra / Aleo / Aztec | L+ | Watch; needs sidecar decision |
+| 9 | Cosmos/TON/Tron polish | S | Reach only, no privacy |

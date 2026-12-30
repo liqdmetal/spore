@@ -173,3 +173,27 @@ The XMR honest-or-off decision is also still
   list.
 
 **Beta gate (the honest "production-ready for a private messenger" claim):** T1–T6 all hold; DERO + one public chain (Solana) deliver/burn correctly under a 48h adversarial testnet soak; spore-peer has fuzz-clean framing; an external reviewer can run a default deployment with only the docs and find no C-level finding. Until then, every artifact should say what this audit says: sound core, unshippable edges.
+
+## 11. Network expansion (plan)
+
+The carrier plan for everything beyond the ten live carriers lives in
+[`docs/NETWORK_EXPANSION.md`](docs/NETWORK_EXPANSION.md). Summary, in order:
+
+- **Phase A — finish what is wired (no new chain code):** Base mainnet
+  `MyceliumMailbox` deploy (gated on a funded deployer key), `spore web` EVM
+  mode returning an unsigned `deliver()` tx and scanning EVM inbox logs,
+  extension panel EVM send/receive, and a second-party Solana receipt.
+- **Phase B — private-pointer chains (512-byte memo ≥ 74-byte pointer):**
+  Zcash shielded memo first, then Namada, then Zano; Penumbra, Aleo and Aztec
+  are watch-only until the sidecar architecture is decided (their proofs or
+  private state need Rust/JS).
+- **Phase C — reach only:** EVM chains beyond Base (same contract, one deploy
+  per chain id), Cosmos/TON/Tron memo polish.
+- **Phase D — wallets and devices:** no DERO light wallet exists upstream;
+  `derohe-rs` `wasm-light-client` is an address/key helper, not a wallet;
+  Phantom/EVM signing bridge shipped at v0.18.0; multi-device E2 unblocks
+  after the daemon EVM mode.
+
+Every candidate keeps the 74-byte pointer rule, keeps the static pure-Go
+binary where it can, states what the chain reveals in `docs/CHAIN_PRIVACY.md`,
+and needs one real mainnet receipt before it is called live.

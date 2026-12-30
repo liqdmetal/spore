@@ -25,6 +25,8 @@ here, it is a bug in this file, not a hidden document.
   compost behaviour, body stores, and the honest limits of each.
 - [`CHAIN_PRIVACY.md`](CHAIN_PRIVACY.md) — what each chain reveals about a
   spore conversation, and what it cannot hide.
+- [`NETWORK_EXPANSION.md`](NETWORK_EXPANSION.md) — the plan for the next
+  carriers and wallet surfaces: the 74-byte pointer rule, phases, and ranking.
 - [`LIVE_NODES.md`](LIVE_NODES.md) — what has been run against real EVM,
   Solana and XMR endpoints, and what has not.
 - [`LIVE_CHAIN_WALKTHROUGH.md`](LIVE_CHAIN_WALKTHROUGH.md) — the Solana mainnet
