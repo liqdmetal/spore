@@ -16,7 +16,7 @@
 > | A5 | Extension panel EVM receive rendering against a real chain | `[ ]` needs A2b (the panel already renders EVM replies from `/e2/recv` via the shared compactor path; unverified end to end) |
 > | A3 | Solana second-party confirmation receipt | `[ ]` blocked: a second person's wallet on their own machine |
 > | B1 | Zcash shielded memo carrier — feasibility | `[x]` findings below: feasible as a **Zallet wallet-RPC carrier** (like DERO's wallet RPC), not as a pure-Go light client (building the shielded tx needs librustzcash; a light mode would be a Rust sidecar) |
-> | B1a | Zcash carrier: `internal/zec` Zallet JSON-RPC client + carrier wiring | `[~]` client done and stub-RPC tested: `SendMemo` (z_sendmany with memo hex, decimal amount as a JSON number), `OperationStatus` / `WaitSend` (opid poll → txid, failed/cancelled/timeout handled), `ReceiveMemos` (z_listreceivedbyaddress) + `DecodeMemo` (512-byte zero padding stripped), 401 surfaced. Remaining: wire it as an E2 carrier (codec + e2 chain flag) and live-verify with a Zallet wallet build + Zebra node |
+> | B1a | Zcash E2 carrier | `[~]` Testnet CLI and simulated Zallet round trips implemented. A live two-wallet test with Zebra remains open. |
 > | B2 | Namada shielded memo carrier | `[ ]` |
 > | B3 | Zano encrypted attachment carrier | `[ ]` |
 > | B4 | Penumbra / Aleo / Aztec | `[ ]` watch-only: needs the sidecar architecture decision first |
@@ -105,15 +105,10 @@ proto (2026-12-30):
   building and proving the shielded transaction needs librustzcash (Rust) — the
   public Go/Rust hybrids all ship a Rust bridge sidecar. spore stays a static
   pure-Go binary only if it talks to Zallet, not if it builds transactions.
-- **Receive path has a gap to verify:** `z_listreceivedbyaddress` is listed as
-  *not yet implemented* in Zallet (issue #84); the CHANGELOG shows memos (full
-  512-byte hex) on `z_listtransactions` / `z_viewtransaction`. The carrier
-  should read memos from wallet tx history and match `route ‖ cid` +
-  deadline, not assume `z_listreceivedbyaddress`.
-- **Unknowns that need a live wallet:** whether a zero-value memo-only output is
-  accepted (zecd documents it, Zallet docs do not), the exact history entry
-  shape / sync gate (`z_getbalances` and friends refuse while syncing), and the
-  default privacy policy (`FullPrivacy`).
+- **Experimental testnet path.** Add `-chain zec -zec-unverified -rpc <wallet-url> -from <shielded-testnet-address> -zec-account <account-uuid>` to E2 commands. Use a dedicated test account and a local authenticated wallet. The account UUID selects the entire receiving account, including diversified addresses. The wallet validates addresses and ownership. Use `-min-height` on receive to bound history scans below 10,000 transactions.
+- Each pointer post requests one testnet zatoshi plus wallet fees via `z_sendmany` with `FullPrivacy`. Only shielded testnet prefixes are accepted. No automatic paid replies or unpinned receive. If polling fails, check the wallet operation before resending.
+- The memo starts with byte `ff`, ASCII `SPORE`, a one-byte pointer length and a canonical V1 or V2 pointer, then zero padding to 512 bytes. This preserves trailing zeros. The [Zallet history implementation](https://github.com/zcash/zallet/blob/main/zallet-core/src/components/json_rpc/methods/list_transactions.rs) renders arbitrary binary memos as full hex. Spore checks mined, non-change Sapling and Orchard outputs for the selected account. The local pinned bundle identifies the peer because shielded memos have no sender address. Body expiry cannot erase the chain memo.
+- **Live acceptance still open.** Sync two test wallets against Zebra, confirm the wallet enforces the requested privacy policy and accepts the postage, then record a mined send, matching receive, blocked-contact rejection and body expiry. Keep credentials, account IDs and message contents out of receipts. No mainnet support until these checks pass.
 
 Verdict: **go** for a Zallet wallet-RPC carrier (`internal/zec`: `z_sendmany`
 with the pointer as memo hex, opid polling, memo scan from history), designed

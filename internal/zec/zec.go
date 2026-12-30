@@ -7,8 +7,8 @@
 //   - posts a message pointer as the encrypted memo of a shielded output with
 //     z_sendmany (hex, up to 512 bytes; the 74-byte pointer fits), and polls
 //     the returned operation id with z_getoperationstatus for the txid;
-//   - reads received memos back out of the wallet (z_listreceivedbyaddress,
-//     zcashd-compatible shape: txid, amount, memo hex).
+//   - scans z_listtransactions for framed, shielded E2 outputs. The legacy
+//     ReceiveMemos helper is separate and does not preserve binary lengths.
 //
 // Background: zcashd halted 2026-07-18; Zallet is the wallet, Zebra the node.
 // Zallet does not implement z_listreceivedbyaddress yet (issue #84) and its
@@ -173,7 +173,7 @@ func (c *Client) SendMemo(ctx context.Context, fromAddr, toAddr, amountZEC strin
 		// guarantees this is a bare decimal literal.
 		out["amount"] = json.RawMessage(amountZEC)
 	}
-	if err := c.call(ctx, "z_sendmany", []any{fromAddr, []any{out}}, &opid); err != nil {
+	if err := c.call(ctx, "z_sendmany", []any{fromAddr, []any{out}, 1, nil, "FullPrivacy"}, &opid); err != nil {
 		return "", err
 	}
 	if opid == "" {
@@ -204,6 +204,9 @@ func (c *Client) OperationStatus(ctx context.Context, opid string) (*OperationSt
 	}
 	if len(list) == 0 {
 		return nil, fmt.Errorf("zec: wallet does not know operation %q", opid)
+	}
+	if len(list) != 1 || list[0].OperationID != opid {
+		return nil, errors.New("zec: mismatched operation status")
 	}
 	st := list[0]
 	if st.Status == "failed" && st.Error != nil {

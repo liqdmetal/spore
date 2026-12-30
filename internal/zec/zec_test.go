@@ -77,7 +77,7 @@ func TestSendMemoEncodesPointerAsHexAndPollsToTxID(t *testing.T) {
 	rawReq, _ := json.Marshal((*seen)[0]["params"])
 	var params []json.RawMessage
 	_ = json.Unmarshal(rawReq, &params)
-	if len(params) != 2 || string(params[0]) != `"u1from"` {
+	if len(params) != 5 || string(params[4]) != `"FullPrivacy"` || string(params[0]) != `"u1from"` {
 		t.Fatalf("z_sendmany params = %s", rawReq)
 	}
 	var outs []map[string]json.RawMessage

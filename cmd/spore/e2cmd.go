@@ -29,6 +29,7 @@ import (
 	"github.com/liqdmetal/spore/internal/secure"
 	solanaBackend "github.com/liqdmetal/spore/internal/solana"
 	"github.com/liqdmetal/spore/internal/store"
+	"github.com/liqdmetal/spore/internal/zec"
 )
 
 // msgE2 is deliberately separate from legacy msg: it has no one-shot
@@ -193,6 +194,19 @@ func e2Carrier(fs *flag.FlagSet) (ratchetwire.ChainCarrier, error) {
 			return f.Value.String()
 		}
 		return ""
+	}
+	if strings.EqualFold(value("chain"), "zec") {
+		if value("auto-ack") == "true" {
+			return ratchetwire.ChainCarrier{}, errors.New("zec: automatic paid replies disabled")
+		}
+		if value("zec-unverified") != "true" || value("allow-unpinned-e2") == "true" {
+			return ratchetwire.ChainCarrier{}, errors.New("zec requires -zec-unverified and pinned receive")
+		}
+		z, err := zec.NewCarrier(value("rpc"), value("rpc-login"), value("from"), value("zec-account"))
+		if err != nil {
+			return ratchetwire.ChainCarrier{}, err
+		}
+		return ratchetwire.ChainCarrier{Chain: z, Codec: ratchetwire.CanonicalChainCodec{}}, nil
 	}
 	ringSize, err := deroRingSizeFromFlags(fs, value("chain"))
 	if err != nil {
@@ -393,7 +407,9 @@ func trimTrailingNewline(b []byte) []byte {
 
 func e2Common(fs *flag.FlagSet) {
 	fs.String("config", "", "config file path (default ~/.spore/config.json or $SPORE_CONFIG)")
-	fs.String("chain", "dero", "pointer carrier: dero|evm|solana|nostr|bitcoin|cosmos|ton|tron|lora (xmr unsupported)")
+	fs.String("chain", "dero", "pointer carrier: dero|evm|solana|nostr|bitcoin|cosmos|ton|tron|lora|zec (xmr unsupported)")
+	fs.Bool("zec-unverified", false, "enable experimental testnet Zallet carrier (each post sends 1 zatoshi plus fees)")
+	fs.String("zec-account", "", "Zallet account UUID for shielded history")
 	fs.String("ringsize", "16", "DERO Spore ring size: 8 or 16 (default 16; DERO only)")
 	fs.String("rpc", "", "chain RPC")
 	fs.String("rpc-login", "", "RPC user:pass")
@@ -982,6 +998,7 @@ func msgRecvE2(args []string) {
 	// from the same flag surface every E2 command builds its carrier from.
 	c, cerr := e2Carrier(fs)
 	check(cerr)
+	ing.shielded = c.Chain.Name() == "zec"
 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
@@ -1084,7 +1101,7 @@ func msgRecvE2(args []string) {
 			// past the pointer. Chain senders are pseudonymous, so this
 			// filters by chain identity (what maildb knows), not by
 			// long-term key. (Shared with the fabric drain via ing.Allowed.)
-			if !ing.Allowed(inc.Sender) {
+			if !ing.shielded && !ing.Allowed(inc.Sender) {
 				fmt.Fprintf(os.Stderr, "e2: dropped message from blocked sender %s\n", shortTx(inc.Sender))
 				continue
 			}

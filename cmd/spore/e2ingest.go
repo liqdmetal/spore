@@ -49,6 +49,7 @@ type e2Ingestor struct {
 	stateDir      string
 	creator       string
 	creatorPinned string
+	shielded      bool // wallet memos have no transport sender
 	carrier       ratchetwire.ChainCarrier
 	ackCtx        context.Context // context for auto-ack pointer posts
 	outDir        string
@@ -99,8 +100,14 @@ func (g *e2Ingestor) incidentPeer(sid [8]byte) (maildb.Contact, []byte, error) {
 // out-of-band Ed25519 pin; the incoming X3DH transcript then proves possession
 // of the matching identity private key.
 func (g *e2Ingestor) pinnedPeerIdentity(peerIK [32]byte) (bool, error) {
+	_, ok, err := g.pinnedContact(peerIK)
+	return ok, err
+}
+
+func (g *e2Ingestor) pinnedContact(peerIK [32]byte) (string, bool, error) {
+	var address string
 	if g.mdb == nil {
-		return false, errors.New("E2 receive requires -maildb with an out-of-band pinned contact (use -allow-unpinned-e2 only for an explicit compatibility exception)")
+		return "", false, errors.New("E2 receive requires -maildb with an out-of-band pinned contact (use -allow-unpinned-e2 only for an explicit compatibility exception)")
 	}
 	matches := 0
 	for _, contact := range g.mdb.Contacts() {
@@ -108,11 +115,12 @@ func (g *e2Ingestor) pinnedPeerIdentity(peerIK [32]byte) (bool, error) {
 			continue
 		}
 		matches++
+		address = contact.Address
 	}
 	if matches > 1 {
-		return false, errors.New("E2 peer identity ambiguously matches multiple pinned contacts")
+		return "", false, errors.New("E2 peer identity ambiguously matches multiple pinned contacts")
 	}
-	return matches == 1, nil
+	return address, matches == 1, nil
 }
 
 func verifiedPinnedE2Contact(contact maildb.Contact) bool {
@@ -285,7 +293,7 @@ func (g *e2Ingestor) ingest(inc chain.Incoming, frame ratchetwire.Frame, p ratch
 		fmt.Fprintf(os.Stderr, "e2 fabric: init frame refused on fabric path (bootstrap rides the chain) cid %x\n", p.CID)
 		return
 	}
-	if !g.allowUnpinned {
+	if g.shielded || !g.allowUnpinned {
 		if g.ep == nil || g.ep.Sessions == nil {
 			fmt.Fprintln(os.Stderr, "e2 authentication: receiver session store is unavailable")
 			return
@@ -315,7 +323,7 @@ func (g *e2Ingestor) ingest(inc chain.Incoming, frame ratchetwire.Frame, p ratch
 			fmt.Fprintln(os.Stderr, "e2 authentication: frame kind has no pinned sender identity")
 			return
 		}
-		pinned, err := g.pinnedPeerIdentity(peerIK)
+		address, pinned, err := g.pinnedContact(peerIK)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "e2 authentication:", err)
 			return
@@ -323,6 +331,12 @@ func (g *e2Ingestor) ingest(inc chain.Incoming, frame ratchetwire.Frame, p ratch
 		if !pinned {
 			fmt.Fprintf(os.Stderr, "e2 authentication: sender identity %x is not an out-of-band pinned maildb contact; refusing message\n", peerIK[:8])
 			return
+		}
+		if g.shielded && !fromFabric {
+			if address == "" || !g.Allowed(address) {
+				return
+			}
+			inc.Sender = address
 		}
 	}
 	if err := g.recoverHandoffReceive(); err != nil {
