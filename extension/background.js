@@ -147,6 +147,30 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       case "spore:send":
         sendResponse(await sendMessageToPeer(msg.to, msg.msg));
         break;
+      case "spore:wallet-status": {
+        try {
+          const wallet = await (await makeClient()).walletStatus();
+          sendResponse({ ok: true, wallet });
+        } catch (e) {
+          sendResponse({ ok: false, error: e.message || String(e), kind: e.kind || "error" });
+        }
+        break;
+      }
+      case "spore:wallet-send": {
+        const to = String(msg.to || "").trim();
+        const amount = String(msg.amount || "").trim();
+        if (!to || !amount) {
+          sendResponse({ ok: false, error: "address and amount are required", kind: "input" });
+          break;
+        }
+        try {
+          const r = await (await makeClient()).walletSend(to, amount);
+          sendResponse({ ok: true, ...r });
+        } catch (e) {
+          sendResponse({ ok: false, error: e.message || String(e), kind: e.kind || "error" });
+        }
+        break;
+      }
       case "spore:mark-read":
         await chrome.storage.local.set({ unread: 0 });
         await setBadge(0);

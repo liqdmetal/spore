@@ -26,6 +26,28 @@
     </div>
   </header>
 
+  <section id="walletStrip" class="wallet" hidden aria-label="DERO wallet">
+    <div class="wallet-row">
+      <button id="walletToggle" class="wallet-main" type="button" title="Show DERO address">
+        <span class="wallet-label">DERO</span>
+        <span id="walletBal" class="wallet-bal">—</span>
+      </button>
+      <span class="wallet-actions">
+        <button id="walletSendToggle" class="mini-btn" type="button" aria-expanded="false" title="Send DERO from the local wallet">Send</button>
+      </span>
+    </div>
+    <div id="walletDetail" class="wallet-detail" hidden>
+      <code id="walletAddr" class="wallet-addr"></code>
+      <button id="walletCopyAddr" class="mini-btn" type="button">Copy</button>
+    </div>
+    <form id="walletSendForm" class="wallet-send-form" hidden autocomplete="off">
+      <input id="walletTo" placeholder="dero1… destination" spellcheck="false" autocapitalize="off" aria-label="DERO destination address">
+      <input id="walletAmt" placeholder="amount" inputmode="decimal" aria-label="Amount in DERO">
+      <button id="walletSendBtn" class="send-btn wallet-send-btn" type="submit" disabled>Send DERO</button>
+    </form>
+    <p id="walletMsg" class="wallet-msg" hidden></p>
+  </section>
+
   <div id="banner" class="banner" role="alert" hidden>
     <p id="bannerText"></p>
     <div class="banner-actions">

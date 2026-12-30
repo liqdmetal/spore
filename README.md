@@ -199,7 +199,9 @@ Browser UI: `spore web -e2-dir …` serves the built-in chat page; the Manifest 
 side-panel extension in [`extension/`](extension/README.md) adds a toolbar panel
 that talks only to that local daemon — see
 [extension/README.md](extension/README.md) for install, the `/e2/status` probe
-and honest limits.
+and honest limits. With `-wallet-rpc` + `-allow-browser-spend` the same daemon
+also serves read-only `GET /wallet/status` and plain `POST /wallet/send` (DERO),
+which the extension surfaces as a wallet strip.
 
 ```
 spore init                     # one-shot onboarding: identity kit + config.json

@@ -4,6 +4,14 @@
 // /e2/send takes {to, msg} and returns {txid, session} or {error}.
 import http from "node:http";
 
+function fmtDero(atomic) {
+  const whole = Math.floor(atomic / 100000);
+  const frac = String(atomic % 100000)
+    .padStart(5, "0")
+    .replace(/0+$/, "");
+  return frac ? `${whole}.${frac}` : String(whole);
+}
+
 export function startMockServer({ token = "", canSend = true } = {}) {
   const state = {
     incoming: [],
@@ -12,6 +20,14 @@ export function startMockServer({ token = "", canSend = true } = {}) {
     unauthorized: 0,
     statusCalls: 0,
     recvCalls: 0,
+    walletStatusCalls: 0,
+    wallet: {
+      address: "dero1qyhfrd0pgtrwmnec9lzeqv38n4dj3q5zrtqrhqlaxngcucfj5vhnkqq6pn8fq",
+      balance: 123456,
+      unlocked: 100000,
+      height: 7504640,
+      sends: [],
+    },
   };
   let seq = 0;
 
@@ -34,8 +50,48 @@ export function startMockServer({ token = "", canSend = true } = {}) {
         e2: true,
         can_send: canSend,
         can_recv: canSend,
+        wallet: canSend,
         chain: "dero",
       });
+    }
+    if (req.method === "GET" && req.url === "/wallet/status") {
+      state.walletStatusCalls++;
+      return sendJSON(200, {
+        ok: true,
+        chain: "dero",
+        address: state.wallet.address,
+        balance: String(state.wallet.balance),
+        balance_human: fmtDero(state.wallet.balance),
+        unlocked: String(state.wallet.unlocked),
+        unlocked_human: fmtDero(state.wallet.unlocked),
+        height: state.wallet.height,
+        can_send: canSend,
+      });
+    }
+    if (req.method === "POST" && req.url === "/wallet/send") {
+      let body = "";
+      req.on("data", (c) => (body += c));
+      req.on("end", () => {
+        let parsed;
+        try {
+          parsed = JSON.parse(body || "{}");
+        } catch {
+          return sendJSON(400, { error: "bad json" });
+        }
+        const to = String(parsed.to || "").trim();
+        const amount = String(parsed.amount || "").trim();
+        if (!/^dero1[0-9a-z]{40,}$/.test(to)) return sendJSON(200, { error: "invalid address" });
+        if (!/^\d+(\.\d{1,5})?$/.test(amount) || Number(amount) <= 0) {
+          return sendJSON(200, { error: "invalid amount" });
+        }
+        const atomic = Math.round(Number(amount) * 100000);
+        if (atomic > state.wallet.balance) return sendJSON(200, { error: "insufficient balance" });
+        state.wallet.balance -= atomic;
+        seq++;
+        state.wallet.sends.push({ to, amount });
+        return sendJSON(200, { txid: `mockwtx${String(seq).padStart(4, "0")}`, to, amount_human: amount });
+      });
+      return;
     }
     if (req.method === "GET" && req.url === "/e2/recv") {
       state.recvCalls++;

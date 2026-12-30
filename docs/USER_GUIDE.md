@@ -219,7 +219,9 @@ your wallet. `channel` and `web` both set TTLs via `-linettl` and presence via
 **Browser side panel (extension):** the Manifest V3 extension in
 [`extension/`](../extension/README.md) is a toolbar side panel that talks only
 to a local `spore web -e2-dir` daemon (`GET /e2/status`, `POST /e2/send`,
-`GET /e2/recv`). It holds no keys — the daemon does. Install, daemon command
+`GET /e2/recv`, and — with `-wallet-rpc` + `-allow-browser-spend` — read-only
+`GET /wallet/status` plus plain `POST /wallet/send` for the DERO wallet strip).
+It holds no keys — the daemon does. Install, daemon command
 and limits: [extension/README.md](../extension/README.md).
 
 **Join a room:**

@@ -263,6 +263,68 @@ async function main() {
     check("status call authorized with bearer token", mock.state.statusCalls >= 1, `calls=${mock.state.statusCalls}`);
     check("status probe did not drain /e2/recv", mock.state.recvCalls <= 2, `recvCalls=${mock.state.recvCalls} (panel init poll is expected)`);
 
+    // 4b. DERO wallet strip: balance from /wallet/status, address detail, send.
+    const balText = await waitFor(
+      () =>
+        evalIn(
+          cdp,
+          sessionId,
+          `(() => { const s = document.getElementById("walletStrip"); return s && !s.hidden ? document.getElementById("walletBal").textContent : ""; })()`
+        ).then((v) => (v === "1.23456" ? v : null)),
+      { timeout: 12000, interval: 200, label: "wallet strip balance" }
+    );
+    check("wallet strip shows the daemon balance", balText === "1.23456", `balance=${balText}`);
+    await evalIn(cdp, sessionId, `(() => { document.getElementById("walletToggle").click(); return true; })()`);
+    const addrShown = await evalIn(
+      cdp,
+      sessionId,
+      `(() => { const d = document.getElementById("walletDetail"); return d && !d.hidden ? document.getElementById("walletAddr").textContent : ""; })()`
+    );
+    check(
+      "wallet address detail reveals the DERO address",
+      addrShown === mock.state.wallet.address,
+      addrShown.slice(0, 24)
+    );
+    await evalIn(
+      cdp,
+      sessionId,
+      `(() => {
+        document.getElementById("walletSendToggle").click();
+        const to = document.getElementById("walletTo");
+        const amt = document.getElementById("walletAmt");
+        to.value = ${JSON.stringify(BOB)};
+        to.dispatchEvent(new Event("input", { bubbles: true }));
+        amt.value = "0.5";
+        amt.dispatchEvent(new Event("input", { bubbles: true }));
+        document.getElementById("walletSendBtn").click();
+        return true;
+      })()`
+    );
+    await waitFor(() => mock.state.wallet.sends.length === 1, { timeout: 10000, label: "POST /wallet/send" });
+    check(
+      "wallet send posts destination + DERO amount",
+      mock.state.wallet.sends[0].to === BOB && mock.state.wallet.sends[0].amount === "0.5",
+      JSON.stringify(mock.state.wallet.sends[0])
+    );
+    const wmsg = await waitFor(
+      () =>
+        evalIn(
+          cdp,
+          sessionId,
+          `(() => { const m = document.getElementById("walletMsg"); return m && !m.hidden ? m.textContent : ""; })()`
+        ).then((v) => (/sent 0\.5 DERO/.test(v) ? v : null)),
+      { timeout: 8000, label: "wallet send confirmation" }
+    );
+    check("wallet send shows tx confirmation", /sent 0\.5 DERO · tx mockwtx/.test(wmsg), wmsg);
+    const balAfter = await waitFor(
+      () =>
+        evalIn(cdp, sessionId, `document.getElementById("walletBal").textContent`).then((v) =>
+          v === "0.73456" ? v : null
+        ),
+      { timeout: 8000, interval: 200, label: "balance refresh after send" }
+    );
+    check("balance refreshes after send", balAfter === "0.73456", `balance=${balAfter}`);
+
     // 5. Send a message through the UI.
     const SEND_TEXT = "hello from the side panel";
     await evalIn(

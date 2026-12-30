@@ -35,6 +35,24 @@ body{
 }
 .icon-btn:hover{color:var(--accent);border-color:var(--line);background:var(--panel2)}
 
+/* wallet strip */
+.wallet{padding:6px 10px 8px;background:var(--panel);border-bottom:1px solid var(--line);display:flex;flex-direction:column;gap:6px}
+.wallet-row{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.wallet-main{display:inline-flex;align-items:baseline;gap:6px;background:none;border:none;color:var(--fg);cursor:pointer;padding:0}
+.wallet-label{font:10px/1 var(--mono);color:var(--muted);text-transform:uppercase;letter-spacing:.6px}
+.wallet-bal{font:600 14px/1 var(--mono);color:var(--accent)}
+.wallet-actions{display:flex;gap:6px}
+.wallet-detail{display:flex;align-items:center;gap:6px}
+.wallet-addr{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wallet-send-form{display:flex;gap:6px;align-items:center}
+.wallet-send-form input{flex:1;min-width:0;background:var(--panel2);border:1px solid var(--line);color:var(--fg);border-radius:6px;padding:6px 8px;font:12px var(--mono)}
+#walletAmt{flex:0 0 84px}
+.wallet-send-form input:focus{outline:none;border-color:var(--accent)}
+.wallet-send-btn{padding:6px 12px;height:30px;font-size:12px}
+.wallet-msg{margin:0;font:11px/1.35 var(--mono);color:var(--muted);word-break:break-word}
+.wallet-msg.ok{color:var(--ok)}
+.wallet-msg.err{color:var(--danger)}
+
 /* banner */
 .banner{
   margin:8px 10px 0;padding:8px 10px;border:1px solid #5a4510;background:#221b08;

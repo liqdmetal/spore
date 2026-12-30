@@ -25,6 +25,9 @@ import {
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const EXT_DIR = path.resolve(__dirname, "..");
 const TOKEN = "real-daemon-token";
+// A real mainnet-format DERO address (bech32 checksum valid) the daemon's
+// dero.ValidateAddress accepts before it ever reaches the stub wallet RPC.
+const DEST = "dero1qywrzl2mc2juju4ryqassffu47pmevmns909jnrq9jurdpveyvh27qgke8uqz";
 
 const SPORE_BIN = process.env.SPORE_BIN;
 if (!SPORE_BIN || !fs.existsSync(SPORE_BIN)) {
@@ -33,7 +36,7 @@ if (!SPORE_BIN || !fs.existsSync(SPORE_BIN)) {
 }
 
 function startWalletStub() {
-  const state = { calls: [] };
+  const state = { calls: [], lastTransfer: null };
   const server = http.createServer((req, res) => {
     let body = "";
     req.on("data", (c) => (body += c));
@@ -44,12 +47,20 @@ function startWalletStub() {
       } catch {}
       const method = msg.method || "";
       state.calls.push(method);
+      if (method === "transfer") state.lastTransfer = msg.params || null;
+      let result = {};
+      if (method === "get_transfers") result = { entries: [] };
+      else if (method === "getaddress") {
+        result = { address: "dero1qyhfrd0pgtrwmnec9lzeqv38n4dj3q5zrtqrhqlaxngcucfj5vhnkqq6pn8fq" };
+      } else if (method === "getbalance") result = { balance: 123456, unlocked_balance: 100000 };
+      else if (method === "getheight") result = { height: 7504640 };
+      else if (method === "transfer") result = { txid: "realtx0001" };
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(
         JSON.stringify({
           jsonrpc: "2.0",
           id: msg.id ?? null,
-          result: method === "get_transfers" ? { entries: [] } : {},
+          result,
         })
       );
     });
@@ -154,6 +165,70 @@ async function main() {
       label: "get_transfers call on wallet RPC",
     });
     check("poll loop drove the daemon's get_transfers RPC", true, `rpc calls=${JSON.stringify(wallet.state.calls)}`);
+
+    // 3b. Wallet routes on the real daemon: read-only status and a plain send.
+    const wstRes = await fetch(base + "/wallet/status", { headers: { Authorization: "Bearer " + TOKEN } });
+    const wstText = await wstRes.text();
+    let wst = {};
+    try {
+      wst = JSON.parse(wstText);
+    } catch {}
+    check(
+      "/wallet/status reports address + balance on the real daemon",
+      wst.ok === true && wst.balance_human === "1.23456" && String(wst.address).startsWith("dero1q"),
+      `http=${wstRes.status} body=${wstText.slice(0, 140)}`
+    );
+    const wUnauth = await fetch(base + "/wallet/status");
+    check("/wallet/status without token is 401", wUnauth.status === 401, "status " + wUnauth.status);
+
+    const wbal = await waitFor(
+      () =>
+        cdp
+          .eval(
+            panel.sessionId,
+            `(() => { const s = document.getElementById("walletStrip"); return s && !s.hidden ? document.getElementById("walletBal").textContent : ""; })()`
+          )
+          .then((v) => (v === "1.23456" ? v : null)),
+      { timeout: 12000, interval: 250, label: "real-daemon wallet strip" }
+    );
+    check("panel wallet strip shows the real daemon balance", wbal === "1.23456", `balance=${wbal}`);
+    await cdp.eval(
+      panel.sessionId,
+      `(() => {
+        document.getElementById("walletSendToggle").click();
+        const to = document.getElementById("walletTo");
+        const amt = document.getElementById("walletAmt");
+        to.value = ${JSON.stringify(DEST)};
+        to.dispatchEvent(new Event("input", { bubbles: true }));
+        amt.value = "0.25";
+        amt.dispatchEvent(new Event("input", { bubbles: true }));
+        document.getElementById("walletSendBtn").click();
+        return true;
+      })()`
+    );
+    await waitFor(() => wallet.state.calls.includes("transfer"), { timeout: 12000, label: "transfer RPC via daemon" });
+    const lt = wallet.state.lastTransfer || {};
+    const tr0 = (lt.transfers || [])[0] || {};
+    check(
+      "daemon /wallet/send drove a plain transfer with the exact atomic amount",
+      tr0.destination === DEST && tr0.amount === 25000 && !("payload_rpc" in tr0),
+      JSON.stringify(lt).slice(0, 160)
+    );
+    const wsent = await waitFor(
+      () =>
+        cdp
+          .eval(
+            panel.sessionId,
+            `(() => { const m = document.getElementById("walletMsg"); return m && !m.hidden ? m.textContent : ""; })()`
+          )
+          .then((v) => (/sent 0\.25 DERO · tx realtx0001/.test(v) ? v : null)),
+      { timeout: 8000, label: "wallet send confirmation (real daemon)" }
+    );
+    check(
+      "panel shows wallet send confirmation from the real daemon",
+      /sent 0\.25 DERO · tx realtx0001/.test(wsent),
+      wsent
+    );
 
     // 4. Sending to an unpinned recipient surfaces the daemon's own refusal.
     await cdp.eval(

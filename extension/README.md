@@ -6,11 +6,17 @@ messaging. The extension is a UI: every message goes to the user's own local
 the ratchet state, the identity kit and the DERO wallet RPC connection. **The
 extension never holds a spore key or a wallet key.**
 
-> Status: v0.1.0, single-reviewer and unaudited — see
+> Status: v0.2.0, single-reviewer and unaudited — see
 > [docs/SECURITY_STATUS.md](../docs/SECURITY_STATUS.md).
 
 ## What it does
 
+- **DERO wallet strip**: balance + address from the daemon's wallet RPC
+  (`GET /wallet/status`, read-only) and a plain payment form
+  (`POST /wallet/send`, destination + whole DERO amount, 5-decimal precision).
+  The strip only appears when the daemon was started with `-wallet-rpc` and
+  `-allow-browser-spend`; the extension never asks for or stores the wallet
+  password — the daemon holds the wallet login.
 - Header status chip showing the daemon state: `connected`, `E2 off`
   (`spore web` started without `-e2-dir`), `send off` (E2 loaded but browser
   routes gated behind `-wallet-rpc` + `-allow-browser-spend`), or `offline`.
@@ -29,8 +35,9 @@ extension never holds a spore key or a wallet key.**
 
 ## Requirements
 
-- Desktop Chromium 116+ (Chrome, Edge, Brave). Firefox uses a different
-  sidebar API and is not covered by this manifest.
+- Desktop Chromium 116+ (Chrome, Edge, Brave). Firefox is not supported — it
+  uses a different sidebar API and background model, which would need a
+  separate manifest variant.
 - A `spore` binary built from this repo. The extension probes
   `GET /e2/status`, which was added alongside this extension (`cmd/spore/main.go`);
   older binaries answer 404 to the probe.
@@ -89,6 +96,15 @@ options.html/js    ──(chrome.runtime messages)──▶        │
 - **`/e2/status` is read-only.** Test connection and the header chip use it; it
   never calls the wallet or touches the recv cursor. Covering test:
   `cmd/spore/web_e2_status_test.go` (asserts no `recv-cursor` file is written).
+- **Wallet routes live in the daemon.** `GET /wallet/status` (read-only:
+  address + balance, never drains mail) and `POST /wallet/send` (plain
+  payload-less `transfer`, ringsize 0 = wallet default, 0-amount refused,
+  body capped at 4 KiB, 413 over cap) are built by `cmd/spore/webwallet.go`,
+  mounted only with `-wallet-rpc` + `-allow-browser-spend`, and sit behind the
+  same bearer check. Covering tests: `cmd/spore/web_wallet_test.go`
+  (5 tests) plus the real-daemon E2E below, which shows the daemon calling
+  `transfer` with the exact atomic amount (0.25 DERO → `amount: 25000`) and
+  no `payload_rpc`.
 - **Storage keys** (`chrome.storage.local`, not synced): `baseUrl`, `token`,
   `contacts`, `history`, `unread`.
 - **Permissions:** `sidePanel`, `storage`, `alarms`; host permissions are
@@ -106,14 +122,14 @@ options.html/js    ──(chrome.runtime messages)──▶        │
 
 ```bash
 cd extension
-node --test tests/                                  # API client + state helpers (16 tests)
-node tests/e2e-cdp.mjs                              # headless Chromium + mock spore web (12 checks)
-SPORE_BIN=/path/to/spore.exe node tests/e2e-real-daemon.mjs   # headless Chromium + real spore web + wallet stub (6 checks)
+node --test tests/                                  # API client + state helpers (18 tests)
+node tests/e2e-cdp.mjs                              # headless Chromium + mock spore web (17 checks)
+SPORE_BIN=/path/to/spore.exe node tests/e2e-real-daemon.mjs   # headless Chromium + real spore web + wallet stub (11 checks)
 ```
 
 - `tests/spore-api.test.mjs` — URL normalization, bearer auth, 401 mapping,
   send/recv shapes, server `{error}` in a 200, offline/timeout classification,
-  status descriptions, daemon start command.
+  status descriptions, daemon start command, wallet status/send routes.
 - `tests/state.test.mjs` — contact sanitization/dedupe, history sort + cap,
   incoming dedupe by txid (and by text when absent), nickname resolution, card
   formatting.
@@ -121,11 +137,14 @@ SPORE_BIN=/path/to/spore.exe node tests/e2e-real-daemon.mjs   # headless Chromiu
   CDP: status chip connected, send posts resolved contact address + text,
   outgoing bubble, composer clear, incoming poll render, receipt card without
   raw JSON, txid replay dedupe, wrong-token auth banner, options Test
-  connection.
+  connection, wallet strip balance + address, wallet send posts destination +
+  amount, tx confirmation, balance refresh after send.
 - `tests/e2e-real-daemon.mjs` — the real Go `spore web` binary behind the
   extension: `/e2/status` gating, 401 without token, poll loop hits
   `get_transfers` on the wallet RPC, unpinned-recipient refusal text reaches
-  the panel, and a refused send adds no outgoing bubble.
+  the panel, a refused send adds no outgoing bubble, `/wallet/status` reports
+  address + balance, `/wallet/send` drives a plain `transfer` with the exact
+  atomic amount, panel shows the send confirmation.
 
 The headless tests load the extension through the CDP
 `Extensions.loadUnpacked` command (needs `--enable-unsafe-extension-debugging`,
@@ -149,5 +168,7 @@ when present because branded Chrome 137+ ignores `--load-extension`; set
   wallet compromise becomes a message compromise). A self-contained mode would
   compile the pure-Go crypto core to WASM in an offscreen document with keys
   encrypted at rest in IndexedDB.
-- **Firefox** would need a `sidebar_action` manifest variant and background
-  script instead of a service worker.
+- **Wallet strip is DERO-only and daemon-custodied today.** It reads the
+  daemon's `-wallet-rpc`; no Solana/EVM wallet signing exists yet (EVM carrier
+  wiring lands in a later phase, with the mailbox deployment listed in
+  `docs/ROADMAP-PRODUCTION.md`).

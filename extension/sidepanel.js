@@ -21,6 +21,10 @@ let sending = false;
 let lastStatus = null;
 /** @type {string | null} */
 let lastError = null;
+/** @type {any} */
+let wallet = null;
+let walletBusy = false;
+let lastWalletFetch = 0;
 /** @type {chrome.runtime.Port | null} */
 let port = null;
 let reconnectTimer = null;
@@ -46,6 +50,7 @@ function hideBanner() {
 }
 
 function applyConn() {
+  renderWallet();
   if (lastError) {
     setChip("off", "offline", lastError);
     showBanner(lastError, { error: true });
@@ -64,6 +69,85 @@ function applyConn() {
     return;
   }
   setChip("off", "checking…", "Checking your local spore web daemon");
+}
+
+// ---------- DERO wallet strip (balance + plain payment via the daemon) ----------
+
+function showWalletMsg(text, kind) {
+  const el = $("walletMsg");
+  if (!text) {
+    el.hidden = true;
+    el.textContent = "";
+    return;
+  }
+  el.hidden = false;
+  el.className = "wallet-msg" + (kind ? " " + kind : "");
+  el.textContent = text;
+}
+
+function renderWallet() {
+  const strip = $("walletStrip");
+  const enabled = !!(lastStatus && lastStatus.wallet);
+  if (!enabled || !wallet) {
+    strip.hidden = true;
+    return;
+  }
+  strip.hidden = false;
+  $("walletBal").textContent = wallet.balance_human ?? "0";
+  $("walletBal").title = `${wallet.balance_human ?? "0"} DERO total, ${wallet.unlocked_human ?? "?"} unlocked`;
+  $("walletAddr").textContent = wallet.address || "";
+}
+
+async function refreshWallet(force = false) {
+  if (!lastStatus || !lastStatus.wallet) {
+    renderWallet();
+    return;
+  }
+  if (!force && Date.now() - lastWalletFetch < 8000) return;
+  lastWalletFetch = Date.now();
+  let r;
+  try {
+    r = await chrome.runtime.sendMessage({ type: "spore:wallet-status" });
+  } catch (e) {
+    r = { ok: false, error: String(e?.message || e) };
+  }
+  if (r && r.ok && r.wallet) {
+    wallet = r.wallet;
+    renderWallet();
+  } else if (!wallet) {
+    $("walletStrip").hidden = true;
+  }
+}
+
+function updateWalletSendBtn() {
+  $("walletSendBtn").disabled = walletBusy || !$("walletTo").value.trim() || !$("walletAmt").value.trim();
+}
+
+async function doWalletSend(ev) {
+  ev.preventDefault();
+  if (walletBusy) return;
+  const to = $("walletTo").value.trim();
+  const amount = $("walletAmt").value.trim();
+  if (!to || !amount) return;
+  walletBusy = true;
+  updateWalletSendBtn();
+  showWalletMsg("sending…", "");
+  let r;
+  try {
+    r = await chrome.runtime.sendMessage({ type: "spore:wallet-send", to, amount });
+  } catch (e) {
+    r = { ok: false, error: String(e?.message || e) };
+  }
+  walletBusy = false;
+  if (r && r.ok) {
+    $("walletTo").value = "";
+    $("walletAmt").value = "";
+    showWalletMsg(`sent ${r.amount_human || amount} DERO · tx ${shortAddr(r.txid || "")}`, "ok");
+    await refreshWallet(true);
+  } else {
+    showWalletMsg((r && r.error) || "send failed", "err");
+  }
+  updateWalletSendBtn();
 }
 
 // ---------- rendering ----------
@@ -198,6 +282,7 @@ async function refreshStatus() {
     lastError = (r && r.error) || "spore web is not reachable";
   }
   applyConn();
+  refreshWallet();
 }
 
 async function copyText(text, btn) {
@@ -239,7 +324,10 @@ function connectPort() {
       if (m.ok) {
         lastError = null;
         if (!lastStatus) refreshStatus();
-        else applyConn();
+        else {
+          applyConn();
+          refreshWallet();
+        }
       } else {
         lastStatus = null;
         lastError = m.error || "spore web is not reachable";
@@ -308,6 +396,21 @@ function bind() {
       await chrome.runtime.sendMessage({ type: "spore:clear-history" });
     } catch {}
   });
+  $("walletToggle").addEventListener("click", () => {
+    const d = $("walletDetail");
+    d.hidden = !d.hidden;
+  });
+  $("walletCopyAddr").addEventListener("click", (ev) => copyText(wallet?.address || "", ev.currentTarget));
+  $("walletSendToggle").addEventListener("click", () => {
+    const f = $("walletSendForm");
+    f.hidden = !f.hidden;
+    $("walletSendToggle").setAttribute("aria-expanded", String(!f.hidden));
+    showWalletMsg("");
+    if (!f.hidden) $("walletTo").focus();
+  });
+  $("walletSendForm").addEventListener("submit", doWalletSend);
+  $("walletTo").addEventListener("input", updateWalletSendBtn);
+  $("walletAmt").addEventListener("input", updateWalletSendBtn);
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") {
       if (!port) connectPort();

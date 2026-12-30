@@ -6,11 +6,14 @@
 // options page and (for tests) Node.
 //
 // Wire contract (cmd/spore/main.go):
-//   GET  /e2/status   -> { ok, e2, can_send, can_recv, chain }   (read-only probe)
-//   GET  /e2/recv     -> [{ txid, text, card? }]                  (advances cursor!)
-//   POST /e2/send     -> { txid, session } | { error }            body { to, msg }
+//   GET  /e2/status      -> { ok, e2, can_send, can_recv, wallet, chain }  (read-only probe)
+//   GET  /e2/recv        -> [{ txid, text, card? }]                  (advances cursor!)
+//   POST /e2/send        -> { txid, session } | { error }            body { to, msg }
+//   GET  /wallet/status  -> { ok, chain, address, balance_human, … } (read-only wallet probe)
+//   POST /wallet/send    -> { txid, amount_human, to } | { error }   body { to, amount }
 // Every data route requires `Authorization: Bearer <token>` when the daemon
-// was started with -token.
+// was started with -token. Wallet routes exist only when the daemon runs with
+// -wallet-rpc AND -allow-browser-spend (status.wallet).
 
 export const DEFAULT_BASE_URL = "http://127.0.0.1:19192";
 
@@ -156,6 +159,17 @@ export class SporeClient {
   /** Send one forward-private message to an address or saved contact nickname. */
   async send(to, msg) {
     const r = await this.request("POST", "/e2/send", { to, msg }, { timeoutMs: 95000 });
+    return r || {};
+  }
+
+  /** Read-only wallet probe (address, balance). Never spends, never moves the recv cursor. */
+  async walletStatus({ timeoutMs = 12000 } = {}) {
+    return this.request("GET", "/wallet/status", undefined, { timeoutMs });
+  }
+
+  /** Send a plain DERO payment from the daemon's local wallet. `amount` is a whole-unit decimal string ("1.25"). */
+  async walletSend(to, amount) {
+    const r = await this.request("POST", "/wallet/send", { to, amount }, { timeoutMs: 95000 });
     return r || {};
   }
 }

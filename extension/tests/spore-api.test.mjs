@@ -147,3 +147,48 @@ test("startCommand contains every required daemon flag", () => {
     assert.ok(cmd.includes(flag), `startCommand missing ${flag}: ${cmd}`);
   }
 });
+
+test("walletStatus()/walletSend() use the wallet routes with auth; status exposes wallet flag", async () => {
+  const mock = await startMockServer({ token: "wt" });
+  try {
+    const client = new SporeClient({ baseUrl: mock.url, token: "wt" });
+    const st = await client.status();
+    assert.equal(st.wallet, true);
+
+    const w = await client.walletStatus();
+    assert.equal(w.ok, true);
+    assert.equal(w.balance_human, "1.23456");
+    assert.equal(w.unlocked_human, "1");
+    assert.equal(mock.state.recvCalls, 0, "wallet probe must not drain mail");
+
+    const r = await client.walletSend(w.address, "0.5");
+    assert.match(r.txid, /^mockwtx/);
+    assert.equal(r.amount_human, "0.5");
+    assert.deepEqual(mock.state.wallet.sends, [{ to: w.address, amount: "0.5" }]);
+
+    const w2 = await client.walletStatus();
+    assert.equal(w2.balance_human, "0.73456");
+
+    await assert.rejects(() => client.walletSend(w.address, "0"), (e) => {
+      assert.equal(e.kind, "server");
+      assert.match(e.message, /invalid amount/);
+      return true;
+    });
+    await assert.rejects(() => client.walletSend("nope", "1"), (e) => {
+      assert.equal(e.kind, "server");
+      assert.match(e.message, /invalid address/);
+      return true;
+    });
+
+    const bad = new SporeClient({ baseUrl: mock.url, token: "wrong" });
+    await assert.rejects(() => bad.walletStatus(), (e) => e.kind === "auth" && e.status === 401);
+  } finally {
+    await mock.close();
+  }
+});
+
+test("describeStatus still maps when the wallet flag is absent (older daemon)", () => {
+  const d = describeStatus({ ok: true, e2: true, can_send: true, can_recv: true, chain: "dero" });
+  assert.equal(d.ok, true);
+  assert.equal(d.label, "connected");
+});
