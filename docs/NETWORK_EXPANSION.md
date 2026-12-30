@@ -15,7 +15,8 @@
 > | A2b | Real Base RPC + deployed mailbox round trip | `[ ]` needs A1 |
 > | A5 | Extension panel EVM receive rendering against a real chain | `[ ]` needs A2b (the panel already renders EVM replies from `/e2/recv` via the shared compactor path; unverified end to end) |
 > | A3 | Solana second-party confirmation receipt | `[ ]` blocked: a second person's wallet on their own machine |
-> | B1 | Zcash shielded memo carrier | `[ ]` **next**: feasibility pass — lightwalletd gRPC vs pure-Go (ZIP-302) memo transport, 74-byte pointer fit, what the shielded pool hides |
+> | B1 | Zcash shielded memo carrier — feasibility | `[x]` findings below: feasible as a **Zallet wallet-RPC carrier** (like DERO's wallet RPC), not as a pure-Go light client (building the shielded tx needs librustzcash; a light mode would be a Rust sidecar) |
+> | B1a | Zcash carrier implementation: `internal/zec` Zallet JSON-RPC client (`z_sendmany` memo hex + opid poll; memo read via wallet history) with stub-RPC tests | `[ ]` **next**; live verification needs a running Zallet wallet build + Zebra node |
 > | B2 | Namada shielded memo carrier | `[ ]` |
 > | B3 | Zano encrypted attachment carrier | `[ ]` |
 > | B4 | Penumbra / Aleo / Aztec | `[ ]` watch-only: needs the sidecar architecture decision first |
@@ -81,6 +82,44 @@ spore, hides who paid whom.
 
 Recommended order inside Phase B: **Zcash → Namada → Zano**, then re-evaluate
 Penumbra/Aztec/Aleo once the sidecar architecture question is settled.
+
+### B1 findings — Zcash shielded memo (desk pass, no live run)
+
+Checked against the Zallet Book, the Zcash RPC docs and the lightwallet-protocol
+proto (2026-12-30):
+
+- **Memo room:** the encrypted memo is always 512 bytes, zero-padded, hex on
+  the RPC (`z_sendmany` `amounts[].memo`, up to 1024 hex chars). The 74-byte
+  spore pointer fits with room to spare; the pool hides sender, amount and
+  memo from everyone but the recipient.
+- **Wallet daemon changed:** zcashd reached its End-of-Support halt on
+  18 July 2026; the wallet side is **Zallet** (JSON-RPC, same `z_sendmany`
+  style), the node side Zebra.
+- **Send path fits the spore pattern:** `z_sendmany` takes a `memo` hex string
+  and is asynchronous — it returns an `opid-…`; poll
+  `z_getoperationstatus`/`z_getoperationresult` for `result.txid`. That is the
+  same shape as the DERO wallet-RPC carrier (daemon holds the key, spore only
+  speaks HTTP JSON). Available in wallet builds of Zallet.
+- **Pure-Go light client is not available:** lightwalletd / Zaino expose
+  `SendTransaction` (it only relays raw transaction bytes) plus compact blocks;
+  building and proving the shielded transaction needs librustzcash (Rust) — the
+  public Go/Rust hybrids all ship a Rust bridge sidecar. spore stays a static
+  pure-Go binary only if it talks to Zallet, not if it builds transactions.
+- **Receive path has a gap to verify:** `z_listreceivedbyaddress` is listed as
+  *not yet implemented* in Zallet (issue #84); the CHANGELOG shows memos (full
+  512-byte hex) on `z_listtransactions` / `z_viewtransaction`. The carrier
+  should read memos from wallet tx history and match `route ‖ cid` +
+  deadline, not assume `z_listreceivedbyaddress`.
+- **Unknowns that need a live wallet:** whether a zero-value memo-only output is
+  accepted (zecd documents it, Zallet docs do not), the exact history entry
+  shape / sync gate (`z_getbalances` and friends refuse while syncing), and the
+  default privacy policy (`FullPrivacy`).
+
+Verdict: **go** for a Zallet wallet-RPC carrier (`internal/zec`: `z_sendmany`
+with the pointer as memo hex, opid polling, memo scan from history), designed
+exactly like the DERO wallet RPC carrier; **no-go** for a self-contained
+light-client carrier without a sidecar decision. Live receipt gates B1a, not
+the design.
 
 ## 4. Phase C — cheap seams on chains we already carry
 

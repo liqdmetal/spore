@@ -204,5 +204,6 @@ and needs one real mainnet receipt before it is called live.
 (stub JSON-RPC node tests), and the extension panel routes that unsigned tx
 through the connected Phantom/MetaMask/Rabby wallet, refusing a wrong-chain
 wallet before signing (mock EIP-6963 E2E). Real Base run still gated on A1.
-Next check: B1 (Zcash shielded-memo feasibility), then A1 when a funded
-deployer key is available.
+Next check: B1a (`internal/zec` Zallet JSON-RPC carrier; B1 desk pass found
+Zcash feasible only as a wallet-RPC carrier, not a pure-Go light client), then
+A1 when a funded deployer key is available.
