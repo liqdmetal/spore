@@ -17,8 +17,8 @@
 > | A3 | Solana second-party confirmation receipt | `[ ]` blocked: a second person's wallet on their own machine |
 > | B1 | Zcash shielded memo carrier — feasibility | `[x]` findings below: feasible as a **Zallet wallet-RPC carrier** (like DERO's wallet RPC), not as a pure-Go light client (building the shielded tx needs librustzcash; a light mode would be a Rust sidecar) |
 > | B1a | Zcash E2 carrier | `[x]` Verified Ironwood delivery and body expiry on testnet, blocked-contact handling in local E2 tests and wallet privacy policy with unsigned controls. Testnet only. |
-> | B2 | Namada shielded memo carrier | `[~]` Shielded local Firefox send, pinned peer retrieval and expiry verified. Public testnet pending. |
-> | B3 | Zano wallet comment carrier | `[~]` Public testnet Firefox delivery, peer retrieval, blocking, expiry and wallet pagination verified. Live v2 pending. |
+> | B2 | Namada shielded memo carrier | `[~]` Shielded local v1 and v2 delivery, extension UI, history sync and expiry verified. Public testnet pending. |
+> | B3 | Zano wallet comment carrier | `[~]` Public testnet v1 and v2 delivery, extension UI, history sync, blocking, expiry and pagination verified. |
 > | B4 | Penumbra / Aleo / Aztec | `[ ]` watch-only: needs the sidecar architecture decision first |
 > | C1 | EVM chains beyond Base (same contract, one deploy per chain id) | `[ ]` after A1 |
 > | D1 | `derohe-rs` `wasm-light-client` address/key check in the extension | `[ ]` optional |
@@ -164,7 +164,7 @@ Funding check (2026-12-30). The [official faucet](https://docs.zano.org/docs/bui
 
 Bob's wallet showed the comment while pending. Spore ignored it until confirmation, then returned one matching message. The wallet reported `show_sender=false` and no remote addresses. The 3,418-byte raw transaction contained neither the literal comment, its prefix nor the binary pointer. This checks literal disclosure only. The lab endpoint verified the pinned Alice identity and decrypted the expected body from a shared local disk store. Explicit deletion of the 268-byte encrypted body returned `ErrNotFound` on the next read. The encrypted on-chain comment persists.
 
-The second testnet send at block 5669 used another 0.1 tZANO plus a 0.01 fee. Bob's wallet showed the expected comment, no remote addresses and `show_sender=false` for `b18231d174f6bfd08bd4a84d94810a5335804467d41b7393489d7b2abbeb3f1d`. After the Firefox send below, three one-row pages from the live recipient wallet RPC matched the full query in order, with distinct transaction IDs and correct zero-based indices. This checked pagination with a reduced page size. All three comments carried v1 pointers. Live v2 delivery remains open.
+The second testnet send at block 5669 used another 0.1 tZANO plus a 0.01 fee. Bob's wallet showed the expected comment, no remote addresses and `show_sender=false` for `b18231d174f6bfd08bd4a84d94810a5335804467d41b7393489d7b2abbeb3f1d`. After the Firefox send below, three one-row pages from the live recipient wallet RPC matched the full query in order, with distinct transaction IDs and correct zero-based indices. This checked pagination with a reduced page size. All three comments carried v1 pointers. See the later v2 test below.
 
 ### Cross-host checks and wallet integration
 
@@ -185,7 +185,20 @@ The Namada block contained a MASP fee event. A byte search found no literal poin
 
 Each wallet pair stayed on its chain host. The harness copied the confirmed recipient wallet record to a read-only inbox adapter on the other machine. The encrypted body stayed in the sender's disk store and was fetched automatically by the receiver via `peer://` over an SSH tunnel. The receiver used independent keys and a pinned contact. After restarting the receiving daemons and Firefox, the same records produced zero additional messages. No duplicate payments were made. The regression test `TestBrowserTestWalletPeerDelivery` uses wallet fixtures with real peer transport and checks blocking, unblocking and duplicate suppression.
 
-The [Housefire chain ID](https://docs.namada.net/networks/testnets) is `housefire-alpaca.cc0d3e0c033be`. Neither rig obtained a verifiable status from the 17 unique HTTPS endpoints in the [chain registry](https://github.com/namada-net/namada-chain-registry/blob/main/_testnets/namadahousefire/chain.json) and [ecosystem list](https://github.com/luminara-hub/namada-ecosystem/blob/main/user-and-dev-tools/testnet/housefire/rpc.json). Public Namada delivery remains open. Require a matching chain ID, fresh advancing blocks and a separate testnet wallet before attempting a public send. Keep the local fixture client restricted to its lab.
+### Chromium extension and Iroh v2 (2026-12-30)
+
+Unpacked the MV3 extension into fresh headless Chromium profiles. The test saved the daemon settings in the options page, opened the extension’s side-panel HTML directly, submitted the composer and matched the text in the receiving thread. This exercised the extension service worker and controls. Browser toolbar activation and store installation remain untested.
+
+| Network | Height | Confirmed transaction or batch |
+| --- | ---: | --- |
+| Zano public testnet | 5684 | `8c7a33879e71507860920cb4dd85cdd76c804daf9267925a144cefd5f3a386b9` |
+| Namada isolated lab | 586 | `623D4DA32178D3A7AC91A5C9391D27E044D27A40A7AE81A16C29C4E757CA3544` |
+
+Both receivers fetched ciphertext from the other machine with independent Iroh stores and out-of-band provider tickets. Direct LAN UDP required temporary rules limited to the other rig and the provider port. The Zano comment was 151 characters with a v2 pointer. The Namada shielded memo contained a 106-byte v2 pointer. The first local payment exceeded the available balance. After confirming no inclusion, a fresh sender used 0.05 lab NAM with a 50,000 gas limit. Simulation and execution both used 39,152 units.
+
+The UI test used a filtered confirmed record for each wallet. A separate [read-only SSH sync](../tools/test-wallet/README.md) retrieved four confirmed Zano records and two Namada notes, including both matching v2 records. No continuous job was left running. Earlier expiry checks do not prove Iroh blob deletion or removal from other caches.
+
+The [Housefire chain ID](https://docs.namada.net/networks/testnets) is `housefire-alpaca.cc0d3e0c033be`. Neither rig obtained a verifiable status from the 17 unique HTTPS endpoints in the [chain registry](https://github.com/namada-net/namada-chain-registry/blob/main/_testnets/namadahousefire/chain.json) and [ecosystem list](https://github.com/luminara-hub/namada-ecosystem/blob/main/user-and-dev-tools/testnet/housefire/rpc.json). A later check found 16 distinct HTTPS URLs after trimming trailing slashes. Neither rig received a usable status from any of them. Public Namada delivery remains open. Require a matching chain ID, fresh advancing blocks and a separate testnet wallet before attempting a public send. Keep the local fixture client restricted to its lab.
 
 ## 4. Phase C — cheap seams on chains we already carry
 

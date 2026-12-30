@@ -6,7 +6,7 @@
 
 This revision passed local Windows/MSVC Rust unit and process-level loopback tests, a release-binary loopback transfer with four concurrent add processes and four parallel GET processes, and the Go Iroh-store / CLI-configuration checks. CI and release matrices are configured, but no hosted run was performed. Clippy was not installed in the local Rust toolchain, so the local quality script reported it as skipped.
 
-No public-network test was run. Iroh `1.2.0` and `iroh-blobs 0.103.0` are pinned; `iroh-blobs` is pre-1.0. Treat this as an experimental transport until dependency maturity, public-network behavior, recovery, and security have been independently reviewed.
+No public-network test was run. Iroh `1.2.0` and `iroh-blobs 0.103.1` are pinned; `iroh-blobs` is pre-1.0. Treat this as an experimental transport until dependency maturity, public-network behavior, recovery, and security have been independently reviewed.
 
 ## Network and security model
 
@@ -16,7 +16,7 @@ A provider ticket is an address, not an access-control token. A peer with the ti
 
 The `info` command prints a diagnostic endpoint ticket and closes that endpoint; it is not a live provider. `blob serve` prints its current `provider_ticket` and keeps the endpoint running. Share the live ticket from `blob serve` over a separate trusted channel; replace it if the provider's reachable address changes.
 
-Wraps Iroh `1.2.0` and `iroh-blobs 0.103.0` (MIT/Apache-2.0).
+Wraps Iroh `1.2.0` and `iroh-blobs 0.103.1` (MIT/Apache-2.0).
 
 ## CLI contract
 
@@ -90,7 +90,7 @@ GitHub Actions CI is configured to run format, Clippy, all-target tests, and a r
 
 Control requests and response bodies use bounded files under the store root. On Unix, the sidecar creates private directories/files; on Windows it relies on inherited user-profile ACLs. Blob payloads are not encrypted at rest by this sidecar.
 
-`iroh-blobs 0.103.0` is pre-1.0 and no public-network, relay, NAT, or crash-recovery test has been performed. `blob rm` is not implemented: deleting a local copy cannot erase copies another node has fetched.
+`iroh-blobs 0.103.1` is pre-1.0 and no public-network, relay, NAT, or crash-recovery test has been performed. `blob rm` is not implemented: deleting a local copy cannot erase copies another node has fetched.
 
 ## Supported E2 body path in Spore
 

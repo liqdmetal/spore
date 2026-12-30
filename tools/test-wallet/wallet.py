@@ -158,11 +158,14 @@ def namada(q):
     source = os.environ["SPORE_LAB_SOURCE"]
     subprocess.run(base + ["shielded-sync", "--viewing-keys", source] + node,
                    check=True, capture_output=True, timeout=20)
+    profile = os.environ.get("SPORE_LAB_PAYMENT", "standard")
+    require(profile in ("standard", "small"))
+    amount, gas = ("0.05", "50000") if profile == "small" else ("0.2", "100000")
     with tempfile.NamedTemporaryFile() as f:
         f.write(memo)
         f.flush()
         tx = subprocess.run(base + ["transfer", "--source", source, "--target", q["to"],
-                            "--amount", "0.2", "--token", "nam", "--gas-limit", "100000"] + node,
+                            "--amount", amount, "--token", "nam", "--gas-limit", gas] + node,
                             check=True, capture_output=True, timeout=65,
                             env=dict(os.environ, SPORE_TEST_MEMO=f.name))
     require(b"successfully applied" in tx.stdout)
@@ -170,7 +173,10 @@ def namada(q):
 
 
 def main():
+    require(sys.argv[1:] in ([], ["--list-only"]))
     q = json.load(sys.stdin)
+    if sys.argv[1:]:
+        require(q["action"] == "list")
     require(q["network"] == os.environ["SPORE_TEST_NETWORK"])
     require(q["action"] in ("status", "list", "post"))
     if q["action"] == "post":

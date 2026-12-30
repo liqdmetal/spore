@@ -129,7 +129,7 @@ func TestIrohIndexRejectsMalformedLocators(t *testing.T) {
 }
 
 func TestIrohProbeRequiresPortableMinimalSidecar(t *testing.T) {
-	valid := []byte("spore-iroh 0.1.0; " + requiredIrohCapabilities + "; iroh 1.2.0 / iroh-blobs 0.103.0")
+	valid := []byte("spore-iroh 0.1.0; " + requiredIrohCapabilities + "; iroh 1.2.0 / iroh-blobs 0.103.1")
 	if err := validateIrohVersion(valid); err != nil {
 		t.Fatalf("valid capability marker rejected: %v", err)
 	}

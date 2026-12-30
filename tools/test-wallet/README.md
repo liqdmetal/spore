@@ -37,7 +37,19 @@ Build the local reader in Spore with `cargo build --locked --manifest-path tools
 | `SPORE_LAB_SCANNER` | Absolute path to the built scan_lab executable |
 | `SPORE_LAB_START` | First relevant block height |
 
-The transfer spends 0.2 local NAM plus a shielded fee with a gas limit of 100,000. The lab reader is deliberately narrow. It reads the wallet's own viewing key, checks application results and recognizes a single MASPv5 section in a single transaction per block. Use a window of at most 1,024 blocks. This fixture parser does not support general public chain traffic. A production client needs a full transaction decoder and durable scan progress.
+The default transfer spends 0.2 local NAM plus a shielded fee with a gas limit of 100,000. For the smaller lab payment set `SPORE_LAB_PAYMENT=small` (0.05 NAM and 50,000 gas). Simulate first. There is no automatic fallback or retry. The lab reader is deliberately narrow. It reads the wallet's own viewing key, checks application results and recognizes a single MASPv5 section in a single transaction per block. Use a window of at most 1,024 blocks. This fixture parser does not support general public chain traffic. A production client needs a full transaction decoder and durable scan progress.
+
+## Read-only SSH sync
+
+Use a private directory on each receiving host. Install executable `inbox.py` there and point the receiving daemon’s `-test-wallet` at it with `SPORE_TEST_NETWORK` set. Keep browser spending disabled. The inbox only handles list requests. Go validates pointer contents, applies its height cursor and checks pinned contacts.
+
+On the wallet host, provide a trusted executable wrapper that sets the test wallet environment and runs `wallet.py --list-only` as the recipient. Use a restricted SSH command for that account. On the receiver, run the import as the inbox owner. Configure verified SSH aliases and least-privilege accounts before running this on the operator machine with Node.js.
+
+```sh
+node sync.mjs zano wallet-host /path/to/list-wrapper receiver-host /path/to/inbox.py 3
+```
+
+Use `namada` for the isolated lab. The optional count defaults to one and is capped at 60, with 30 seconds between runs. Each run replaces the previous snapshot with the complete configured scan window. Keep that window wide enough to cover unread messages. Import checks the network, page shape, positive heights and size before atomic replacement. Treat snapshots as sensitive wallet metadata. SSH carries the pointer records, while ciphertext retrieval still requires a reachable store. For v2 use `-store iroh://` and exchange [provider tickets](../iroh-carrier/README.md) privately.
 
 ## Local protocol
 

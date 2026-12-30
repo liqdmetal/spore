@@ -37,7 +37,7 @@ use tokio::{
 const VERSION: &str = concat!(
     "spore-iroh ",
     env!("CARGO_PKG_VERSION"),
-    "; capabilities=e2-locator-v2,endpoint-minimal; iroh 1.2.0 / iroh-blobs 0.103.0"
+    "; capabilities=e2-locator-v2,endpoint-minimal; iroh 1.2.0 / iroh-blobs 0.103.1"
 );
 pub(crate) const MAX_BODY_BYTES: usize = 20 * 1024 * 1024;
 const MAX_HASH_ARGUMENT_BYTES: usize = 128;
