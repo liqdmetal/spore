@@ -16,7 +16,7 @@
 > | A5 | Extension panel EVM receive rendering against a real chain | `[ ]` needs A2b (the panel already renders EVM replies from `/e2/recv` via the shared compactor path; unverified end to end) |
 > | A3 | Solana second-party confirmation receipt | `[ ]` blocked: a second person's wallet on their own machine |
 > | B1 | Zcash shielded memo carrier — feasibility | `[x]` findings below: feasible as a **Zallet wallet-RPC carrier** (like DERO's wallet RPC), not as a pure-Go light client (building the shielded tx needs librustzcash; a light mode would be a Rust sidecar) |
-> | B1a | Zcash carrier implementation: `internal/zec` Zallet JSON-RPC client (`z_sendmany` memo hex + opid poll; memo read via wallet history) with stub-RPC tests | `[ ]` **next**; live verification needs a running Zallet wallet build + Zebra node |
+> | B1a | Zcash carrier: `internal/zec` Zallet JSON-RPC client + carrier wiring | `[~]` client done and stub-RPC tested: `SendMemo` (z_sendmany with memo hex, decimal amount as a JSON number), `OperationStatus` / `WaitSend` (opid poll → txid, failed/cancelled/timeout handled), `ReceiveMemos` (z_listreceivedbyaddress) + `DecodeMemo` (512-byte zero padding stripped), 401 surfaced. Remaining: wire it as an E2 carrier (codec + e2 chain flag) and live-verify with a Zallet wallet build + Zebra node |
 > | B2 | Namada shielded memo carrier | `[ ]` |
 > | B3 | Zano encrypted attachment carrier | `[ ]` |
 > | B4 | Penumbra / Aleo / Aztec | `[ ]` watch-only: needs the sidecar architecture decision first |
