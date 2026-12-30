@@ -3,21 +3,38 @@
 Release notes per tag, newest first. Binaries are stamped with
 `git describe --tags --always` at build time (`spore version` prints it).
 
-## Solana mailbox redeployed (2026-12-29)
+## v0.17.0 — the fail-closed release (2026-12-30)
 
-The Solana mailbox is live on mainnet again after the 2026-11-09 closure: rebuilt for SBPF v3 (83,312 bytes, platform-tools v1.58) and deployed at `7Qnb44A6Uatp5H9ZbyykyCkFKtcFgqDbMYbhLNxTLqxf`; `internal/solana.DefaultProgramID` now points at it. `inboxToIncoming` skips burned (zero-length) slots so a restarted receiver does not pay for a redundant burn or warn about a legacy frame. The first mainnet E2 delivery, decryption and burn receipt (delivery `38ai2Rym…`, burn `Bg2jRu4j…`, finalized empty slot) is recorded in `docs/LIVE_CHAIN_WALKTHROUGH.md`; both endpoints ran on one host. No wire-format change.
+11 commits, 54 files, +1,086/−576 vs `v0.16.0`. Receive paths now fail closed on first contact, and the Solana mailbox is live on mainnet again after its November closure.
 
-## Post-v0.16.0 security hardening (2026-12-28)
+### Fail-closed receives (P0-6, P1-1)
 
-Receive paths now fail closed on first contact. `msg recv` requires its local
-`-key` and at least one out-of-band `-pin`; mailbox receive rejects signed
-mail until a sender pin is configured; `msg recv-e2` and `fabric subscribe`
-require a verified pinned contact bundle in `-maildb` before accepting that
-peer's handshake or messages. On DERO, native unsigned whispers are refused by
-default; `-allow-unauthenticated-dero` is the explicit compatibility opt-in.
-Unpinned E2 first contact can be enabled only with `-allow-unpinned-e2`.
-Signed DERO envelopes still require a pinned signer, including when native
-unsigned whispers are opted in. No wire-format change.
+`msg recv` requires its local `-key` and at least one out-of-band `-pin`;
+mailbox receive rejects signed mail until a sender pin is configured;
+`msg recv-e2` and `fabric subscribe` require a verified pinned contact bundle
+in `-maildb` before accepting that peer's handshake or messages. On DERO,
+native unsigned whispers are refused by default; `-allow-unauthenticated-dero`
+is the explicit compatibility opt-in. Unpinned E2 first contact can be enabled
+only with `-allow-unpinned-e2`. Signed DERO envelopes still require a pinned
+signer, including when native unsigned whispers are opted in. No wire-format
+change; the previous behavior remains available only behind the named flags.
+
+### Solana mailbox redeployed (P1-3, P0-3)
+
+Rebuilt for SBPF v3 (83,312 bytes, platform-tools v1.58) and deployed on
+mainnet at `7Qnb44A6Uatp5H9ZbyykyCkFKtcFgqDbMYbhLNxTLqxf`;
+`internal/solana.DefaultProgramID` now points at it. `inboxToIncoming` skips
+burned (zero-length) slots, so a restarted receiver does not pay for a
+redundant burn or warn about a legacy frame. The first mainnet E2 delivery,
+decryption and burn receipt (delivery `38ai2Rym…`, burn `Bg2jRu4j…`, finalized
+empty slot) is recorded in `docs/LIVE_CHAIN_WALKTHROUGH.md`; both endpoints
+ran on one host. No wire-format change.
+
+### Privacy guide and release tooling (P1-2, P0-7)
+
+`docs/CHAIN_PRIVACY.md` states what each of ten carriers exposes.
+`scripts/release-reproduce.sh` rebuilds the six binaries of a tag from a
+scratch worktree and compares their digests with the published assets.
 
 ## v0.16.0 — the swarm release (2026-12-27)
 
