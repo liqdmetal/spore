@@ -195,6 +195,17 @@ func e2Carrier(fs *flag.FlagSet) (ratchetwire.ChainCarrier, error) {
 		}
 		return ""
 	}
+	switch name := strings.ToLower(value("chain")); name {
+	case "namada", "zano":
+		if value("auto-ack") == "true" || value("allow-unpinned-e2") == "true" {
+			return ratchetwire.ChainCarrier{}, errors.New("test wallets require pinned receive and no automatic replies")
+		}
+		wallet, err := newTestWallet(name, value("test-wallet"))
+		if err != nil {
+			return ratchetwire.ChainCarrier{}, err
+		}
+		return wallet.carrier(), nil
+	}
 	if strings.EqualFold(value("chain"), "zec") {
 		if value("auto-ack") == "true" {
 			return ratchetwire.ChainCarrier{}, errors.New("zec: automatic paid replies disabled")
@@ -407,7 +418,8 @@ func trimTrailingNewline(b []byte) []byte {
 
 func e2Common(fs *flag.FlagSet) {
 	fs.String("config", "", "config file path (default ~/.spore/config.json or $SPORE_CONFIG)")
-	fs.String("chain", "dero", "pointer carrier: dero|evm|solana|nostr|bitcoin|cosmos|ton|tron|lora|zec (xmr unsupported)")
+	fs.String("chain", "dero", "pointer carrier: dero|evm|solana|nostr|bitcoin|cosmos|ton|tron|lora|zec|namada|zano (xmr unsupported)")
+	fs.String("test-wallet", "", "absolute path to trusted local Namada lab or Zano testnet wallet adapter")
 	fs.Bool("zec-unverified", false, "enable experimental testnet Zallet carrier (each post sends 1 zatoshi plus fees)")
 	fs.String("zec-account", "", "Zallet account UUID for shielded history")
 	fs.String("ringsize", "16", "DERO Spore ring size: 8 or 16 (default 16; DERO only)")
@@ -998,7 +1010,7 @@ func msgRecvE2(args []string) {
 	// from the same flag surface every E2 command builds its carrier from.
 	c, cerr := e2Carrier(fs)
 	check(cerr)
-	ing.shielded = c.Chain.Name() == "zec"
+	ing.shielded = c.Chain.Name() == "zec" || c.Chain.Name() == "namada" || c.Chain.Name() == "zano"
 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
@@ -1011,7 +1023,9 @@ func msgRecvE2(args []string) {
 	// exactly the ratchet the notice rides. Entries whose session this
 	// endpoint does not own are skipped, never dropped. Failures are loud,
 	// never fatal: receiving must not depend on retrying someone's notices.
-	flushPendingSettlementNoticesForEndpoint(fs, ep, c)
+	if _, testOnly := c.Chain.(*testWallet); !testOnly {
+		flushPendingSettlementNoticesForEndpoint(fs, ep, c)
+	}
 
 	// Retry queue. "The body is not retrievable yet" is a NORMAL state on a
 	// chain — the sender may push it moments after the pointer lands, or the
@@ -1133,7 +1147,9 @@ func msgRecvE2(args []string) {
 			// same tick that re-drives body retries and gap reporting. Money
 			// notices must reach the counterparty even if the sender never
 			// settles again, so the receiver re-drives them too.
-			flushPendingSettlementNoticesForEndpoint(fs, ep, c)
+			if _, testOnly := c.Chain.(*testWallet); !testOnly {
+				flushPendingSettlementNoticesForEndpoint(fs, ep, c)
+			}
 		case e := <-errs:
 			if e != nil {
 				fmt.Fprintln(os.Stderr, "e2 watch:", e)

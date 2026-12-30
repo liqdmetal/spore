@@ -17,8 +17,8 @@
 > | A3 | Solana second-party confirmation receipt | `[ ]` blocked: a second person's wallet on their own machine |
 > | B1 | Zcash shielded memo carrier — feasibility | `[x]` findings below: feasible as a **Zallet wallet-RPC carrier** (like DERO's wallet RPC), not as a pure-Go light client (building the shielded tx needs librustzcash; a light mode would be a Rust sidecar) |
 > | B1a | Zcash E2 carrier | `[x]` Verified Ironwood delivery and body expiry on testnet, blocked-contact handling in local E2 tests and wallet privacy policy with unsigned controls. Testnet only. |
-> | B2 | Namada shielded memo carrier | `[~]` Offline MASP outputs and note encryption tested. Funded testnet transaction and live receive remain open. |
-> | B3 | Zano wallet comment carrier | `[~]` Authenticated read-only history client tested against a stub. Live wallet checks remain open. |
+> | B2 | Namada shielded memo carrier | `[~]` Shielded local send, pinned cross-host receive and expiry verified. Public testnet pending. |
+> | B3 | Zano wallet comment carrier | `[~]` Public testnet delivery, blocked contact and cross-host expiry verified. Live v2 pending. |
 > | B4 | Penumbra / Aleo / Aztec | `[ ]` watch-only: needs the sidecar architecture decision first |
 > | C1 | EVM chains beyond Base (same contract, one deploy per chain id) | `[ ]` after A1 |
 > | D1 | `derohe-rs` `wasm-light-client` address/key check in the extension | `[ ]` optional |
@@ -144,13 +144,13 @@ After shielded sync, Alice held 3 NAM and Bob held 1 NAM. Both transparent accou
 
 The lab reader checked the batch against block results and scanned the MASP output from the block. Bob recovered one pointer and Alice's viewing key recovered none. Neither the literal pointer nor the Spore memo prefix appeared in the raw transaction. Bob's Spore endpoint checked the preconfigured Alice identity pin and recovered the expected plaintext. After explicit deletion, the local disk store returned `ErrNotFound` for the 270-byte encrypted body. The encrypted note remains on chain.
 
-This was a single-host harness with a shared body store. The transparent source and funding amount are visible. Next, use a shielded spend, separate the endpoints and exercise rejection of unpinned senders before enabling a carrier.
+The first harness used a shared store and a visible transparent source. A follow-up on the same lab chain at height 392 used a shielded source and MASP fee payment. Batch `01468D2828727BEB709137E54128F98A602445331518A6048B8F507703274E21` moved 0.2 NAM to Bob with a 1 NAM fee. Alice's shielded balance fell from 3 to 1.8 and Bob's rose from 2 to 2.2. Both transparent balances stayed at 50. Bob recovered one pointer from two outputs. No Housefire or mainnet claim is implied.
 
 ### B3. Zano wallet comments
 
 The [wallet transfer handler](https://github.com/hyle-team/zano/blob/63dc5b2915f8783911735ce0be66d70d91068a7d/src/wallet/wallet_rpc_server.cpp#L749-L754) adds a comment to transaction extra. The [payload visitor](https://github.com/hyle-team/zano/blob/63dc5b2915f8783911735ce0be66d70d91068a7d/src/currency_core/currency_format_utils.cpp#L1950-L1955) encrypts that field. Use a single recipient and no payment ID. The [wallet RPC map](https://github.com/hyle-team/zano/blob/63dc5b2915f8783911735ce0be66d70d91068a7d/src/wallet/wallet_rpc_server.h#L133-L135) flags older history methods as legacy or incompatible with some post-HF6 transactions.
 
-The offline decoder consumes one `get_recent_txs_and_info3` result. The proposed comment is `spore:e2:` plus unpadded base64url of the canonical pointer (108 or 151 ASCII bytes). It requires a mined, non-service, non-mining transfer with one positive incoming subtransfer. It ignores wallet-provided remote addresses for authentication. No send RPC or CLI switch is enabled.
+The offline decoder consumes one `get_recent_txs_and_info3` result. The proposed comment is `spore:e2:` plus unpadded base64url of the canonical pointer (108 or 151 ASCII bytes). It requires a mined, non-service, non-mining transfer with one positive incoming subtransfer. It ignores wallet-provided remote addresses for authentication. The built-in Go history reader is read-only. Test sends require the explicit external wallet adapter below.
 
 The read-only Go client requires a literal loopback address and a JWT secret. It signs each request using the [wallet authentication format](https://docs.zano.org/docs/build/exchange-guidelines/jwt-guide/), refuses redirects and scans up to 10,000 history entries in pages of 50. A stub verifies the signature and body hash, fresh salts, pagination past irrelevant transfers and refusal of incomplete history. Run `go test -race ./internal/zano`.
 
@@ -164,7 +164,13 @@ Funding check (2026-12-30). The [official faucet](https://docs.zano.org/docs/bui
 
 Bob's wallet showed the comment while pending. Spore ignored it until confirmation, then returned one matching message. The wallet reported `show_sender=false` and no remote addresses. The 3,418-byte raw transaction contained neither the literal comment, its prefix nor the binary pointer. This checks literal disclosure only. The lab endpoint verified the pinned Alice identity and decrypted the expected body from a shared local disk store. Explicit deletion of the 268-byte encrypted body returned `ErrNotFound` on the next read. The encrypted on-chain comment persists.
 
-Next, test the 151-byte v2 comment, pagination on a populated wallet, blocked contacts and independent body stores. These rehearsals used a lab harness. The production client remains read-only.
+The second testnet send at block 5669 used another 0.1 tZANO plus a 0.01 fee. Bob's wallet showed the expected comment, no remote addresses and `show_sender=false` for `b18231d174f6bfd08bd4a84d94810a5335804467d41b7393489d7b2abbeb3f1d`. Next, test v2 and multi-page history live.
+
+### Cross-host checks and wallet integration
+
+On 2026-12-30 both follow-up tests used distinct Spore identities and disk stores on two machines. Each chain's wallets stayed on its own node host. The harness moved public bundles, pins, the wallet-recovered pointer and encrypted body over SSH. The receiver refused the blocked contact before installing a session. Unblocking and replaying the same frame delivered one message with the expected plaintext digest. Five minutes after creation all four disk stores rejected the bodies with zero bytes and `ErrExpired`. Running the reaper removed one file set per store. The next reads returned `ErrNotFound`. This establishes expiry enforcement and cleanup on these hosts only.
+
+The [test wallet adapter](../tools/test-wallet/README.md) adds CLI and Messenger routes. Tests covered v1 and v2 with wallet fixtures. Authenticated Messenger status and receive were checked against the real histories after expiry. The live broadcasts used the lab harness, so an end-to-end browser send and automatic cross-host body transport still need verification.
 
 ## 4. Phase C — cheap seams on chains we already carry
 

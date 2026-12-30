@@ -1,0 +1,17 @@
+--- a/crates/shielded_token/src/masp/shielded_wallet.rs
++++ b/crates/shielded_token/src/masp/shielded_wallet.rs
+@@ -2226,7 +2226,13 @@
+                                 pa.into(),
+                                 *asset_type,
+                                 contr,
+-                                MemoBytes::empty(),
++                                match std::env::var_os("SPORE_TEST_MEMO") {
++                                    Some(path) => MemoBytes::from_bytes(
++                                        &std::fs::read(path).expect("test memo"),
++                                    )
++                                    .expect("memo size"),
++                                    None => MemoBytes::empty(),
++                                },
+                             )
+                             .map_err(|e| TransferErr::Build {
+                                 error: builder::Error::SaplingBuild(e),

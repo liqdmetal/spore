@@ -1,0 +1,40 @@
+# Test wallet adapter for Spore
+
+Use disposable identities, a local Namada lab or Zano testnet and Python 3.11+. The adapter runs with the daemon's permissions. Review it and restrict write access to its executable and configuration. It never needs the Spore identity key. Both wallet processes and the local node must be trusted and on the same test network.
+
+Add the following flags to the usual pinned E2 commands. Set `SPORE_TEST_NETWORK` to `namada` or `zano` and `SPORE_TEST_ADDRESS` to the local wallet's receiving address. Set `SPORE_TEST_RECIPIENT` to exactly one allowed test address for sends only. Each post costs a fixed test payment plus a fee. After an ambiguous result, inspect wallet history before trying again.
+
+| Command | Additional flags |
+| --- | --- |
+| `spore msg send-e2` or `recv-e2` | `-chain "$SPORE_TEST_NETWORK" -test-wallet "$adapter"` |
+| `spore web` with an E2 identity kit | `-e2-chain "$SPORE_TEST_NETWORK" -test-wallet "$adapter" -listen 127.0.0.1:8787 -token "$token"` |
+
+Use the absolute path to the executable `wallet.py` for `adapter`. Supply the usual body store and out-of-band pinned contacts. The extension uses the authenticated E2 routes. Browser sends additionally require `-allow-browser-spend`. Do not combine this with a DERO wallet proxy. Automatic acknowledgements and unpinned receive are disabled. A wallet adapter transports pointers only. Arrange body delivery separately.
+
+## Zano
+
+Use the testnet daemon on loopback port 12111 and a dedicated testnet simplewallet on 12119 with JWT enabled. Set `SPORE_ZANO_JWT_FILE` to a private file containing the matching high-entropy JWT secret. Keep wallet RPC isolated from browsers. The adapter checks the daemon testnet version and wallet address. It cannot attest that a separately started wallet connects to that daemon. Only configure test accounts.
+
+Each post transfers 0.1 tZANO with a 0.01 fee and a wallet comment. History uses confirmed v3 pages of 50 and stops on inconsistent counts or more than 10,000 records. No payment ID is sent.
+
+## Namada
+
+Use only an isolated single-validator `spore-lab` chain with CometBFT RPC on loopback port 27657. Apply `namada-lab.patch` to Namada v201.0.12 with `git apply` in a separate checkout. Build `cargo build --locked -p namada_apps --bin namadac` there. The patch places the memo on recipient outputs, leaving change alone. Keep this client separate from normal wallet binaries. Never pass a pointer to the public transaction memo.
+
+Build the local reader in Spore with `cargo build --locked --manifest-path tools/namada-carrier/Cargo.toml --example scan_lab`. Configure the following variables in the wallet user's environment.
+
+| Variable | Value |
+| --- | --- |
+| `SPORE_LAB_CHAIN` | Exact local chain ID including the 20-character hex suffix |
+| `NAMADA_BASE_DIR` | Local wallet base directory |
+| `NAMADA_WALLET_PASSWORD_FILE` | Private password file for sending |
+| `SPORE_LAB_CLIENT` | Absolute path to the patched namadac |
+| `SPORE_LAB_SOURCE` | Shielded key alias in that wallet |
+| `SPORE_LAB_SCANNER` | Absolute path to the built scan_lab executable |
+| `SPORE_LAB_START` | First relevant block height |
+
+The transfer spends 0.2 local NAM plus a shielded fee with a gas limit of 100,000. The lab reader is deliberately narrow. It reads the wallet's own viewing key, checks application results and recognizes a single MASPv5 section in a single transaction per block. Use a window of at most 1,024 blocks. This fixture parser does not support general public chain traffic. A production client needs a full transaction decoder and durable scan progress.
+
+## Local protocol
+
+Spore starts the adapter once per request with JSON on stdin and expects a single JSON reply of at most 1 MiB. Every reply echoes `network`. Actions are `status` (address and height), `post` (recipient and either a base64 shielded memo or comment, returning a txid), and `list` (optional min_height, returning decrypted notes or a v3 history object). No shell command is interpolated. Keep stdout free of logs.

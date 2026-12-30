@@ -26,7 +26,8 @@ import (
 // so. The crypto is unchanged — X3DH + Double Ratchet end to end; the server
 // holding the keys is equivalent to the user running the CLI on this box.
 type webE2 struct {
-	mu sync.Mutex
+	testWallet *testWallet
+	mu         sync.Mutex
 
 	dir      string
 	identity []byte // identity.key
@@ -181,6 +182,10 @@ func (e *webE2) send(ctx context.Context, to, msg string, wrc, wlogin string) (t
 		return "", "", err
 	}
 	u, p := parseLogin(wlogin)
+	if e.testWallet != nil {
+		res, err := e.testWallet.carrier().PostPointer(ctx, addr, raw, 1)
+		return res.TxID, session, err
+	}
 	deroBackend := dero.NewBackend(dero.NewClient(wrc, u, p))
 	if err := deroBackend.SetSporeRingSize(e.ringSize); err != nil {
 		return "", "", err
@@ -247,6 +252,9 @@ type webMsg struct {
 // decode E2 pointers, fetch bodies, decrypt. Returns the newly delivered
 // messages and advances the persisted cursor.
 func (e *webE2) recvOnce(ctx context.Context, wrc, wlogin string) ([]webMsg, error) {
+	if e.testWallet != nil {
+		return e.recvTestWallet(ctx)
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	u, p := parseLogin(wlogin)

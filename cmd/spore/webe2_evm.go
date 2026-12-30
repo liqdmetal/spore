@@ -55,6 +55,9 @@ func (e *webE2) setEVM(rpc, mailbox, address string) error {
 // chainName is the carrier the browser routes use: "dero" by default, "evm"
 // after setEVM.
 func (e *webE2) chainName() string {
+	if e.testWallet != nil {
+		return e.testWallet.Name()
+	}
 	if e.evmRPC != "" {
 		return "evm"
 	}

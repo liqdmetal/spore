@@ -603,7 +603,8 @@ func webchat(args []string) {
 	// EVM carrier for the browser E2 routes (Phase A of docs/NETWORK_EXPANSION.md).
 	// The daemon holds no EVM key: /e2/send answers with an UNSIGNED
 	// MyceliumMailbox.deliver() transaction for the browser wallet to sign.
-	e2chain := fs.String("e2-chain", "dero", "E2 carrier for the browser routes: dero (default; daemon signs via -wallet-rpc) or evm (browser wallet signs an unsigned deliver() tx)")
+	walletPath := fs.String("test-wallet", "", "trusted local Namada lab or Zano testnet wallet adapter")
+	e2chain := fs.String("e2-chain", "dero", "E2 carrier for the browser routes: dero (default; daemon signs via -wallet-rpc) or namada/zano (-test-wallet) or evm (browser wallet signs an unsigned deliver() tx)")
 	evmRPC := fs.String("evm-rpc", "", "evm: JSON-RPC endpoint (e.g. https://mainnet.base.org)")
 	evmMailbox := fs.String("evm-mailbox", "", "evm: deployed MyceliumMailbox contract address (0x…)")
 	evmAddress := fs.String("evm-address", "", "evm: this identity's EVM address (0x…) — Inbox logs addressed to it are read")
@@ -660,6 +661,14 @@ func webchat(args []string) {
 		}
 		e2 = loaded
 		switch strings.ToLower(strings.TrimSpace(*e2chain)) {
+		case "namada", "zano":
+			if *webToken == "" || !safehttp.HostIsLoopback(*listen) || *wrc != "" {
+				log.Fatal("test wallets require a loopback bind, -token and no DERO -wallet-rpc")
+			}
+			loaded.testWallet, err = newTestWallet(strings.ToLower(strings.TrimSpace(*e2chain)), *walletPath)
+			if err != nil {
+				log.Fatal(err)
+			}
 		case "dero":
 		case "evm":
 			if err := loaded.setEVM(*evmRPC, *evmMailbox, *evmAddress); err != nil {
@@ -667,7 +676,7 @@ func webchat(args []string) {
 			}
 			log.Printf("web: E2 carrier = evm (mailbox %s, address %s)", loaded.evmMailbox, loaded.evmAddress)
 		default:
-			log.Fatalf("web: -e2-chain %q is not supported (use dero or evm)", *e2chain)
+			log.Fatalf("web: -e2-chain %q is not supported (use dero, evm, namada or zano)", *e2chain)
 		}
 		log.Printf("web: E2 browser messaging enabled (dir %s, chain %s)", *e2dir, loaded.chainName())
 	}
@@ -713,8 +722,8 @@ func webchat(args []string) {
 			st := map[string]any{
 				"ok":       true,
 				"e2":       e2 != nil,
-				"can_send": e2 != nil && (isEVM || deroGate),
-				"can_recv": e2 != nil && (isEVM || deroGate),
+				"can_send": e2 != nil && (isEVM || deroGate || (e2.testWallet != nil && *allowSpend)),
+				"can_recv": e2 != nil && (isEVM || deroGate || e2.testWallet != nil),
 				"wallet":   deroGate,
 				"evm":      isEVM,
 				"chain":    "",
@@ -730,7 +739,7 @@ func webchat(args []string) {
 		// proxy gate (-wallet-rpc + -allow-browser-spend), because the daemon
 		// signs there; with the EVM carrier the browser's own wallet signs the
 		// unsigned mailbox transaction, so the loaded E2 kit is enough.
-		e2Gate := e2 != nil && (deroGate || e2.chainName() == "evm")
+		e2Gate := e2 != nil && (deroGate || e2.chainName() == "evm" || (e2.testWallet != nil && (*allowSpend || r.URL.Path == "/e2/recv")))
 		if !e2Gate && deroGate {
 			if (r.URL.Path == "/e2/send" && r.Method == http.MethodPost) ||
 				(r.URL.Path == "/e2/recv" && r.Method == "GET") ||
@@ -752,7 +761,7 @@ func webchat(args []string) {
 			// canonical E2 sender. It is a name-preserving alias, not a
 			// stateless DERO whisper fallback (DERO carrier only: it is the
 			// wallet-proxy name).
-			if deroGate && r.URL.Path == "/whisper/send" && r.Method == http.MethodPost {
+			if e2.testWallet == nil && deroGate && r.URL.Path == "/whisper/send" && r.Method == http.MethodPost {
 				webE2Send(w, r, e2, *wrc, *wlogin)
 				return
 			}
