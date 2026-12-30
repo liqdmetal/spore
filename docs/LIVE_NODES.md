@@ -1,6 +1,7 @@
 # Live-node spec — verify EVM + Solana + XMR for real
 
-EVM was verified on Anvil. Solana v3 closed on 2026-11-09. XMR settles real payments
+EVM was verified on Anvil. Solana's mailbox was redeployed and verified on mainnet
+on 2026-12-29 (§Solana below). XMR settles real payments
 through `bill watch` (§1 and MONERO_SETTLEMENT §8). The E2 carrier round-trip
 `spore msg send/recv -chain xmr` is still open: an 8-byte payment id cannot carry
 the pointer.
@@ -11,7 +12,10 @@ This spec tracks the live nodes that prove each for real, on the Hetzner box
 1. **EVM** — ✅ **live-verified** on a local anvil node (below); **next:
    `MyceliumMailbox` on Base**, still pending at v0.13.0 (comparison + runbook
    in §3).
-2. **Solana** — offline. See the [replacement plan](../solana-program/README.md).
+2. **Solana** — ✅ **live on mainnet** since 2026-12-29: program
+   `7Qnb44A6Uatp5H9ZbyykyCkFKtcFgqDbMYbhLNxTLqxf`, with one recorded E2
+   delivery, decryption and burn receipt
+   ([walkthrough](LIVE_CHAIN_WALKTHROUGH.md), [mailbox](../solana-program/README.md)).
 3. **XMR (Monero)** — ✅ **settlement live-verified**: a real payment was billed
    through `bill watch` into a receipt that carries its own tx proof (§1,
    MONERO_SETTLEMENT §8). ⬜ Open: `spore msg send/recv -chain xmr` as a carrier
@@ -751,27 +755,30 @@ exits. That is the same polarity the local proof asserts.
 
 ---
 
-## Solana — offline since 2026-11-09
+## Solana — live on mainnet again (2026-12-29)
 
-The following September observations are historical. The [closure transaction](https://explorer.solana.com/tx/2QsnFW2VDCQkMGNVQLCTUkUwdvfuefmEndoEMNC68P68zxZpBo9KKMyRc6hy8MZnGS6TnrmMGqhCiusSikBFCjEF) removed the program data. The executable flag alone gives a false positive.
+The [November 9 closure](https://explorer.solana.com/tx/2QsnFW2VDCQkMGNVQLCTUkUwdvfuefmEndoEMNC68P68zxZpBo9KKMyRc6hy8MZnGS6TnrmMGqhCiusSikBFCjEF) removed the v3 program data; the executable flag alone gave a false positive. A replacement was deployed on 2026-12-29.
 
-- **BPF mailbox program deployed + live-verified on Solana mainnet (v3):**
-  program ID `4a3DB9nd5q37nCJbgTSDaNML8Vn5nCJNAuJUHpMNmXpa` — 89,304 B,
-  authority = deployer, and the backend default
-  (`internal/solana.DefaultProgramID`). v3 is the email-semantics delivery
-  program. Anyone can read the public inbox, and only the recipient can authorize a burn.
+- **Mailbox deployed on Solana mainnet:** program
+  `7Qnb44A6Uatp5H9ZbyykyCkFKtcFgqDbMYbhLNxTLqxf` (SBPF v3, 83,312 B,
+  SHA-256 `c12f2b301fa4…`), ProgramData
+  `TFToMvcvjmhhvaZh6aidjhSGeTbA25wFrU4Bo7oxD2E`, separate upgrade authority
+  held outside the repository. Deploy signature
+  `5kQduWWb9YBUss4JVtbSb9PNTxkApHCVv3dkFxRQFYbAZEU5cwx5LDskis8uKsuehPD1BqjLx9GQBPMkb5eeLPoS`
+  (slot 487657172) at finalized commitment; ProgramData bytes equal the
+  checked-in binary. This is `internal/solana.DefaultProgramID`. Details:
+  [mailbox README](../solana-program/README.md).
+- **E2 delivery, decryption and burn verified on mainnet (2026-12-30 UTC):**
+  delivery tx `38ai2Rym…` (slot 487658842), recipient receiver printed the
+  decrypted challenge, burn tx `Bg2jRu4j…` (slot 487658851) emptied slot 0.
+  A finalized read of the inbox PDA shows the entry with zero-length data.
+  Receipt: [live-chain walkthrough](LIVE_CHAIN_WALKTHROUGH.md). Both
+  endpoints ran on one host with separate identities and wallets.
+- The September 2026-09-05 cross-wallet delivery record applies only to the
+  retired v3 program `4a3DB9nd5q37nCJbgTSDaNML8Vn5nCJNAuJUHpMNmXpa` (89,304 B).
   History: v2 `GbNWrvkTgRgPp8n1BPoh9Erp47fVFDNtoX6f1FKBraAs` fixed inbox rent on
   a fresh id; v1 `28c7UyzaevLfatrTtzX2pgTcgKDgsRuiQ22UPWC4gEhL` created its inbox
   under-sized. Source + tests in `solana-program/`.
-- Go `internal/solana` backend verified against the live program. RPC default
-  `https://api.mainnet-beta.solana.com`. Signer key = deployer.
-- **Cross-wallet delivery LIVE-VERIFIED (2026-09-05):** the deployer sent to a
-  second, independently generated keypair, which received with its own keys —
-  real two-party messaging on mainnet, not self-messaging.
-- The recorded proof does not include the E2 receive + burn receipt. The
-  current human-run procedure and evidence checklist are in
-  [the live-chain walkthrough](LIVE_CHAIN_WALKTHROUGH.md); P1-3 remains
-  in progress until that receipt is filled from a new mainnet run.
 
 ---
 
@@ -784,7 +791,7 @@ The following September observations are historical. The [closure transaction](h
    integration speced first?
 
 ## Not live-verified: what that means
-EVM was verified locally and Solana delivery predates closure. XMR has settled a
+EVM was verified locally. Solana's replacement mailbox has one mainnet E2 delivery, decryption and burn receipt (same-host endpoints). XMR has settled a
 real payment through `bill watch` into a receipt whose `tx_proof` a live wallet
 answered `good` for (§1, MONERO_SETTLEMENT §8). What is still not live: `spore
 msg send/recv -chain xmr` as a pointer carrier — an 8-byte payment id cannot

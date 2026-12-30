@@ -173,7 +173,7 @@ is about inbound reachability, UDP, and exit-node blocking — not about spore.
 | Nostr body store (`wss://…`) | ✅ measured | the damus relay answered through Tor (TCP 443) |
 | DERO | ✅ with a remote wallet RPC | point `-rpc` at a wallet node behind an `.onion`; no local sync, no chain on disk (mechanism, not measured) |
 | EVM | ✅ measured | `mainnet.base.org` and `base-rpc.publicnode.com` returned chainId `0x2105` over Tor |
-| Solana RPC (mailbox offline) | ✅ with `solana-rpc.publicnode.com` | the official `api.mainnet-beta.solana.com` now refuses Tor exits ("Your IP or provider is blocked from this endpoint", 2026-11-09); publicnode answered `getHealth: ok` over Tor |
+| Solana RPC | ✅ with `solana-rpc.publicnode.com` | the official `api.mainnet-beta.solana.com` now refuses Tor exits ("Your IP or provider is blocked from this endpoint", 2026-11-09); publicnode answered `getHealth: ok` over Tor |
 | Tron | ✅ with `tron-rpc.publicnode.com` | TronGrid answers 403 to every user-agent from a Tor exit while answering direct — the UA was never the problem, the exit is; publicnode returned a block over Tor |
 | Bitcoin | ✅ measured | Blockstream Esplora returned the tip height over Tor |
 | Cosmos / TON | ✅ measured | publicnode REST `node_info` and toncenter `getMasterchainInfo` both answered over Tor |
@@ -529,7 +529,7 @@ spore panic -confirm        # verifiably shred keys, state, maildb, spool, out-d
 | Carrier | Usable today? | First message needs |
 |---|---|---|
 | DERO | ✅ live, mainnet | a funded DERO wallet running `--rpc-server`; native value + pay-with-message |
-| Solana | **Offline** · mainnet program closed | Wait for a verified replacement before funding a run. |
+| Solana | **live, mainnet** (redeployed 2026-12-29) | Delivery, decryption and burn recorded in the [walkthrough](LIVE_CHAIN_WALKTHROUGH.md). |
 | EVM | 🧪 dev (anvil-verified; mailbox contract deployment pending) | any public EVM RPC + `spore evm-proxy` (loopback local signing — no wallet node needed); pay-with-message on calldata path. Contract delivery + per-chain defaults: LIVE_NODES.md §3 |
 | Nostr | 🧪 carrier impl | relay URLs + a Nostr key |
 | Bitcoin | 🧪 carrier impl (signer-injected) | an Esplora-compatible indexer + a signer; `-amount` refused (value not wired) |

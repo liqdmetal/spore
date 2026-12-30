@@ -3,6 +3,10 @@
 Release notes per tag, newest first. Binaries are stamped with
 `git describe --tags --always` at build time (`spore version` prints it).
 
+## Solana mailbox redeployed (2026-12-29)
+
+The Solana mailbox is live on mainnet again after the 2026-11-09 closure: rebuilt for SBPF v3 (83,312 bytes, platform-tools v1.58) and deployed at `7Qnb44A6Uatp5H9ZbyykyCkFKtcFgqDbMYbhLNxTLqxf`; `internal/solana.DefaultProgramID` now points at it. `inboxToIncoming` skips burned (zero-length) slots so a restarted receiver does not pay for a redundant burn or warn about a legacy frame. The first mainnet E2 delivery, decryption and burn receipt (delivery `38ai2Rym…`, burn `Bg2jRu4j…`, finalized empty slot) is recorded in `docs/LIVE_CHAIN_WALKTHROUGH.md`; both endpoints ran on one host. No wire-format change.
+
 ## Post-v0.16.0 security hardening (2026-12-28)
 
 Receive paths now fail closed on first contact. `msg recv` requires its local

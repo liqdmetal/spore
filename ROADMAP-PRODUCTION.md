@@ -72,7 +72,7 @@ P1 is what turns the floor into a product. P0 says "the defaults don't leak and 
 
 **P1-3 — one full end-to-end path on a live chain, documented, with the honest caveats attached.** A real DERO or Solana send → receive → burn, run by a human following the docs, with the known limits stated next to it. Not a script. Not a testnet-only path. A human should be able to follow the docs and get a message end-to-end on a live chain, and the docs should tell them what that does and does not prove.
 
-**Status: blocked on redeployment.** Solana v3 closed on 2026-11-09. Follow the [replacement plan](solana-program/README.md), then capture both transaction signatures, recipient confirmation and a finalized empty-slot read in the [walkthrough](docs/LIVE_CHAIN_WALKTHROUGH.md).
+**Status: complete (2026-12-30 UTC).** The rebuilt Solana mailbox was deployed at `7Qnb44A6Uatp5H9ZbyykyCkFKtcFgqDbMYbhLNxTLqxf` on 2026-12-29 and a real mainnet send → receive → burn was recorded in the [walkthrough](docs/LIVE_CHAIN_WALKTHROUGH.md): delivery `38ai2Rym…`, decryption of the challenge by the recipient, burn `Bg2jRu4j…`, and a finalized inbox read showing slot 0 with zero-length data. Honest limit: both endpoints ran on one host with separate identities and wallets, so this is not a two-person/two-machine confirmation. Code: commit `37c6f6e`; deployment record: [solana-program/README.md](solana-program/README.md).
 
 **P1-4 — deprecate or clearly quarantine anything that is not E2.** Legacy paths that are not forward-private must be either deprecated, clearly labeled as legacy in the product, or quarantined behind an explicit opt-in. The default path must be E2. Backward compatibility is a real requirement, but it must not be the default marketing story.
 

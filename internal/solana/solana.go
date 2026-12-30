@@ -1,8 +1,9 @@
 // Package solana implements the chain.Chain backend for the Solana network.
 //
 // It talks to the deployed mycelium mailbox program (program ID
-// 4a3DB9nd5q37nCJbgTSDaNML8Vn5nCJNAuJUHpMNmXpa on mainnet, v3) which stores
-// per-recipient inboxes in program-derived accounts:
+// 7Qnb44A6Uatp5H9ZbyykyCkFKtcFgqDbMYbhLNxTLqxf on mainnet, SBPF v3,
+// redeployed 2026-12-29) which stores per-recipient inboxes in
+// program-derived accounts:
 //
 //	pda = find_program_address([b"mycelium", recipient_pubkey], program_id)
 //
@@ -33,8 +34,9 @@ import (
 // is supplied.
 const DefaultRPCURL = "https://api.mainnet-beta.solana.com"
 
-// DefaultProgramID identifies retired v3 (closed 2026-11-09). Pass a verified replacement explicitly.
-var DefaultProgramID = solana.MustPublicKeyFromBase58("4a3DB9nd5q37nCJbgTSDaNML8Vn5nCJNAuJUHpMNmXpa")
+// DefaultProgramID is the mainnet mailbox deployed 2026-12-29. The retired v3
+// (closed 2026-11-09) was 4a3DB9nd5q37nCJbgTSDaNML8Vn5nCJNAuJUHpMNmXpa.
+var DefaultProgramID = solana.MustPublicKeyFromBase58("7Qnb44A6Uatp5H9ZbyykyCkFKtcFgqDbMYbhLNxTLqxf")
 
 // Backend adapts a Solana RPC client + signer to chain.Chain.
 type Backend struct {

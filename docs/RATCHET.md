@@ -201,7 +201,7 @@ becomes genuinely blind, which was always the README's claim.
    body storage, chain-agnostic pointer carriers, restart/replay/out-of-order
    tests, and the `e2-device` encrypted state-sync commands.
 3. **Still gated:** real-chain coverage remains carrier-specific. DERO is
-   mainnet-verified; Solana is offline after program closure; EVM is local
+   mainnet-verified; Solana's mailbox is live on mainnet again (redeployed 2026-12-29); EVM is local
    Anvil-verified with deployment pending; XMR remains mock-verified and is
    refused for E2 pointers because its native seam is only eight bytes.
 4. **Feature boundary:** old 0xE1/native whisper records remain

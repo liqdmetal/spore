@@ -1,29 +1,25 @@
 # Live-chain walkthrough: Solana mainnet
 
-> **Paused.** The Solana program closed on 2026-11-09. Do not fund or run this procedure until the [replacement](../solana-program/README.md) is verified.
+> **Live.** The replacement mailbox is deployed on mainnet at
+> `7Qnb44A6Uatp5H9ZbyykyCkFKtcFgqDbMYbhLNxTLqxf` (2026-12-29). One
+> delivery → decryption → burn run is recorded in the receipt below.
 
-This two-person exercise requires a new Solana mainnet
-inbox program. It requires real wallets and SOL for transaction fees. Use
-fresh identities and wallets with only the SOL needed for this run. Do not use
-production keys or put wallet secrets in the receipt.
+This two-person exercise requires real wallets and SOL for transaction fees.
+Use fresh identities and wallets with only the SOL needed for this run. Do
+not use production keys or put wallet secrets in the receipt.
 
 ## What is already verified
 
-The Solana v3 inbox program and Go backend were live-verified on mainnet on
-2026-09-05. A sender delivered to a second, independently generated wallet,
-which received using its own keys. The retired program ID was
-`4a3DB9nd5q37nCJbgTSDaNML8Vn5nCJNAuJUHpMNmXpa`, matching
-`internal/solana.DefaultProgramID`.
+The Solana inbox program and Go backend were live-verified on mainnet on
+2026-09-05 on the retired v3 program
+`4a3DB9nd5q37nCJbgTSDaNML8Vn5nCJNAuJUHpMNmXpa`. That deployment closed on
+2026-11-09; its data was removed, so the executable flag alone is a false
+positive.
 
-That historical record verifies deployment and cross-wallet delivery. It
-does not include a current E2 receive and burn receipt. Until the receipt at
-the end of this guide is filled from a new run, the full E2 → receive → burn
-path remains **in progress**. Tests and local-chain rehearsals do not fill
-that gap.
-
-A read-only `getAccountInfo` against finalized mainnet state on 2026-12-29
-found the executable flag set. A subsequent finalized read at slot `487640023`
-found no corresponding ProgramData. The old address cannot process messages.
+The repair was completed on 2026-12-29: a fresh program keypair deployed the
+rebuilt SBPF v3 mailbox (83,312 bytes, SHA-256 `c12f2b30…`) at
+`7Qnb44A6Uatp5H9ZbyykyCkFKtcFgqDbMYbhLNxTLqxf`, and a real mainnet
+delivery, recipient decryption and burn were captured (receipt below).
 
 ## 1. Prepare two independent endpoints
 
@@ -134,23 +130,28 @@ both facts against mainnet using an independent RPC or explorer:
 
 ## Run receipt
 
-Fill this only from a real mainnet run. An empty field means the full path is
-not live-verified.
+Filled from the real mainnet run on 2026-12-29 (MDT; 2026-12-30 UTC).
 
 | Field | Receipt |
 |---|---|
-| Date (UTC) | `<fill>` |
-| Spore version / commit | `<fill>` |
-| Program ID | `<VERIFIED_NEW_PROGRAM_ID>` |
-| Delivery transaction signature | `<fill>` |
-| Burn transaction signature | `<fill>` |
-| Empty-slot RPC/explorer evidence | `<fill>` |
-| Second-party confirmation | `<fill>` |
+| Date (UTC) | 2026-12-30 (delivery blockTime 04:20:50Z) |
+| Spore version / commit | `spore dev`, built from commit `37c6f6e` (SBPF v3 mailbox `c12f2b30…`) |
+| Program ID | `7Qnb44A6Uatp5H9ZbyykyCkFKtcFgqDbMYbhLNxTLqxf` |
+| Delivery transaction signature | `38ai2RymiJGm9JVMupAdoygQBZ6vpgg1gYQJAaiqbxh2sbGdFBx8zWxg8tvNnc5Nvh6YTkJjapEg6jA9zkL5cYuC` (slot 487658842, finalized, no error) |
+| Burn transaction signature | `Bg2jRu4j3vYZScG1qWSFJXRMgFfChm5mbcNmwuBYRefEVGNjoHNei1t7maum8XCCn6x4G6qR4UQwYi2BkhxXKoo` (slot 487658851, finalized, no error; instruction `burn(0)`) |
+| Empty-slot RPC/explorer evidence | Alice's inbox PDA `41wppvcC7aUiqc8FstqEeiuq3VEdrjMiSqmanYT2L4PC`, finalized read after the burn: 48 bytes, vec length 1, `msg[0]` sender = Bob's key, data length 0, seq 0 |
+| Second-party confirmation | Recipient receiver printed `msg sol-inbox-0: spore-live-2026-12-29-b85b7d8143d8`; sender's send command returned the delivery txid. Both endpoints ran on one host with separate identities and wallets — no independent second person or machine. |
 
-Do not mark P1-3 complete until the receipt is recorded. This run proves one
-two-party E2 delivery and burn path on Solana mainnet. It does not prove
-anonymity, metadata privacy, independent cryptographic review, or behavior on
-other chains.
+Run details: RPC `https://solana-rpc.publicnode.com`; shared body store was a
+local token-gated HTTP store (spore's own `internal/store` server); invites
+carried signed prekeys without a one-time prekey (degraded 3-DH). The
+recipient's `-auto-burn` submitted the burn. No direction was claimed beyond
+Bob → Alice.
+
+This run proves one two-party E2 delivery and burn path on Solana mainnet,
+with the recipient on the same host as the sender. It does not prove
+anonymity, metadata privacy, independent cryptographic review, two-machine
+operation, or behavior on other chains.
 
 ## Privacy limits
 

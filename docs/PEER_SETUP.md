@@ -5,7 +5,7 @@ point**: a whisper rides a real DERO transaction, encrypted end-to-end by
 DERO. There is no server, no box, no operator in the middle — but that means
 **each person runs their own endpoint**. This guide is the 5-minute friend path.
 
-> DERO is live. Solana is offline. EVM mailbox delivery was verified on Anvil.
+> DERO is live. Solana's mailbox is live on mainnet again (redeployed 2026-12-29). EVM mailbox delivery was verified on Anvil.
 > See the [privacy guide](CHAIN_PRIVACY.md). XMR supports settlement
 > only.
 

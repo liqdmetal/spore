@@ -1,6 +1,6 @@
 # Spore — user guide
 
-> **This guide covers DERO.** Solana is offline pending redeployment.
+> **This guide covers DERO.** Solana's mailbox is live on mainnet again (redeployed 2026-12-29); see the [walkthrough](LIVE_CHAIN_WALKTHROUGH.md) for its verified receipt.
 > See the [chain privacy guide](CHAIN_PRIVACY.md) and
 > the carrier status in `README.md` and
 > `docs/LIVE_NODES.md` for what's verified.

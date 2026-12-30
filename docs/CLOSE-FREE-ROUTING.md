@@ -80,7 +80,7 @@ Fee column: numbers as given in input; currency unit probe pending except where 
 |---|---|---|---|---|---|
 | DERO | 0 (free tier) | native E2 | V1 R/C/D; V2 compact W=0xE221 + I/C/D fits 111 B payload-0 | immutable; pointer remains | **live** (mainnet verified) |
 | Nostr | 0 (free tier) | ms-s publish | 256 KiB event cap | NIP-09 deletion, best-effort | carrier implementation |
-| Solana | ~$0.001 (base + optional priority) | ~0.4 s slot / ~13 s to 32 conf | program mailbox payload | `burn(idx)` when enabled | **offline** pending redeployment |
+| Solana | ~$0.001 (base + optional priority) | ~0.4 s slot / ~13 s to 32 conf | program mailbox payload | `burn(idx)` when enabled | **live, mainnet** (redeployed 2026-12-29) |
 | EVM L2 | ~$0.0001-0.01 | seconds-minutes (L2-dependent) | calldata path (mailbox SC path not payable) | `burn(to, seq)` when enabled | **live** (Anvil verified; deployment pending) |
 | EVM L1 | ~$1-10 | ~12 s-2 min | calldata | `burn` when enabled | anchor |
 | Cosmos SDK | ~$0.001-0.05 | ~6-7 s (tendermint final) | memo ~512 B-1 KB | chain-specific; no generic burn claim | configurable seam |
