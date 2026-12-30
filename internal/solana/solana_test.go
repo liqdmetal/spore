@@ -266,6 +266,16 @@ func (f *fakeChain) ListIncoming(ctx context.Context, minHeight uint64) ([]chain
 	return f.list, nil
 }
 
+func TestSkipBurnedSlotsPreservesSequence(t *testing.T) {
+	in := &Inbox{Messages: []StoredMessage{
+		{Seq: 0}, {Seq: 1, Data: []byte("live")}, {Seq: 2, Data: []byte{}},
+	}}
+	got := inboxToIncoming(in)
+	if len(got) != 1 || got[0].TxID != "sol-inbox-1" || got[0].BurnKey != "1" {
+		t.Fatalf("unexpected unburned entries: %+v", got)
+	}
+}
+
 // TestWatchDeliversEverySolanaMessage is the regression test for audit H2:
 // the Solana backend re-lists the whole inbox each poll, and every entry used
 // to carry TxID "" — chain.Watch's dedup then delivered exactly ONE message

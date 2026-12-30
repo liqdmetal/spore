@@ -196,6 +196,11 @@ func (b *Backend) PostPayload(ctx context.Context, recipientAddr string, p chain
 func inboxToIncoming(loaded *Inbox) []chain.Incoming {
 	out := make([]chain.Incoming, 0, len(loaded.Messages))
 	for _, m := range loaded.Messages {
+		// Burn leaves a zero-length slot. Replaying it triggers another
+		// fee-paying burn and a spurious legacy-frame warning.
+		if len(m.Data) == 0 {
+			continue
+		}
 		out = append(out, chain.Incoming{
 			TxID:       fmt.Sprintf("sol-inbox-%d", m.Seq),
 			TopoHeight: 0,
