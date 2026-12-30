@@ -216,6 +216,12 @@ spore web -listen :19192            # same box + an in-browser chat UI
 your wallet. `channel` and `web` both set TTLs via `-linettl` and presence via
 `-presencettl`.
 
+**Browser side panel (extension):** the Manifest V3 extension in
+[`extension/`](../extension/README.md) is a toolbar side panel that talks only
+to a local `spore web -e2-dir` daemon (`GET /e2/status`, `POST /e2/send`,
+`GET /e2/recv`). It holds no keys — the daemon does. Install, daemon command
+and limits: [extension/README.md](../extension/README.md).
+
 **Join a room:**
 
 ```sh

@@ -1,0 +1,253 @@
+// Service worker: the only context that talks to the local spore web daemon.
+//
+// Why here and not in the side panel: /e2/recv consumes mail (the daemon moves
+// its cursor), so there must be exactly one consumer. The panel asks this
+// worker to poll while it is open; a chrome.alarms backstop polls when no panel
+// is open so the toolbar badge can show unread mail. All received messages are
+// persisted to chrome.storage.local before being acknowledged to anyone.
+//
+// The worker never holds spore keys. It forwards to the user's own daemon.
+
+import { DEFAULT_BASE_URL, SporeClient } from "./lib/spore-api.js";
+import { appendHistory, mergeIncoming, newId, sanitizeContacts } from "./lib/state.js";
+
+const POLL_ALARM = "spore-poll";
+const PANEL_POLL_MS = 4000;
+
+/** @type {Set<chrome.runtime.Port>} */
+const panelPorts = new Set();
+let panelTimer = null;
+let inFlightPoll = null;
+let lastError = null;
+let lastStatus = null;
+
+async function getSettings() {
+  const s = await chrome.storage.local.get({ baseUrl: DEFAULT_BASE_URL, token: "" });
+  return { baseUrl: s.baseUrl || DEFAULT_BASE_URL, token: s.token || "" };
+}
+
+async function makeClient() {
+  return new SporeClient(await getSettings());
+}
+
+async function broadcast(msg) {
+  try {
+    await chrome.runtime.sendMessage({ ...msg, __sw: true });
+  } catch {
+    // No open page is listening. That is normal.
+  }
+}
+
+async function setBadge(n) {
+  try {
+    await chrome.action.setBadgeText({ text: n > 0 ? String(n) : "" });
+    await chrome.action.setBadgeBackgroundColor({ color: "#5eead4" });
+    if (chrome.action.setBadgeTextColor && n > 0) {
+      await chrome.action.setBadgeTextColor({ color: "#04121a" });
+    }
+  } catch {
+    // Badge is best-effort.
+  }
+}
+
+function panelOpen() {
+  return panelPorts.size > 0;
+}
+
+async function probe() {
+  try {
+    const st = await (await makeClient()).status();
+    lastStatus = st;
+    lastError = null;
+    return { ok: true, status: st };
+  } catch (e) {
+    lastStatus = null;
+    lastError = e.message || String(e);
+    return { ok: false, error: lastError, kind: e.kind || "error" };
+  }
+}
+
+async function pollOnce() {
+  if (inFlightPoll) return inFlightPoll;
+  inFlightPoll = (async () => {
+    const client = await makeClient();
+    try {
+      const msgs = await client.recv();
+      const cur = await chrome.storage.local.get({ history: [], unread: 0 });
+      const { history, added } = mergeIncoming(cur.history, msgs);
+      let unread = Number(cur.unread) || 0;
+      if (added.length) {
+        if (panelOpen()) {
+          unread = 0;
+        } else {
+          unread += added.length;
+        }
+        await chrome.storage.local.set({ history, unread });
+        await setBadge(unread);
+        await broadcast({ type: "spore:update", reason: "incoming", count: added.length });
+      } else if (panelOpen() && unread !== 0) {
+        await chrome.storage.local.set({ unread: 0 });
+        await setBadge(0);
+      }
+      lastError = null;
+      return { ok: true, added: added.length };
+    } catch (e) {
+      lastError = e.message || String(e);
+      await broadcast({ type: "spore:state", ok: false, error: lastError, kind: e.kind || "error" });
+      return { ok: false, error: lastError, kind: e.kind || "error" };
+    } finally {
+      inFlightPoll = null;
+    }
+  })();
+  return inFlightPoll;
+}
+
+async function sendMessageToPeer(to, msg) {
+  const recipient = String(to || "").trim();
+  const text = String(msg || "");
+  if (!recipient || !text.trim()) {
+    return { ok: false, error: "recipient and message are required", kind: "input" };
+  }
+  const client = await makeClient();
+  try {
+    const r = await client.send(recipient, text);
+    const cur = await chrome.storage.local.get({ history: [] });
+    const history = appendHistory(cur.history, [
+      {
+        id: newId("o"),
+        dir: "out",
+        peer: recipient,
+        text,
+        txid: r.txid || "",
+        session: r.session || "",
+        ts: Date.now(),
+      },
+    ]);
+    await chrome.storage.local.set({ history });
+    lastError = null;
+    await broadcast({ type: "spore:update", reason: "sent" });
+    return { ok: true, txid: r.txid || "", session: r.session || "" };
+  } catch (e) {
+    lastError = e.message || String(e);
+    await broadcast({ type: "spore:state", ok: false, error: lastError, kind: e.kind || "error" });
+    return { ok: false, error: lastError, kind: e.kind || "error" };
+  }
+}
+
+chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  if (!msg || msg.__sw) return; // ignore our own broadcasts
+  (async () => {
+    switch (msg.type) {
+      case "spore:status":
+        sendResponse(await probe());
+        break;
+      case "spore:recv":
+        sendResponse(await pollOnce());
+        break;
+      case "spore:send":
+        sendResponse(await sendMessageToPeer(msg.to, msg.msg));
+        break;
+      case "spore:mark-read":
+        await chrome.storage.local.set({ unread: 0 });
+        await setBadge(0);
+        sendResponse({ ok: true });
+        break;
+      case "spore:clear-history":
+        await chrome.storage.local.set({ history: [], unread: 0 });
+        await setBadge(0);
+        await broadcast({ type: "spore:update", reason: "cleared" });
+        sendResponse({ ok: true });
+        break;
+      case "spore:save-contact": {
+        const cur = await chrome.storage.local.get({ contacts: [] });
+        const contacts = sanitizeContacts(cur.contacts);
+        const addr = String(msg.addr || "").trim();
+        if (addr && !contacts.some((c) => c.addr === addr)) {
+          contacts.unshift({ addr, nick: String(msg.nick || "").trim() || addr.slice(0, 16) });
+          await chrome.storage.local.set({ contacts: contacts.slice(0, 200) });
+        }
+        sendResponse({ ok: true, contacts });
+        break;
+      }
+      default:
+        sendResponse({ ok: false, error: "unknown message: " + msg.type });
+    }
+  })();
+  return true; // keep the channel open for the async reply
+});
+
+function startPanelPolling() {
+  if (panelTimer) return;
+  panelTimer = setInterval(async () => {
+    await pollOnce();
+    for (const port of panelPorts) {
+      try {
+        port.postMessage({ type: "tick", ok: lastError === null, error: lastError });
+      } catch {
+        // Port closing; onDisconnect cleans it up.
+      }
+    }
+  }, PANEL_POLL_MS);
+}
+
+function stopPanelPolling() {
+  if (panelTimer) {
+    clearInterval(panelTimer);
+    panelTimer = null;
+  }
+}
+
+chrome.runtime.onConnect.addListener((port) => {
+  if (port.name !== "spore-panel") return;
+  panelPorts.add(port);
+  startPanelPolling();
+  probe().then((r) => {
+    try {
+      port.postMessage({ type: "status", ...r });
+    } catch {}
+  });
+  pollOnce();
+  port.onDisconnect.addListener(() => {
+    panelPorts.delete(port);
+    if (panelPorts.size === 0) stopPanelPolling();
+  });
+});
+
+async function ensureAlarm() {
+  try {
+    const a = await chrome.alarms.get(POLL_ALARM);
+    if (!a) chrome.alarms.create(POLL_ALARM, { periodInMinutes: 0.5, delayInMinutes: 0.5 });
+  } catch {}
+}
+
+async function restoreBadge() {
+  try {
+    const { unread } = await chrome.storage.local.get({ unread: 0 });
+    await setBadge(Number(unread) || 0);
+  } catch {}
+}
+
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name === POLL_ALARM) pollOnce();
+});
+
+chrome.runtime.onInstalled.addListener(() => {
+  try {
+    chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
+  } catch {}
+  ensureAlarm();
+  restoreBadge();
+});
+
+chrome.runtime.onStartup?.addListener(() => {
+  ensureAlarm();
+  restoreBadge();
+});
+
+// Side panel opens on toolbar-icon click; alarms re-check. Never drains mail
+// unless the daemon is reachable and a user configured it.
+try {
+  chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
+} catch {}
+ensureAlarm();
+restoreBadge();

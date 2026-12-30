@@ -1,0 +1,12 @@
+{
+  "name": "spore-messaging-extension",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Manifest V3 side-panel extension for Spore E2 messaging via a local `spore web` daemon.",
+  "scripts": {
+    "test": "node --test tests/",
+    "test:e2e": "node tests/e2e-cdp.mjs",
+    "test:real": "node tests/e2e-real-daemon.mjs"
+  }
+}

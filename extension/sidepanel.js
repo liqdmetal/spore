@@ -1,0 +1,358 @@
+// Side panel UI. All wire calls go through the background service worker so
+// there is exactly one consumer of /e2/recv (the daemon advances its cursor).
+
+import { describeStatus, startCommand } from "./lib/spore-api.js";
+import {
+  contactNick,
+  fmtTime,
+  resolveRecipient,
+  sanitizeContacts,
+  shortAddr,
+} from "./lib/state.js";
+
+const $ = (id) => document.getElementById(id);
+
+/** @type {Array<object>} */
+let history = [];
+/** @type {Array<{addr: string, nick: string}>} */
+let contacts = [];
+let sending = false;
+/** @type {any} */
+let lastStatus = null;
+/** @type {string | null} */
+let lastError = null;
+/** @type {chrome.runtime.Port | null} */
+let port = null;
+let reconnectTimer = null;
+
+// ---------- header / banner ----------
+
+function setChip(kind, label, title) {
+  const chip = $("conn");
+  chip.className = "chip chip-" + kind;
+  chip.title = title || "";
+  $("connLabel").textContent = label;
+}
+
+function showBanner(text, { error = false } = {}) {
+  const b = $("banner");
+  b.hidden = false;
+  b.classList.toggle("error", !!error);
+  $("bannerText").textContent = text;
+}
+
+function hideBanner() {
+  $("banner").hidden = true;
+}
+
+function applyConn() {
+  if (lastError) {
+    setChip("off", "offline", lastError);
+    showBanner(lastError, { error: true });
+    return;
+  }
+  if (lastStatus) {
+    const d = describeStatus(lastStatus);
+    if (d.ok) {
+      setChip("ok", "connected", d.detail);
+      hideBanner();
+    } else {
+      const label = lastStatus.e2 ? "send off" : "E2 off";
+      setChip("warn", label, d.detail);
+      showBanner(d.detail);
+    }
+    return;
+  }
+  setChip("off", "checking…", "Checking your local spore web daemon");
+}
+
+// ---------- rendering ----------
+
+function renderMessage(m) {
+  const wrap = document.createElement("article");
+  wrap.className = "msg " + (m.dir === "out" ? "out" : "in");
+  wrap.dataset.id = m.id || "";
+
+  const meta = document.createElement("div");
+  meta.className = "meta";
+  const who = document.createElement("span");
+  who.className = "who";
+  if (m.dir === "out") {
+    who.textContent = "you → " + (contactNick(m.peer, contacts) || shortAddr(m.peer));
+  } else {
+    who.textContent = "received";
+  }
+  const time = document.createElement("span");
+  time.className = "t";
+  time.textContent = fmtTime(m.ts);
+  meta.append(who, time);
+  wrap.appendChild(meta);
+
+  if (m.card && m.card.kind) {
+    // Typed envelope: render the structured card, never the raw JSON text.
+    const card = document.createElement("div");
+    card.className = "card";
+    const kind = document.createElement("span");
+    kind.className = "kind";
+    kind.textContent = String(m.card.kind);
+    const summ = document.createElement("span");
+    const bits = [];
+    if (m.card.summary) bits.push(String(m.card.summary));
+    if (m.card.amount) bits.push(`${m.card.amount} ${m.card.asset || ""}`.trim());
+    summ.textContent = bits.join(" · ");
+    card.append(kind, summ);
+    wrap.appendChild(card);
+  } else {
+    const bubble = document.createElement("div");
+    bubble.className = "bubble";
+    bubble.textContent = m.text;
+    wrap.appendChild(bubble);
+  }
+
+  if (m.txid) {
+    const tx = document.createElement("div");
+    tx.className = "tx";
+    tx.textContent = "tx " + shortAddr(m.txid);
+    tx.title = m.txid;
+    wrap.appendChild(tx);
+  }
+  return wrap;
+}
+
+function renderThread() {
+  const t = $("thread");
+  t.textContent = "";
+  for (const m of history) t.appendChild(renderMessage(m));
+  $("onboarding").hidden = history.length > 0;
+  if (history.length) t.scrollTop = t.scrollHeight;
+}
+
+function renderContacts() {
+  const dl = $("contactList");
+  dl.textContent = "";
+  for (const c of contacts) {
+    const o = document.createElement("option");
+    o.value = c.addr;
+    o.label = c.nick;
+    dl.appendChild(o);
+  }
+}
+
+function autosize() {
+  const el = $("msg");
+  el.style.height = "auto";
+  el.style.height = Math.min(el.scrollHeight, 120) + "px";
+}
+
+function updateSendBtn() {
+  $("send").disabled = sending || !$("to").value.trim() || !$("msg").value.trim();
+}
+
+// ---------- actions ----------
+
+async function doSend() {
+  if (sending) return;
+  const rawTo = $("to").value.trim();
+  const to = resolveRecipient(rawTo, contacts);
+  const msg = $("msg").value;
+  if (!to || !msg.trim()) return;
+  sending = true;
+  updateSendBtn();
+  let r;
+  try {
+    r = await chrome.runtime.sendMessage({ type: "spore:send", to, msg });
+  } catch (e) {
+    r = { ok: false, error: String(e?.message || e) };
+  }
+  sending = false;
+  if (r && r.ok) {
+    $("msg").value = "";
+    lastError = null;
+    applyConn();
+  } else {
+    lastError = (r && r.error) || "send failed";
+    applyConn();
+  }
+  autosize();
+  updateSendBtn();
+}
+
+async function markRead() {
+  try {
+    await chrome.runtime.sendMessage({ type: "spore:mark-read" });
+  } catch {}
+}
+
+async function refreshStatus() {
+  let r;
+  try {
+    r = await chrome.runtime.sendMessage({ type: "spore:status" });
+  } catch (e) {
+    r = { ok: false, error: "background worker unavailable: " + (e?.message || e) };
+  }
+  if (r && r.ok) {
+    lastStatus = r.status;
+    lastError = null;
+  } else {
+    lastStatus = null;
+    lastError = (r && r.error) || "spore web is not reachable";
+  }
+  applyConn();
+}
+
+async function copyText(text, btn) {
+  try {
+    await navigator.clipboard.writeText(text);
+    if (btn) {
+      const old = btn.textContent;
+      btn.textContent = "Copied";
+      setTimeout(() => (btn.textContent = old), 1200);
+    }
+  } catch {
+    // Clipboard can be unavailable in a side panel without focus; the code
+    // blocks are selectable, so the user can still copy by hand.
+  }
+}
+
+// ---------- port & lifecycle ----------
+
+function connectPort() {
+  clearTimeout(reconnectTimer);
+  try {
+    port = chrome.runtime.connect({ name: "spore-panel" });
+  } catch {
+    port = null;
+    return;
+  }
+  port.onMessage.addListener((m) => {
+    if (!m) return;
+    if (m.type === "status") {
+      if (m.ok) {
+        lastStatus = m.status;
+        lastError = null;
+      } else {
+        lastStatus = null;
+        lastError = m.error || "spore web is not reachable";
+      }
+      applyConn();
+    } else if (m.type === "tick") {
+      if (m.ok) {
+        lastError = null;
+        if (!lastStatus) refreshStatus();
+        else applyConn();
+      } else {
+        lastStatus = null;
+        lastError = m.error || "spore web is not reachable";
+        applyConn();
+      }
+    }
+  });
+  port.onDisconnect.addListener(() => {
+    port = null;
+    lastStatus = null;
+    lastError = "reconnecting to the background worker…";
+    applyConn();
+    reconnectTimer = setTimeout(() => {
+      if (!port) connectPort();
+    }, 2500);
+  });
+}
+
+function bind() {
+  $("composer").addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    doSend();
+  });
+  $("msg").addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) {
+      ev.preventDefault();
+      doSend();
+    }
+  });
+  $("msg").addEventListener("input", () => {
+    autosize();
+    updateSendBtn();
+  });
+  $("to").addEventListener("input", updateSendBtn);
+  $("openOptions").addEventListener("click", () => {
+    if (chrome.runtime.openOptionsPage) chrome.runtime.openOptionsPage();
+  });
+  $("bannerRetry").addEventListener("click", async () => {
+    await refreshStatus();
+    try {
+      await chrome.runtime.sendMessage({ type: "spore:recv" });
+    } catch {}
+  });
+  $("bannerCopy").addEventListener("click", (ev) => copyText(startCommand(), ev.currentTarget));
+  for (const btn of document.querySelectorAll(".copy-btn[data-copy-target]")) {
+    btn.addEventListener("click", (ev) => {
+      const src = document.getElementById(btn.dataset.copyTarget);
+      copyText(src ? src.textContent : "", ev.currentTarget);
+    });
+  }
+  $("saveContact").addEventListener("click", async () => {
+    const raw = $("to").value.trim();
+    if (!raw) return;
+    const addr = resolveRecipient(raw, contacts);
+    const nick = raw !== addr ? raw : "";
+    const btn = $("saveContact");
+    try {
+      await chrome.runtime.sendMessage({ type: "spore:save-contact", addr, nick });
+      btn.textContent = "Saved";
+      setTimeout(() => (btn.textContent = "+ Save"), 1200);
+    } catch {}
+  });
+  $("clearHistory").addEventListener("click", async () => {
+    if (!confirm("Clear the extension's local message view? spore's own ratchet state is not touched.")) return;
+    try {
+      await chrome.runtime.sendMessage({ type: "spore:clear-history" });
+    } catch {}
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") {
+      if (!port) connectPort();
+    }
+  });
+}
+
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area !== "local") return;
+  if (changes.history) {
+    history = Array.isArray(changes.history.newValue) ? changes.history.newValue : [];
+    renderThread();
+  }
+  if (changes.contacts) {
+    contacts = sanitizeContacts(changes.contacts.newValue);
+    renderContacts();
+  }
+  if (changes.unread && Number(changes.unread.newValue) > 0) markRead();
+});
+
+chrome.runtime.onMessage.addListener((msg) => {
+  if (!msg || msg.__sw !== true) return;
+  if (msg.type === "spore:state" && !msg.ok) {
+    lastStatus = null;
+    lastError = msg.error || "spore web error";
+    applyConn();
+  }
+});
+
+async function init() {
+  const s = await chrome.storage.local.get({ history: [], contacts: [], unread: 0 });
+  history = Array.isArray(s.history) ? s.history : [];
+  contacts = sanitizeContacts(s.contacts);
+  $("cmdStart").textContent = startCommand();
+  renderThread();
+  renderContacts();
+  applyConn();
+  bind();
+  updateSendBtn();
+  await refreshStatus();
+  connectPort();
+  if (Number(s.unread) > 0) markRead();
+  try {
+    await chrome.runtime.sendMessage({ type: "spore:recv" });
+  } catch {}
+}
+
+init();

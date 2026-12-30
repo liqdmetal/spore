@@ -1,0 +1,397 @@
+// End-to-end test of the real extension: loads the unpacked extension into
+// headless Chrome (--headless=new supports --load-extension in Chrome for
+// Testing/Chromium; branded Chrome may refuse on some versions), opens the
+// side panel page, drives the UI against a mock `spore web`, and checks the
+// DOM, storage and wire traffic.
+//
+// Run: node tests/e2e-cdp.mjs   (set CHROME_PATH to override the browser)
+
+import { spawn, execFileSync } from "node:child_process";
+import fs from "node:fs";
+import net from "node:net";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { startMockServer } from "./mock-spore-web.mjs";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const EXT_DIR = path.resolve(__dirname, "..");
+const TOKEN = "e2e-token";
+const BOB = "dero1qbob00000000000000000000000000000000000000000000000000000000000000000000000";
+
+const CHROME_CANDIDATES = [
+  process.env.CHROME_PATH,
+  "C:/Program Files/Google/Chrome/Application/chrome.exe",
+  "C:/Program Files (x86)/Google/Chrome/Application/chrome.exe",
+  "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
+  "/usr/bin/google-chrome",
+  "/usr/bin/chromium",
+  "/usr/bin/chromium-browser",
+  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+].filter(Boolean);
+
+function playwrightChromium() {
+  // Playwright ships an unbranded Chromium, which still honours --load-extension
+  // (branded Chrome 137+ ignores the flag).
+  const roots = [
+    process.env.PLAYWRIGHT_BROWSERS_PATH,
+    path.join(os.homedir(), "AppData", "Local", "ms-playwright"),
+    path.join(os.homedir(), ".cache", "ms-playwright"),
+    path.join(os.homedir(), "Library", "Caches", "ms-playwright"),
+  ].filter(Boolean);
+  for (const root of roots) {
+    let entries = [];
+    try {
+      entries = fs.readdirSync(root).filter((n) => /^chromium-\d+$/.test(n)).sort().reverse();
+    } catch {
+      continue;
+    }
+    for (const e of entries) {
+      for (const rel of [
+        "chrome-win64/chrome.exe",
+        "chrome-win/chrome.exe",
+        "chrome-linux/chrome",
+        "chrome-mac/Chromium.app/Contents/MacOS/Chromium",
+      ]) {
+        const p = path.join(root, e, rel);
+        if (fs.existsSync(p)) return p;
+      }
+    }
+  }
+  return null;
+}
+
+function findChrome() {
+  const candidates = [process.env.CHROME_PATH, playwrightChromium(), ...CHROME_CANDIDATES.slice(1)].filter(Boolean);
+  for (const c of candidates) {
+    if (fs.existsSync(c)) return c;
+  }
+  throw new Error("No Chromium/Chrome binary found; set CHROME_PATH (branded Chrome 137+ refuses --load-extension)");
+}
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const s = net.createServer();
+    s.on("error", reject);
+    s.listen(0, "127.0.0.1", () => {
+      const { port } = s.address();
+      s.close(() => resolve(port));
+    });
+  });
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function waitFor(fn, { timeout = 15000, interval = 150, label = "condition" } = {}) {
+  const start = Date.now();
+  let lastErr;
+  while (Date.now() - start < timeout) {
+    try {
+      const v = await fn();
+      if (v) return v;
+    } catch (e) {
+      lastErr = e;
+    }
+    await sleep(interval);
+  }
+  throw new Error(`Timed out waiting for ${label}${lastErr ? " (" + lastErr.message + ")" : ""}`);
+}
+
+class CDP {
+  constructor(wsUrl) {
+    this.wsUrl = wsUrl;
+    this.id = 0;
+    this.pending = new Map();
+  }
+  async open() {
+    this.ws = new WebSocket(this.wsUrl);
+    await new Promise((res, rej) => {
+      this.ws.addEventListener("open", res, { once: true });
+      this.ws.addEventListener("error", () => rej(new Error("CDP websocket error: " + this.wsUrl)), { once: true });
+    });
+    this.ws.addEventListener("message", (ev) => {
+      const m = JSON.parse(ev.data);
+      if (m.id && this.pending.has(m.id)) {
+        const { res, rej } = this.pending.get(m.id);
+        this.pending.delete(m.id);
+        if (m.error) rej(new Error(m.error.message || JSON.stringify(m.error)));
+        else res(m.result);
+      }
+    });
+  }
+  send(method, params = {}, sessionId) {
+    const id = ++this.id;
+    const msg = { id, method, params };
+    if (sessionId) msg.sessionId = sessionId;
+    return new Promise((res, rej) => {
+      this.pending.set(id, { res, rej });
+      this.ws.send(JSON.stringify(msg));
+    });
+  }
+  close() {
+    try {
+      this.ws.close();
+    } catch {}
+  }
+}
+
+async function evalIn(cdp, sessionId, expression, { awaitPromise = true } = {}) {
+  const r = await cdp.send(
+    "Runtime.evaluate",
+    { expression, awaitPromise, returnByValue: true },
+    sessionId
+  );
+  if (r.exceptionDetails) {
+    const d = r.exceptionDetails.exception?.description || r.exceptionDetails.text;
+    throw new Error("evaluate failed: " + d + "\n---\n" + expression);
+  }
+  return r.result?.value;
+}
+
+async function httpJSON(url) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
+  return res.json();
+}
+
+async function main() {
+  const chromePath = findChrome();
+  const mock = await startMockServer({ token: TOKEN });
+  const port = await freePort();
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), "spore-ext-e2e-"));
+  const extArg = EXT_DIR.replace(/\\/g, "/");
+  const chrome = spawn(
+    chromePath,
+    [
+      "--headless=new",
+      "--disable-gpu",
+      "--no-first-run",
+      "--no-default-browser-check",
+      "--disable-background-networking",
+      "--enable-unsafe-extension-debugging",
+      `--user-data-dir=${profile}`,
+      `--remote-debugging-port=${port}`,
+      "about:blank",
+    ],
+    { stdio: "ignore", windowsHide: true }
+  );
+
+  let cdp;
+  const checks = [];
+  const check = (name, ok, detail = "") => {
+    checks.push({ name, ok: !!ok, detail });
+    console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? " — " + detail : ""}`);
+  };
+
+  try {
+    // 1. Browser-level CDP, then load the unpacked extension through the
+    //    Extensions domain (reliable in headless; --load-extension is ignored
+    //    by branded Chrome 137+).
+    const version = await waitFor(
+      async () => {
+        try {
+          return await httpJSON(`http://127.0.0.1:${port}/json/version`);
+        } catch {
+          return null;
+        }
+      },
+      { timeout: 20000, label: "DevTools endpoint" }
+    );
+    cdp = new CDP(version.webSocketDebuggerUrl);
+    await cdp.open();
+    const loaded = await cdp.send("Extensions.loadUnpacked", {
+      path: process.platform === "win32" ? EXT_DIR.replace(/\//g, "\\") : EXT_DIR,
+    });
+    const extId = loaded.id;
+    console.log("extension id:", extId);
+
+    // 2. Open the side panel page in a tab.
+    const panelUrl = `chrome-extension://${extId}/sidepanel.html`;
+    const { targetId } = await cdp.send("Target.createTarget", { url: panelUrl });
+    const { sessionId } = await cdp.send("Target.attachToTarget", { targetId, flatten: true });
+    await cdp.send("Runtime.enable", {}, sessionId);
+    await cdp.send("Page.enable", {}, sessionId);
+
+    const waitReady = () =>
+      waitFor(
+        () => evalIn(cdp, sessionId, `document.readyState === "complete" && !!document.getElementById("conn")`),
+        { label: "side panel DOM ready" }
+      ).catch(async (e) => {
+        try {
+          const dbg = await evalIn(
+            cdp,
+            sessionId,
+            `JSON.stringify({href: location.href, title: document.title, ready: document.readyState, html: (document.body?.innerText || "").slice(0, 300), ext: typeof chrome !== "undefined" && !!(chrome.runtime && chrome.runtime.id)})`
+          );
+          console.error("DEBUG sidepanel state:", dbg);
+        } catch (e2) {
+          console.error("DEBUG evaluate failed:", e2.message);
+        }
+        throw e;
+      });
+
+    await waitReady();
+
+    // 3. Configure the extension (daemon URL + token + contact) and reload.
+    await evalIn(
+      cdp,
+      sessionId,
+      `chrome.storage.local.set(${JSON.stringify({
+        baseUrl: mock.url,
+        token: TOKEN,
+        contacts: [{ addr: BOB, nick: "bob" }],
+      })}).then(() => true)`
+    );
+    await cdp.send("Page.navigate", { url: panelUrl }, sessionId);
+    await sleep(300);
+    await waitReady();
+
+    // 4. Status probe reaches the mock with the token and shows connected.
+    await waitFor(
+      () => evalIn(cdp, sessionId, `document.getElementById("connLabel").textContent`),
+      { timeout: 15000, label: "connection status" }
+    ).then(async () => {
+      const label = await waitFor(
+        () =>
+          evalIn(cdp, sessionId, `document.getElementById("connLabel").textContent`).then((v) =>
+            v === "connected" ? v : null
+          ),
+        { timeout: 15000, label: "connected chip" }
+      );
+      check("status probe shows connected", label === "connected", `chip=${label}`);
+    });
+    check("status call authorized with bearer token", mock.state.statusCalls >= 1, `calls=${mock.state.statusCalls}`);
+    check("status probe did not drain /e2/recv", mock.state.recvCalls <= 2, `recvCalls=${mock.state.recvCalls} (panel init poll is expected)`);
+
+    // 5. Send a message through the UI.
+    const SEND_TEXT = "hello from the side panel";
+    await evalIn(
+      cdp,
+      sessionId,
+      `(() => {
+        const to = document.getElementById("to");
+        const msg = document.getElementById("msg");
+        to.value = "bob";
+        to.dispatchEvent(new Event("input", { bubbles: true }));
+        msg.value = ${JSON.stringify(SEND_TEXT)};
+        msg.dispatchEvent(new Event("input", { bubbles: true }));
+        document.getElementById("send").click();
+        return true;
+      })()`
+    );
+    await waitFor(() => mock.state.sends.length === 1, { timeout: 10000, label: "POST /e2/send" });
+    check(
+      "send posts resolved contact address + text",
+      mock.state.sends[0].to === BOB && mock.state.sends[0].msg === SEND_TEXT,
+      JSON.stringify(mock.state.sends[0]).slice(0, 120)
+    );
+    const outText = await waitFor(
+      () =>
+        evalIn(cdp, sessionId, `document.querySelector(".msg.out .bubble")?.textContent || ""`).then((v) =>
+          v === SEND_TEXT ? v : null
+        ),
+      { timeout: 8000, label: "outgoing bubble rendered" }
+    );
+    check("outgoing bubble rendered", outText === SEND_TEXT);
+    const composerCleared = await evalIn(cdp, sessionId, `document.getElementById("msg").value`);
+    check("composer cleared after send", composerCleared === "");
+
+    // 6. Incoming message arrives on the next poll (panel pushes /e2/recv every 4s).
+    mock.enqueue({ txid: "intx0001", text: "incoming reply" });
+    const inText = await waitFor(
+      () =>
+        evalIn(cdp, sessionId, `document.querySelector(".msg.in .bubble")?.textContent || ""`).then((v) =>
+          v === "incoming reply" ? v : null
+        ),
+      { timeout: 12000, interval: 250, label: "incoming bubble rendered" }
+    );
+    check("incoming bubble rendered by the poll loop", inText === "incoming reply");
+
+    // 7. Typed envelope renders as a card, never as the raw JSON plaintext.
+    mock.enqueue({
+      txid: "intx0002",
+      text: '{"raw":"must-not-render","amount":2}',
+      card: { kind: "receipt", summary: "payment received", amount: "2", asset: "DERO" },
+    });
+    await waitFor(
+      () =>
+        evalIn(cdp, sessionId, `document.querySelector(".card .kind")?.textContent || ""`).then((v) =>
+          v === "receipt" ? v : null
+        ),
+      { timeout: 12000, interval: 250, label: "receipt card rendered" }
+    );
+    const threadText = await evalIn(cdp, sessionId, `document.getElementById("thread").textContent`);
+    check("card rendered with kind + summary", /receipt/.test(threadText) && /payment received/.test(threadText));
+    check("card hides raw JSON plaintext", !threadText.includes("must-not-render"));
+
+    // 8. Dedupe: replaying a seen txid adds nothing.
+    const before = await evalIn(cdp, sessionId, `chrome.storage.local.get("history").then(x => (x.history || []).length)`);
+    mock.enqueue({ txid: "intx0001", text: "incoming reply" });
+    await sleep(5000);
+    const after = await evalIn(cdp, sessionId, `chrome.storage.local.get("history").then(x => (x.history || []).length)`);
+    check("replayed txid is not duplicated", after === before, `before=${before} after=${after}`);
+
+    // 9. Wrong token: reload with a bad token shows the auth error banner.
+    await evalIn(cdp, sessionId, `chrome.storage.local.set({ token: "wrong-token" }).then(() => true)`);
+    await cdp.send("Page.navigate", { url: panelUrl }, sessionId);
+    await sleep(300);
+    await waitReady();
+    const bannerText = await waitFor(
+      () =>
+        evalIn(
+          cdp,
+          sessionId,
+          `(() => { const b = document.getElementById("banner"); return b && !b.hidden ? document.getElementById("bannerText").textContent : ""; })()`
+        ).then((v) => (/refused the token/.test(v) ? v : null)),
+      { timeout: 15000, interval: 250, label: "auth error banner" }
+    );
+    check("wrong token shows auth error banner", /refused the token/.test(bannerText), bannerText.slice(0, 80));
+
+    // 10. Options page: loads, tests the connection with the right token.
+    const opt = await cdp.send("Target.createTarget", { url: `chrome-extension://${extId}/options.html` });
+    const optAttach = await cdp.send("Target.attachToTarget", { targetId: opt.targetId, flatten: true });
+    await cdp.send("Runtime.enable", {}, optAttach.sessionId);
+    await waitFor(
+      () => evalIn(cdp, optAttach.sessionId, `document.readyState === "complete" && !!document.getElementById("testConn")`),
+      { label: "options page ready" }
+    );
+    await evalIn(
+      cdp,
+      optAttach.sessionId,
+      `(() => { document.getElementById("baseUrl").value = ${JSON.stringify(mock.url)}; document.getElementById("token").value = ${JSON.stringify(TOKEN)}; document.getElementById("testConn").click(); return true; })()`
+    );
+    const optResult = await waitFor(
+      () =>
+        evalIn(
+          cdp,
+          optAttach.sessionId,
+          `(() => { const r = document.getElementById("result"); return r && !r.hidden ? r.textContent : ""; })()`
+        ).then((v) => (/^OK —/.test(v) ? v : null)),
+      { timeout: 10000, label: "options Test connection OK" }
+    );
+    check("options Test connection reports OK", /^OK — connected/.test(optResult), optResult.slice(0, 90));
+
+    const failed = checks.filter((c) => !c.ok);
+    console.log(`\n${checks.length - failed.length}/${checks.length} checks passed`);
+    if (failed.length) throw new Error("E2E checks failed: " + failed.map((f) => f.name).join("; "));
+  } finally {
+    if (cdp) cdp.close();
+    await mock.close();
+    try {
+      if (process.platform === "win32") {
+        execFileSync("taskkill", ["/PID", String(chrome.pid), "/T", "/F"], { stdio: "ignore" });
+      } else {
+        chrome.kill("SIGKILL");
+      }
+    } catch {}
+    await sleep(500);
+    try {
+      fs.rmSync(profile, { recursive: true, force: true });
+    } catch {}
+  }
+}
+
+main().catch((e) => {
+  console.error("E2E FAILED:", e.message);
+  process.exit(1);
+});

@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Spore Messaging — settings</title>
+  <link rel="stylesheet" href="options.css">
+</head>
+<body>
+  <main class="wrap">
+    <header class="head">
+      <h1>Spore Messaging</h1>
+      <p class="sub">Settings for the side-panel extension. It talks only to your own <code>spore web</code> daemon — keys never enter the browser.</p>
+    </header>
+
+    <section class="card">
+      <h2>Daemon</h2>
+      <p class="hint">Run it on this machine (loopback). The extension never holds a spore identity key or wallet key.</p>
+      <div class="field">
+        <label for="baseUrl">spore web URL</label>
+        <input id="baseUrl" type="url" spellcheck="false" placeholder="http://127.0.0.1:19192">
+      </div>
+      <div class="field">
+        <label for="token">Bearer token <span class="opt">(only if started with <code>-token</code>)</span></label>
+        <input id="token" type="password" spellcheck="false" autocomplete="off" placeholder="leave empty if no token">
+      </div>
+      <div class="row">
+        <button id="saveSettings" class="primary" type="button">Save</button>
+        <button id="testConn" type="button">Test connection</button>
+        <button id="copyCmd" type="button">Copy start command</button>
+      </div>
+      <pre id="cmdPreview" class="cmd"></pre>
+      <div id="result" class="result" hidden></div>
+    </section>
+
+    <section class="card">
+      <h2>Contacts</h2>
+      <p class="hint">Recipients must already exist in the daemon's address book (<code>spore msg mail add -invite …</code>). Saved contacts here are just convenience shortcuts for the recipient box.</p>
+      <div class="row contact-form">
+        <input id="cNick" type="text" placeholder="nickname (e.g. alice)" spellcheck="false" maxlength="40">
+        <input id="cAddr" type="text" placeholder="address" spellcheck="false">
+        <button id="addContact" type="button">Add</button>
+      </div>
+      <div id="contactList" class="contacts"></div>
+    </section>
+
+    <section class="card">
+      <h2>Local data</h2>
+      <p class="hint">The extension stores a capped render history (last 500 messages) plus your saved contacts and daemon token in this browser profile's <code>chrome.storage.local</code>.</p>
+      <button id="clearHistory" type="button" class="danger">Clear local message history</button>
+    </section>
+
+    <footer class="foot">
+      <span>Security: single-reviewer, unaudited software — see <code>docs/SECURITY_STATUS.md</code> in the spore repo.</span>
+    </footer>
+  </main>
+  <script type="module" src="options.js"></script>
+</body>
+</html>

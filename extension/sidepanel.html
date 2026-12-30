@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Spore Messaging</title>
+  <link rel="stylesheet" href="sidepanel.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <svg class="logo" viewBox="0 0 32 32" width="22" height="22" aria-hidden="true">
+        <circle cx="16" cy="16" r="12" fill="none" stroke="currentColor" stroke-width="2.5" opacity=".85"/>
+        <circle cx="16" cy="16" r="4.5" fill="currentColor"/>
+        <circle cx="27" cy="9" r="2.2" fill="currentColor" opacity=".7"/>
+        <circle cx="6" cy="24" r="1.8" fill="currentColor" opacity=".55"/>
+      </svg>
+      <span class="brand-name">spore</span>
+      <span class="brand-sub">forward-private messages</span>
+    </div>
+    <div class="top-actions">
+      <span id="conn" class="chip chip-off" title="Connection to local spore web daemon">
+        <span class="chip-dot"></span><span id="connLabel">checking…</span>
+      </span>
+      <button id="openOptions" class="icon-btn" title="Settings &amp; contacts" aria-label="Settings">⚙</button>
+    </div>
+  </header>
+
+  <div id="banner" class="banner" role="alert" hidden>
+    <p id="bannerText"></p>
+    <div class="banner-actions">
+      <button id="bannerRetry" class="mini-btn" type="button">Retry</button>
+      <button id="bannerCopy" class="mini-btn" type="button">Copy start command</button>
+    </div>
+  </div>
+
+  <section id="onboarding" class="onboarding">
+    <h2>Start a private conversation</h2>
+    <p class="muted">This panel talks only to the <code>spore web</code> daemon on your own machine. Keys, the ratchet and chain access stay there — the extension never sees them.</p>
+    <ol class="steps">
+      <li>
+        <span class="step-t">Start the daemon</span>
+        <code id="cmdStart" class="cmd"></code>
+        <button class="mini-btn copy-btn" type="button" data-copy-target="cmdStart">Copy</button>
+      </li>
+      <li>
+        <span class="step-t">Add a contact (once)</span>
+        <code class="cmd">spore msg mail add -invite &lt;their-invite&gt;</code>
+      </li>
+      <li>
+        <span class="step-t">Pick a recipient below and send</span>
+        <span class="muted">Their pinned key must already be saved — Spore never guesses a trust anchor.</span>
+      </li>
+    </ol>
+  </section>
+
+  <main id="thread" class="thread" role="log" aria-live="polite" aria-label="Messages"></main>
+
+  <form id="composer" class="composer" autocomplete="off">
+    <div class="to-row">
+      <label class="to-label" for="to">To</label>
+      <input id="to" name="to" list="contactList" placeholder="nickname or address" spellcheck="false" autocapitalize="off">
+      <datalist id="contactList"></datalist>
+      <button id="saveContact" class="mini-btn" type="button" title="Save this recipient to contacts">+ Save</button>
+    </div>
+    <div class="compose-row">
+      <textarea id="msg" name="msg" rows="1" placeholder="Write a message…" aria-label="Message"></textarea>
+      <button id="send" class="send-btn" type="submit" disabled title="Send (Enter)">Send</button>
+    </div>
+    <p class="hint">Enter sends · Shift+Enter adds a line · messages are end-to-end encrypted with X3DH + Double Ratchet</p>
+  </form>
+
+  <footer class="foot">
+    <span id="footnote">E2 via your local spore web daemon</span>
+    <button id="clearHistory" class="link-btn" type="button" title="Remove the local render history (does not touch spore's own state)">clear view</button>
+  </footer>
+
+  <script type="module" src="sidepanel.js"></script>
+</body>
+</html>

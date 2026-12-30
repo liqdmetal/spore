@@ -195,6 +195,12 @@ hint) rather than silently sending an unpaid message as if paid.
 
 ## CLI (everything after `spore init` picks up config defaults)
 
+Browser UI: `spore web -e2-dir …` serves the built-in chat page; the Manifest V3
+side-panel extension in [`extension/`](extension/README.md) adds a toolbar panel
+that talks only to that local daemon — see
+[extension/README.md](extension/README.md) for install, the `/e2/status` probe
+and honest limits.
+
 ```
 spore init                     # one-shot onboarding: identity kit + config.json
 spore demo                     # see it work — no chain, no wallet
