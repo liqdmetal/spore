@@ -79,6 +79,21 @@ func TestHistoryRPC(t *testing.T) {
 	}
 }
 
+func TestEmptyWalletOmitsTransfers(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `{"id":"spore","result":{"last_item_index":0,"pi":{},"total_transfers":0}}`)
+	}))
+	defer srv.Close()
+	wallet, err := NewWallet(srv.Listener.Addr().String(), []byte("test"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := wallet.ListIncoming(context.Background(), 0)
+	if err != nil || len(rows) != 0 {
+		t.Fatalf("empty wallet returned %d rows, %v", len(rows), err)
+	}
+}
+
 func TestHistoryFailsClosed(t *testing.T) {
 	for _, a := range []string{"example.org:80", "192.0.2.1:80", "127.0.0.1:0"} {
 		if _, err := NewWallet(a, []byte("test")); err == nil {
@@ -93,6 +108,9 @@ func TestHistoryFailsClosed(t *testing.T) {
 		`{"id":"spore","result":{"transfers":[],"total_transfers":1}}`,
 		`{"id":"spore","result":{"transfers":[{}],"total_transfers":1,"last_item_index":12}}`,
 		`{"id":"spore","error":{"code":-1,"message":"private"}}`,
+		`{"id":"spore","result":{"total_transfers":1,"last_item_index":0}}`,
+		`{"id":"spore","result":{"total_transfers":0,"last_item_index":1}}`,
+		`{"id":"spore","result":{"total_transfers":0,"last_item_index":0,"transfers":null}}`,
 		"redirect",
 	} {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

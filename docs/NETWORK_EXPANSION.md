@@ -127,6 +127,8 @@ Offline check on 2026-12-30. The shared Go note encoder produced 81-byte V1 and 
 
 The offline Rust library in `tools/namada-carrier` starts a MASP testnet builder for one recipient and optional shielded change. Only the recipient gets the pointer. A separate encryption fixture round-trips both versions with the recipient viewing key and rejects a different key. Run `cargo test --locked --manifest-path tools/namada-carrier/Cargo.toml`. The fixture contains no valid proof and cannot be broadcast.
 
+Local rehearsal (2026-12-30). No tested Housefire endpoint returned a verifiable chain ID. On a separate single-validator local chain, Namada v201.0.12 and CometBFT 0.37.16 produced blocks with verified MASP parameters. Two encrypted wallets joined and independently completed shielded synchronization by viewing key. Both fee accounts started empty. This checks the local wallet setup only. Keep the public fixture validator keys confined to the isolated lab.
+
 Next, integrate asset resolution, spends and proofs with a Namada test wallet. Deduplicate split outputs and reject unpinned senders. Inspect the public transaction for pointer disclosure and document the fee payer before enabling a carrier.
 
 ### B3. Zano wallet comments
@@ -137,7 +139,9 @@ The offline decoder consumes one `get_recent_txs_and_info3` result. The proposed
 
 The read-only Go client requires a literal loopback address and a JWT secret. It signs each request using the [wallet authentication format](https://docs.zano.org/docs/build/exchange-guidelines/jwt-guide/), refuses redirects and scans up to 10,000 history entries in pages of 50. A stub verifies the signature and body hash, fresh salts, pagination past irrelevant transfers and refusal of incomplete history. Run `go test -race ./internal/zano`.
 
-Next, check authentication and both comment lengths against a test wallet, compare raw transaction data with decrypted history and verify pagination, sender disclosure settings, fees and pinned receive before enabling a send command. Body expiry on either network cannot remove a historical encrypted note or comment.
+Testnet rehearsal (2026-12-30). Zano v2.2.3.614 testnet reached the peer tip at height 5449. Spore authenticated to two fresh wallets over loopback and read zero messages from each. The v3 response omitted the transfers array with zero total and last index. The client accepts this case and still rejects incomplete nonempty pages. The temporary wallet servers used JWT with browser extension ID checking disabled for CLI access and were stopped after the probe. Keep this exception confined to isolated test wallets.
+
+Next, fund a test wallet and check both comment lengths, compare raw transaction data with decrypted history and verify pagination, sender disclosure settings, fees and pinned receive before enabling a send command. Body expiry on either network cannot remove a historical encrypted note or comment.
 
 ## 4. Phase C — cheap seams on chains we already carry
 

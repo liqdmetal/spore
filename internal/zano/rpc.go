@@ -111,6 +111,15 @@ func (w *Wallet) ListIncoming(ctx context.Context, minHeight uint64) ([]chain.In
 		if *page.Total != total || n != min(pageSize, total-offset) || (n > 0 && (page.Last == nil || *page.Last != offset+n-1)) {
 			return nil, errors.New("zano: incomplete or changing wallet history")
 		}
+		// An empty v3 wallet omits the transfers array entirely.
+		// Never treat an omitted array on a nonempty page as success.
+		if total == 0 && page.Transfers == nil {
+			var fields map[string]json.RawMessage
+			if json.Unmarshal(raw, &fields) != nil || fields["transfers"] != nil || page.Last == nil || *page.Last != 0 {
+				return nil, errors.New("zano: invalid empty wallet history")
+			}
+			return nil, nil
+		}
 		matches, err := DecodeHistoryPage(raw, minHeight)
 		if err != nil {
 			return nil, err
