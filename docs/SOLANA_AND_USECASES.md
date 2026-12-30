@@ -1,5 +1,7 @@
 # Solana + EVM delivery & spore use-cases
 
+> Historical decision record. Solana v3 closed on 2026-11-09. See the [redeployment plan](../solana-program/README.md).
+
 ## Decision: Solana backend is next (2026-09-05) — NOW DONE
 
 User has wallet access (Phantom/MetaMask) to Solana AND EVM chains (bridging).

@@ -1,8 +1,8 @@
 # Spore — user guide
 
-> **This guide is the DERO path.** This project is multi-chain — the same core runs
-> on EVM, Solana and (pending live-verify) Monero via `spore msg ... -chain
-> dero|evm|xmr|solana`. See `README.md` for the chain-status table and
+> **This guide covers DERO.** Solana is offline pending redeployment.
+> See the [chain privacy guide](CHAIN_PRIVACY.md) and
+> the carrier status in `README.md` and
 > `docs/LIVE_NODES.md` for what's verified.
 
 This project is a no-relay private messenger on the DERO blockchain. You write to

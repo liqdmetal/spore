@@ -5,9 +5,9 @@ point**: a whisper rides a real DERO transaction, encrypted end-to-end by
 DERO. There is no server, no box, no operator in the middle — but that means
 **each person runs their own endpoint**. This guide is the 5-minute friend path.
 
-> Honest scope: **DERO is live and mainnet-verified.** EVM and Solana are
-> live-verified (see `README.md` chain-status table); **Monero is mock-verified
-> only** — not yet usable for real messaging (node still syncing).
+> DERO is live. Solana is offline. EVM mailbox delivery was verified on Anvil.
+> See the [privacy guide](CHAIN_PRIVACY.md). XMR supports settlement
+> only.
 
 ---
 
@@ -104,10 +104,8 @@ but the two of you.
 
 ## What's NOT live yet (honest)
 
-- **Monero** is mock-verified only. Don't point real money or rely on it for
-  messaging yet — it needs live-node verification (a `monero-wallet-rpc`) once
-  the syncing node catches up. EVM and Solana backends are live-verified; see
-  `README.md` for their precise status.
+- **Monero** supports payments only. See the
+  [carrier matrix](CARRIER_MATRIX.md) for messaging support.
 - A friend must run their **own** wallet + E2 receiver (`whisper recv` with
   the E2 kit, or `msg recv-e2`). This is the privacy model: no shared box to
   subpoena, no operator. Bare `whisper recv` remains only for old native mail.

@@ -120,11 +120,13 @@ transaction — so Spore never pretends to. What it guarantees:
 
 ## Chain / carrier status
 
+[Chain privacy guide](docs/CHAIN_PRIVACY.md) · [Solana recovery plan](solana-program/README.md)
+
 | Carrier | Backend | Pointer transport | Compost | Status |
 |---|---|---|---|---|
 | **DERO** | `internal/dero` | native encrypted tx payload carrying opaque E2 pointer | body TTL | **live, mainnet** |
 | **EVM** | `internal/evm` | mailbox contract / calldata | `burn(to,seq)` after delivery | live-verified (local Anvil); deployment pending |
-| **Solana** | `internal/solana` | inbox PDA (program v2) | `burn(idx)` after delivery | **live, mainnet; self-messaging verified** |
+| **Solana** | `internal/solana` | recipient inbox PDA | `burn(idx)` clears slot data | **Offline** · v3 closed 2026-11-09. Awaiting redeployment. |
 | **Nostr** | `internal/nostr` | signed event content | NIP-09 delete (best-effort) | carrier impl |
 | **Bitcoin** | `internal/bitcoin` | `OP_RETURN` (≤80B) | body-only (chain immutable) | carrier impl, signer-injected |
 | **Cosmos SDK** | `internal/cosmos` | configurable memo field | chain-specific | configurable seam |

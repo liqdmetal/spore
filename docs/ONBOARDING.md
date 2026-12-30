@@ -173,7 +173,7 @@ is about inbound reachability, UDP, and exit-node blocking — not about spore.
 | Nostr body store (`wss://…`) | ✅ measured | the damus relay answered through Tor (TCP 443) |
 | DERO | ✅ with a remote wallet RPC | point `-rpc` at a wallet node behind an `.onion`; no local sync, no chain on disk (mechanism, not measured) |
 | EVM | ✅ measured | `mainnet.base.org` and `base-rpc.publicnode.com` returned chainId `0x2105` over Tor |
-| Solana | ✅ with `solana-rpc.publicnode.com` | the official `api.mainnet-beta.solana.com` now refuses Tor exits ("Your IP or provider is blocked from this endpoint", 2026-11-09); publicnode answered `getHealth: ok` over Tor |
+| Solana RPC (mailbox offline) | ✅ with `solana-rpc.publicnode.com` | the official `api.mainnet-beta.solana.com` now refuses Tor exits ("Your IP or provider is blocked from this endpoint", 2026-11-09); publicnode answered `getHealth: ok` over Tor |
 | Tron | ✅ with `tron-rpc.publicnode.com` | TronGrid answers 403 to every user-agent from a Tor exit while answering direct — the UA was never the problem, the exit is; publicnode returned a block over Tor |
 | Bitcoin | ✅ measured | Blockstream Esplora returned the tip height over Tor |
 | Cosmos / TON | ✅ measured | publicnode REST `node_info` and toncenter `getMasterchainInfo` both answered over Tor |
@@ -522,14 +522,14 @@ spore panic                 # DRY RUN: lists exactly what would be wiped
 spore panic -confirm        # verifiably shred keys, state, maildb, spool, out-dir
 ```
 
-`panic` targets only spore-shaped files in the paths you pass and re-verifies each one is gone (or fails loudly). Off-chain bodies already rot on their TTL; EVM/Solana mailbox records burn on delivery; `panic` erases your local plaintext. What can't be erased: the opaque pointer scrap on an immutable chain (DERO/Bitcoin) — it's useless once the body reaps, but the tx is public history. We don't pretend otherwise.
+`panic` targets only spore-shaped files in the paths you pass and re-verifies each one is gone (or fails loudly). Off-chain bodies already rot on their TTL; mailbox burns are best effort and require a functioning deployment; `panic` erases your local plaintext. What can't be erased: the opaque pointer scrap on an immutable chain (DERO/Bitcoin) — it's useless once the body reaps, but the tx is public history. We don't pretend otherwise.
 
 ## Chain / carrier readiness
 
 | Carrier | Usable today? | First message needs |
 |---|---|---|
 | DERO | ✅ live, mainnet | a funded DERO wallet running `--rpc-server`; native value + pay-with-message |
-| Solana | ✅ live, mainnet (self-messaging) | a Solana keypair + SOL for fees |
+| Solana | **Offline** · mainnet program closed | Wait for a verified replacement before funding a run. |
 | EVM | 🧪 dev (anvil-verified; mailbox contract deployment pending) | any public EVM RPC + `spore evm-proxy` (loopback local signing — no wallet node needed); pay-with-message on calldata path. Contract delivery + per-chain defaults: LIVE_NODES.md §3 |
 | Nostr | 🧪 carrier impl | relay URLs + a Nostr key |
 | Bitcoin | 🧪 carrier impl (signer-injected) | an Esplora-compatible indexer + a signer; `-amount` refused (value not wired) |
@@ -539,8 +539,8 @@ spore panic -confirm        # verifiably shred keys, state, maildb, spool, out-d
 
 `-chain` selects the carrier (`dero` default). Full matrix + invariants: CARRIER_MATRIX.md.
 
-For the two-party Solana mainnet send → receive → burn walkthrough and its
-verification receipt, see [LIVE_CHAIN_WALKTHROUGH.md](LIVE_CHAIN_WALKTHROUGH.md).
+Read the [chain privacy guide](CHAIN_PRIVACY.md) before choosing a carrier. The Solana
+[walkthrough](LIVE_CHAIN_WALKTHROUGH.md) is paused pending redeployment.
 
 ## Privacy model (honest limits)
 

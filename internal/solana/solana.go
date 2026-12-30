@@ -33,7 +33,7 @@ import (
 // is supplied.
 const DefaultRPCURL = "https://api.mainnet-beta.solana.com"
 
-// DefaultProgramID is the deployed mycelium mailbox program on mainnet (v3).
+// DefaultProgramID identifies retired v3 (closed 2026-11-09). Pass a verified replacement explicitly.
 var DefaultProgramID = solana.MustPublicKeyFromBase58("4a3DB9nd5q37nCJbgTSDaNML8Vn5nCJNAuJUHpMNmXpa")
 
 // Backend adapts a Solana RPC client + signer to chain.Chain.

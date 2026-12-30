@@ -1,6 +1,8 @@
 # Live-chain walkthrough: Solana mainnet
 
-This is a two-person Spore E2 walkthrough using the deployed Solana mainnet
+> **Paused.** The Solana program closed on 2026-11-09. Do not fund or run this procedure until the [replacement](../solana-program/README.md) is verified.
+
+This two-person exercise requires a new Solana mainnet
 inbox program. It requires real wallets and SOL for transaction fees. Use
 fresh identities and wallets with only the SOL needed for this run. Do not use
 production keys or put wallet secrets in the receipt.
@@ -9,7 +11,7 @@ production keys or put wallet secrets in the receipt.
 
 The Solana v3 inbox program and Go backend were live-verified on mainnet on
 2026-09-05. A sender delivered to a second, independently generated wallet,
-which received using its own keys. The program ID is
+which received using its own keys. The retired program ID was
 `4a3DB9nd5q37nCJbgTSDaNML8Vn5nCJNAuJUHpMNmXpa`, matching
 `internal/solana.DefaultProgramID`.
 
@@ -20,9 +22,8 @@ path remains **in progress**. Tests and local-chain rehearsals do not fill
 that gap.
 
 A read-only `getAccountInfo` against finalized mainnet state on 2026-12-29
-found this program account present and executable at slot `487427970`. This
-confirms the program is still deployed; it does not establish message delivery
-or burn behavior.
+found the executable flag set. A subsequent finalized read at slot `487640023`
+found no corresponding ProgramData. The old address cannot process messages.
 
 ## 1. Prepare two independent endpoints
 
@@ -37,7 +38,7 @@ solana address -k ./alice-solana.json
 ```
 
 Bob repeats these commands with his own directory and keypair. Fund each
-Solana address with a small amount of mainnet SOL for delivery/read/burn fees.
+Solana address with a small amount of mainnet SOL for delivery, inbox rent and burn fees.
 Use a trusted mainnet RPC. The historic verification used
 `https://api.mainnet-beta.solana.com`; a provider may impose access limits.
 
@@ -79,13 +80,13 @@ the invite's pinned identity/fingerprint check intact.
 
 Alice runs this in a foreground terminal and leaves it running. Replace the
 RPC and store placeholders with the values agreed by both participants. The
-keypair address must match `-from`; the program ID must match the value above.
+keypair address must match `-from`; the program ID must match the verified replacement.
 
 ```sh
 spore msg recv-e2 -config ./alice-spore/config.json \
   -chain solana -rpc <SOLANA_MAINNET_RPC> \
   -from <ALICE_SOLANA_ADDRESS> -keyfile ./alice-solana.json \
-  -program 4a3DB9nd5q37nCJbgTSDaNML8Vn5nCJNAuJUHpMNmXpa \
+  -program <VERIFIED_NEW_PROGRAM_ID> \
   -store <SHARED_BODY_STORE_URL> \
   -maildb ./alice-spore/mail.json -auto-burn
 ```
@@ -106,7 +107,7 @@ printf '%s' 'spore-live-<UTC_DATE>-<RANDOM_NONSECRET_SUFFIX>' | spore msg send-e
   -chain solana -to alice \
   -rpc <SOLANA_MAINNET_RPC> -from <BOB_SOLANA_ADDRESS> \
   -keyfile ./bob-solana.json \
-  -program 4a3DB9nd5q37nCJbgTSDaNML8Vn5nCJNAuJUHpMNmXpa \
+  -program <VERIFIED_NEW_PROGRAM_ID> \
   -store <SHARED_BODY_STORE_URL>
 ```
 
@@ -140,7 +141,7 @@ not live-verified.
 |---|---|
 | Date (UTC) | `<fill>` |
 | Spore version / commit | `<fill>` |
-| Program ID | `4a3DB9nd5q37nCJbgTSDaNML8Vn5nCJNAuJUHpMNmXpa` |
+| Program ID | `<VERIFIED_NEW_PROGRAM_ID>` |
 | Delivery transaction signature | `<fill>` |
 | Burn transaction signature | `<fill>` |
 | Empty-slot RPC/explorer evidence | `<fill>` |

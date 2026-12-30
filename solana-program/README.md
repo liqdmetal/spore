@@ -1,61 +1,46 @@
-# Mycelium Solana program — per-recipient PDA inbox
+# Spore Solana mailbox replacement
 
-A durable inbox for mycelium messages on Solana. Recipients have a PDA account
-that stores their messages as opaque mycelium **E2E-encrypted envelopes** —
-the program never sees plaintext and never holds a key.
+**Mainnet offline.** The [November 9 closure](https://explorer.solana.com/tx/2QsnFW2VDCQkMGNVQLCTUkUwdvfuefmEndoEMNC68P68zxZpBo9KKMyRc6hy8MZnGS6TnrmMGqhCiusSikBFCjEF) retired v3. The Go default still points to that ID. The September delivery record applies only to that deployment. A replacement needs a new program keypair and ID.
 
-```
-pda = PDA(program_id, ["mycelium", recipient_pubkey])
-```
+## Candidate build
 
-Each inbox stores a list of `StoredMessage { from, data, seq }` where `data`
-is the client's `internal/secure` envelope (kind || eph_pub || nonce ||
-ciphertext).
+From this directory, use cargo-build-sbf 4.6.0 with platform-tools v1.58 and the locked dependencies. The build used the platform Rust compiler on PATH and no rustup override.
 
-## Instructions
-| Tag | Name | Accounts | Data |
-|---|---|---|---|
-| 0 | `deliver` | recipient (signer), inbox (PDA, writable), payer, system_program | `data` (the envelope bytes) |
-| 1 | `burn` | recipient (signer), inbox (PDA, writable) | `seq` (u64 LE) — empties message (compost) |
-
-- **Anyone** can `deliver` to a recipient (like sending email to an address).
-- **Only the recipient** (signer matching their inbox PDA) can `burn`.
-- Messages are appended in order; `seq` = index.
-- `burn` empties the data (compost semantics) — content is gone, not hidden.
-
-## Status
-- Source + unit tests (`tests/mailbox_test.rs`): **cargo test green** — PDA
-  determinism, borsh inbox round-trip, empty-inbox parse.
-- BPF artifact `mycelium_mailbox.so` (88 KB): **built with cargo-build-sbf
-  v4.3.0** on the Hetzner node.
-- **DEPLOYED to Solana mainnet** (2026-09-05). v2 (fixed rent handling):
-  - Program ID: `GbNWrvkTgRgPp8n1BPoh9Erp47fVFDNtoX6f1FKBraAs`
-  - **v3 is the deployed default** (`4a3DB9nd5q37nCJbgTSDaNML8Vn5nCJNAuJUHpMNmXpa`,
-    89,304 B, same deployer authority; email-semantics delivery). The Go backend
-    defaults to v3; this section is kept as the v2 build record.
-  - Authority (upgrade key): deployer `FigdcZH8Kf9HP9a1vDGUNU32HrxjFSArRxemyXJ5X3Wf`
-  - Data length 89,096 bytes.
-  - Note: v1 (`28c7UyzaevLfatrTtzX2pgTcgKDgsRuiQ22UPWC4gEhL`) was deployed first
-    but its inbox account was created under-sized (rent bug); v2 fixes inbox
-    rent and is deployed to a FRESH program id (the BPF loader can't grow an
-    existing ProgramData account on upgrade, so a new id was required).
-- The client Go `internal/solana` backend (in the main mycelium repo) is
-  **live-verified against this program** on mainnet.
-
-## Build
-```bash
-# native unit tests (no BPF toolchain needed)
-cargo test
-
-# BPF program (needs cargo-build-sbf in PATH)
-cargo-build-sbf
-# -> target/deploy/mycelium_mailbox.so + keypair
+```sh
+cargo-build-sbf --arch v0 --tools-version v1.58 --no-rustup-override -j 8 -- --locked
+wc -c target/deploy/mycelium_mailbox.so
+sha256sum target/deploy/mycelium_mailbox.so
 ```
 
-## Integration (client side)
-The Go `internal/solana` backend (in the main mycelium repo) is **live-verified**:
-`PostPayload` sends a tx calling `deliver` to the recipient's inbox PDA;
-`ListIncoming` reads the recipient's inbox PDA via `getAccountInfo` and returns
-stored envelopes. The client currently self-messages (the program requires the
-recipient to sign); cross-wallet delivery needs both parties running the
-backend. See the main repo `README.md` (chain-status) and `ROADMAP.md`.
+The candidate built from the Rust source at commit 11aa6b5 is **90,840 bytes**. SHA-256 is `a2d154d24c1c3b9311e4d12951c617ae5e7c641b148fb9484a6883e0fb072979`. Only the binary is packaged. Keep program, payer and upgrade keys outside the repository. A build alone does not verify runtime behavior.
+
+## Mainnet budget
+
+December 29, 2026 estimates using [getMinimumBalanceForRentExemption](https://solana.com/docs/rpc/http/getminimumbalanceforrentexemption) on mainnet-beta. Requote before funding. The upgradeable loader uses 36 bytes for Program and 45 bytes plus maximum code capacity for ProgramData.
+
+| Allocation | Program | ProgramData | Combined SOL before fees |
+|---|---:|---:|---:|
+| 90,840 bytes | 0.000422300 | 0.234358475 | 0.234780775 |
+| 181,680 bytes | 0.000422300 | 0.468271475 | 0.468693775 |
+
+Plan **0.25 SOL** in a dedicated deploy payer for exact size or **0.49 SOL** for double capacity. A larger upgrade may require additional rent. Check cluster support for automatic resizing before reserving extra space. The standard [loader](https://github.com/anza-xyz/agave/blob/master/programs/bpf_loader/src/lib.rs) credits the upload buffer back to the payer before funding ProgramData. Do not add a second full deposit for a single fresh deploy. Interrupted uploads can leave funds in a buffer. Check existing buffers before retrying.
+
+At [5,000 lamports per signature](https://solana.com/docs/core/fees), 100 single-signature writes cost 0.0005 SOL. Actual write count, creation and deploy signatures, retries and priority fees vary. The account balances remain committed while deployed. Fees are spent. Separate delivery wallets pay for inbox rent and message transactions.
+
+## Deployment procedure
+
+1. Rehearse with the same binary on a local validator first. Use two independent signers. Confirm a nonempty slot, recipient decryption, successful burn, and the same sequence with zero data length. Deliver another message and check the sequence advances. Keep this rehearsal separate from mainnet evidence.
+2. Choose a fresh program keypair under operator control. Confirm payer, upgrade authority, target cluster, hash, byte count and allocation. The following [deployment](https://solana.com/docs/programs/deploying) spends mainnet SOL. Set the three file variables to private local paths first.
+
+```sh
+solana program deploy --url mainnet-beta --keypair "${PAYER:?}" \
+  --program-id "${PROGRAM_KEYPAIR:?}" --upgrade-authority "${AUTHORITY:?}" \
+  --max-len 90840 ./mycelium_mailbox.so
+```
+
+3. Record the deployment signature and new ID. Run `solana program show --url mainnet-beta "$PROGRAM_ID"`. Check the upgrade authority, loader owner and linked ProgramData account at finalized commitment. Dump the program and compare its bytes with the candidate for this exact allocation. An executable flag alone missed the previous closure.
+4. Use the new ID explicitly on both endpoints for the [mainnet walkthrough](../docs/LIVE_CHAIN_WALKTHROUGH.md). Only after the receipts pass, update the Go default, public status, and release notes.
+
+## Wire behavior
+
+The inbox PDA uses seeds `["mycelium", recipient_pubkey]`. Tag 0 carries the E2 pointer with accounts sender (signer), recipient, writable inbox, payer (signer), system program. Tag 1 takes a little-endian u64 index, recipient signer and writable inbox. Burn clears that entry's data and shrinks the serialized account before copying. The sender, sequence, rent balance and original transaction remain. Anyone can read public account data.

@@ -19,7 +19,7 @@ APPLICATION   spore CLI / mailbox / relay — your tools
 TRANSPORT     0xE2 X3DH + Double Ratchet (forward-private), no-relay unicast,
               off-chain TTL bodies (compost), relay-fabric hops, pay-with-msg
 ─────────────────────────────────────────────────────
-CHAINS        DERO (native E2E) · Solana (mainnet) · EVM · Nostr · Bitcoin ·
+CHAINS        DERO (native E2E) · Solana (offline) · EVM · Nostr · Bitcoin ·
               Cosmos · TON · XMR (off-chain) — each a "tree" the mycelium
               metaphor grows through
 ─────────────────────────────────────────────────────
@@ -51,8 +51,8 @@ KEYPING       phone holds keys, signs/decrypts locally; your node is a blind
 
 ## What's real and shipped (v0.3.0)
 - **Multi-chain** `spore msg send/recv/send-long/keygen -chain dero|evm|xmr|solana`
-- **DERO** live mainnet · **Solana** live mainnet (v2, self-messaging) · **EVM**
-  anvil + MyceliumMailbox contract · **XMR** mock-verified only (content off-chain, B1)
+- **DERO** live mainnet · **Solana** offline pending redeployment · **EVM**
+  anvil + MyceliumMailbox contract · **XMR** payment settlement only
 - **Multi-device sync**: encrypted `e2-device` export/import with a local
   collision guard; conflicted sessions fail closed until replaced.
 - **Home/hosted mailbox**: `spore mailbox host` — always-on shared ciphertext

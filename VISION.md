@@ -2,7 +2,7 @@
 
 *Vision / architecture note. This project was built and verified live on DERO, then
 proven portable across the chain seam — the same core now runs on DERO, EVM and
-Solana (live-verified), with Monero pending. This doc sketches where the
+Solana (historically verified, now offline), with Monero pending. This doc sketches where the
 expansion goes and what "private" means per chain.*
 
 ---
@@ -32,7 +32,7 @@ chain means one backend behind that interface — nothing above it changes.
 |---|---|---|---|
 | **DERO** | ✅ native (point-to-point, ring sig) | ✅ `--rpc-server` | **live, mainnet-verified** |
 | **EVM-compatible** | ⚠️ calldata/events public → secure envelope | wallet/signer | **live-verified** (local anvil); `MyceliumMailbox.sol` for busy chains |
-| **Solana** | ⚠️ inbox PDA public → secure envelope | signer keypair | **live on mainnet** (BPF program `GbNWrv…BraAs`) |
+| **Solana** | ⚠️ inbox PDA public → secure envelope | signer keypair | **offline pending redeployment** |
 | **Monero** | ⚠️ different model (see §3) | wallet RPC | built, **mock-verified** — pending node sync |
 | **other privacy chains** | varies | varies | same rule: needs the 2 primitives |
 
@@ -122,7 +122,7 @@ addresses" — the same cross-chain-proof problem as §4.
 1. ✅ **The chain seam** — `internal/chain` (Chain + Watch) + `internal/whisper`
    codec. Core has zero chain-specific dependency.
 2. ✅ **Second + third chain** — Go `internal/evm` (live-verified on anvil) and
-   Go `internal/solana` (live on mainnet). Proves the seam is real.
+   Go `internal/solana` (mainnet program closed). Proves the seam is real.
 3. ✅ **E2E secure envelope** — `internal/secure` seals EVM/Solana/XMR content
    against public chains.
 4. ✅ **Donation rail** — per-chain address registry + `spore donate`.

@@ -1,6 +1,6 @@
 # Live-node spec — verify EVM + Solana + XMR for real
 
-m³ EVM and Solana backends are **live-verified**, and XMR settles real payments
+EVM was verified on Anvil. Solana v3 closed on 2026-11-09. XMR settles real payments
 through `bill watch` (§1 and MONERO_SETTLEMENT §8). The E2 carrier round-trip
 `spore msg send/recv -chain xmr` is still open: an 8-byte payment id cannot carry
 the pointer.
@@ -11,7 +11,7 @@ This spec tracks the live nodes that prove each for real, on the Hetzner box
 1. **EVM** — ✅ **live-verified** on a local anvil node (below); **next:
    `MyceliumMailbox` on Base**, still pending at v0.13.0 (comparison + runbook
    in §3).
-2. **Solana** — ✅ **live on mainnet** (program deployed + backend verified).
+2. **Solana** — offline. See the [replacement plan](../solana-program/README.md).
 3. **XMR (Monero)** — ✅ **settlement live-verified**: a real payment was billed
    through `bill watch` into a receipt that carries its own tx proof (§1,
    MONERO_SETTLEMENT §8). ⬜ Open: `spore msg send/recv -chain xmr` as a carrier
@@ -751,13 +751,15 @@ exits. That is the same polarity the local proof asserts.
 
 ---
 
-## Solana — LIVE on mainnet (2026-09-05)
+## Solana — offline since 2026-11-09
+
+The following September observations are historical. The [closure transaction](https://explorer.solana.com/tx/2QsnFW2VDCQkMGNVQLCTUkUwdvfuefmEndoEMNC68P68zxZpBo9KKMyRc6hy8MZnGS6TnrmMGqhCiusSikBFCjEF) removed the program data. The executable flag alone gives a false positive.
 
 - **BPF mailbox program deployed + live-verified on Solana mainnet (v3):**
   program ID `4a3DB9nd5q37nCJbgTSDaNML8Vn5nCJNAuJUHpMNmXpa` — 89,304 B,
   authority = deployer, and the backend default
   (`internal/solana.DefaultProgramID`). v3 is the email-semantics delivery
-  program: anyone may deliver to an inbox, the recipient signs to read.
+  program. Anyone can read the public inbox, and only the recipient can authorize a burn.
   History: v2 `GbNWrvkTgRgPp8n1BPoh9Erp47fVFDNtoX6f1FKBraAs` fixed inbox rent on
   a fresh id; v1 `28c7UyzaevLfatrTtzX2pgTcgKDgsRuiQ22UPWC4gEhL` created its inbox
   under-sized. Source + tests in `solana-program/`.
@@ -782,7 +784,7 @@ exits. That is the same polarity the local proof asserts.
    integration speced first?
 
 ## Not live-verified: what that means
-EVM and Solana are live-verified (anvil / mainnet above), and XMR has settled a
+EVM was verified locally and Solana delivery predates closure. XMR has settled a
 real payment through `bill watch` into a receipt whose `tx_proof` a live wallet
 answered `good` for (§1, MONERO_SETTLEMENT §8). What is still not live: `spore
 msg send/recv -chain xmr` as a pointer carrier — an 8-byte payment id cannot
