@@ -755,6 +755,11 @@ func webchat(args []string) {
 	}
 }
 
+// webE2SendBodyCap bounds the /e2/send request body (P2-2). The JSON holds
+// only {"to","msg"}; an unbounded decoder lets any reachable client make the
+// server allocate before it looks at the message at all.
+const webE2SendBodyCap = 1 << 20
+
 // webE2Send delivers one forward-private message on behalf of the browser.
 // Body: {"to": addr-or-nick, "msg": text}. The pinned sig and prekey route
 // come from the recipient's maildb contact (saved with `spore msg mail add`).
@@ -763,7 +768,13 @@ func webE2Send(w http.ResponseWriter, r *http.Request, e2 *webE2, wrc, wlogin st
 		To  string `json:"to"`
 		Msg string `json:"msg"`
 	}
+	r.Body = http.MaxBytesReader(w, r.Body, webE2SendBodyCap)
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			http.Error(w, "e2/send request body exceeds the 1 MiB cap", http.StatusRequestEntityTooLarge)
+			return
+		}
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
