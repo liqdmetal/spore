@@ -36,6 +36,10 @@ ran on one host. No wire-format change.
 `scripts/release-reproduce.sh` rebuilds the six binaries of a tag from a
 scratch worktree and compares their digests with the published assets.
 
+**Reproducible build (measured 2026-12-30):** all six published v0.17.0
+binaries rebuilt byte-for-byte from the tag with `scripts/release-reproduce.sh`
+on a Windows amd64 host (Go 1.27.5).
+
 ## v0.16.0 — the swarm release (2026-12-27)
 
 78 commits, 180 files, +21,001/−239 vs `v0.15.0`. Two new capabilities — a ticket that carries a file over any body store, and signed public bulletin snapshots as a library — plus a run of mailbox, retention and machine-surface fixes, the DERO sender-privacy correction, and the roadmap claims turned into derived tests. No wire-format break.

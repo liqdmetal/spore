@@ -60,7 +60,7 @@ P0 is the non-negotiable floor. Items below are not "nice to have" — each one 
 
 **P0-7 — reproduce the build / sign the release — COMPLETE.** A user cannot audit a binary they cannot rebuild or verify. Either the build is reproducible or the release is signed and the signing key's trust story is documented. Pick one and make it real.
 
-**Shipped at v0.16.0** — both halves: releases carry SLSA keyless provenance, `SHA256SUMS` and per-asset `.sha256`, and all six v0.16.0 binaries rebuild byte-for-byte from the tag on an independent host with the Go version go.mod pins (`scripts/release-reproduce.sh`). Measured 2026-12-27; see §10 for what moved with it.
+**Shipped at v0.16.0** — both halves: releases carry SLSA keyless provenance, `SHA256SUMS` and per-asset `.sha256`, and all six v0.16.0 binaries rebuild byte-for-byte from the tag on an independent host with the Go version go.mod pins (`scripts/release-reproduce.sh`). Measured 2026-12-27; **measured again for v0.17.0 on 2026-12-30** — all six published binaries rebuilt byte-for-byte from the tag on a Windows amd64 host with Go 1.27.5. See §10 for what moved with it.
 
 ## 5. P1 — make it a real messenger (sender authentication, documented honest limits, one full live chain end-to-end)
 
