@@ -9,7 +9,11 @@ Add the following flags to the usual pinned E2 commands. Set `SPORE_TEST_NETWORK
 | `spore msg send-e2` or `recv-e2` | `-chain "$SPORE_TEST_NETWORK" -test-wallet "$adapter"` |
 | `spore web` with an E2 identity kit | `-e2-chain "$SPORE_TEST_NETWORK" -test-wallet "$adapter" -listen 127.0.0.1:8787 -token "$token"` |
 
-Use the absolute path to the executable `wallet.py` for `adapter`. Supply the usual body store and out-of-band pinned contacts. The extension uses the authenticated E2 routes. Browser sends additionally require `-allow-browser-spend`. Do not combine this with a DERO wallet proxy. Automatic acknowledgements and unpinned receive are disabled. A wallet adapter transports pointers only. Arrange body delivery separately.
+Use the absolute path to the executable `wallet.py` for `adapter`. Supply the usual body store and out-of-band pinned contacts. The extension uses the authenticated E2 routes. Browser sends additionally require `-allow-browser-spend`. Do not combine this with a DERO wallet proxy. Automatic acknowledgements and unpinned receive are disabled. A wallet adapter transports pointers only.
+
+For automatic body retrieval, run the sender with `-store "disk://$hold"` and serve that same absolute directory with `spore serve -dir "$hold" -listen 127.0.0.1:19507 -reap-every 1m`. Forward a receiver loopback port to the sender's loopback listener over an authenticated connection, for example `ssh -N -L 127.0.0.1:19508:127.0.0.1:19507 "$sender_host"`. On the receiver use `-store peer://127.0.0.1:19508`. Keep the peer listener private. It serves ciphertext by content ID without authenticating callers. The sender must remain available while recipients fetch their bodies.
+
+This pairing is one-way. Use separate send and receive instances for the reverse direction. Each receiver still needs its own wallet history. The browser test used a confirmed wallet snapshot when that wallet ran on another host. The body store never supplies wallet history.
 
 ## Zano
 

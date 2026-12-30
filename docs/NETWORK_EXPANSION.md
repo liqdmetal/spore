@@ -17,8 +17,8 @@
 > | A3 | Solana second-party confirmation receipt | `[ ]` blocked: a second person's wallet on their own machine |
 > | B1 | Zcash shielded memo carrier — feasibility | `[x]` findings below: feasible as a **Zallet wallet-RPC carrier** (like DERO's wallet RPC), not as a pure-Go light client (building the shielded tx needs librustzcash; a light mode would be a Rust sidecar) |
 > | B1a | Zcash E2 carrier | `[x]` Verified Ironwood delivery and body expiry on testnet, blocked-contact handling in local E2 tests and wallet privacy policy with unsigned controls. Testnet only. |
-> | B2 | Namada shielded memo carrier | `[~]` Shielded local send, pinned cross-host receive and expiry verified. Public testnet pending. |
-> | B3 | Zano wallet comment carrier | `[~]` Public testnet delivery, blocked contact and cross-host expiry verified. Live v2 pending. |
+> | B2 | Namada shielded memo carrier | `[~]` Shielded local Firefox send, pinned peer retrieval and expiry verified. Public testnet pending. |
+> | B3 | Zano wallet comment carrier | `[~]` Public testnet Firefox delivery, peer retrieval, blocking, expiry and wallet pagination verified. Live v2 pending. |
 > | B4 | Penumbra / Aleo / Aztec | `[ ]` watch-only: needs the sidecar architecture decision first |
 > | C1 | EVM chains beyond Base (same contract, one deploy per chain id) | `[ ]` after A1 |
 > | D1 | `derohe-rs` `wasm-light-client` address/key check in the extension | `[ ]` optional |
@@ -164,13 +164,28 @@ Funding check (2026-12-30). The [official faucet](https://docs.zano.org/docs/bui
 
 Bob's wallet showed the comment while pending. Spore ignored it until confirmation, then returned one matching message. The wallet reported `show_sender=false` and no remote addresses. The 3,418-byte raw transaction contained neither the literal comment, its prefix nor the binary pointer. This checks literal disclosure only. The lab endpoint verified the pinned Alice identity and decrypted the expected body from a shared local disk store. Explicit deletion of the 268-byte encrypted body returned `ErrNotFound` on the next read. The encrypted on-chain comment persists.
 
-The second testnet send at block 5669 used another 0.1 tZANO plus a 0.01 fee. Bob's wallet showed the expected comment, no remote addresses and `show_sender=false` for `b18231d174f6bfd08bd4a84d94810a5335804467d41b7393489d7b2abbeb3f1d`. Next, test v2 and multi-page history live.
+The second testnet send at block 5669 used another 0.1 tZANO plus a 0.01 fee. Bob's wallet showed the expected comment, no remote addresses and `show_sender=false` for `b18231d174f6bfd08bd4a84d94810a5335804467d41b7393489d7b2abbeb3f1d`. After the Firefox send below, three one-row pages from the live recipient wallet RPC matched the full query in order, with distinct transaction IDs and correct zero-based indices. This checked pagination with a reduced page size. All three comments carried v1 pointers. Live v2 delivery remains open.
 
 ### Cross-host checks and wallet integration
 
 On 2026-12-30 both follow-up tests used distinct Spore identities and disk stores on two machines. Each chain's wallets stayed on its own node host. The harness moved public bundles, pins, the wallet-recovered pointer and encrypted body over SSH. The receiver refused the blocked contact before installing a session. Unblocking and replaying the same frame delivered one message with the expected plaintext digest. Five minutes after creation all four disk stores rejected the bodies with zero bytes and `ErrExpired`. Running the reaper removed one file set per store. The next reads returned `ErrNotFound`. This establishes expiry enforcement and cleanup on these hosts only.
 
-The [test wallet adapter](../tools/test-wallet/README.md) adds CLI and Messenger routes. Tests covered v1 and v2 with wallet fixtures. Authenticated Messenger status and receive were checked against the real histories after expiry. The live broadcasts used the lab harness, so an end-to-end browser send and automatic cross-host body transport still need verification.
+The [test wallet adapter](../tools/test-wallet/README.md) adds CLI and Messenger routes. Tests covered v1 and v2 with wallet fixtures. Authenticated Messenger status and receive were checked against the real histories after expiry. The initial broadcasts used the lab harness.
+
+### Firefox client and automatic peer retrieval (2026-12-30)
+
+Fresh Firefox profiles ran the extension's `SporeClient` module against authenticated `spore web` endpoints on separate hosts. A temporary same-origin test page called the module directly. This exercised browser API delivery. Extension installation and side-panel clicks were outside this test.
+
+| Network | Confirmed height | Transaction or batch | Receiver |
+| --- | ---: | --- | --- |
+| Namada isolated lab | 493 | `A84EE7AD0533B319D34E943C7251E39709B6D170FA40D2A187F05D15E592501F` | One matching plaintext |
+| Zano public testnet | 5678 | `c6dd3c4aa7c090d8406b6735e35fb8a085059d244d758b6960ea220a7be236d1` | One matching plaintext |
+
+The Namada block contained a MASP fee event. A byte search found no literal pointer in the Namada transaction and no literal `spore:e2:` prefix in the Zano transaction. These checks do not establish metadata privacy.
+
+Each wallet pair stayed on its chain host. The harness copied the confirmed recipient wallet record to a read-only inbox adapter on the other machine. The encrypted body stayed in the sender's disk store and was fetched automatically by the receiver via `peer://` over an SSH tunnel. The receiver used independent keys and a pinned contact. After restarting the receiving daemons and Firefox, the same records produced zero additional messages. No duplicate payments were made. The regression test `TestBrowserTestWalletPeerDelivery` uses wallet fixtures with real peer transport and checks blocking, unblocking and duplicate suppression.
+
+The [Housefire chain ID](https://docs.namada.net/networks/testnets) is `housefire-alpaca.cc0d3e0c033be`. Neither rig obtained a verifiable status from the 17 unique HTTPS endpoints in the [chain registry](https://github.com/namada-net/namada-chain-registry/blob/main/_testnets/namadahousefire/chain.json) and [ecosystem list](https://github.com/luminara-hub/namada-ecosystem/blob/main/user-and-dev-tools/testnet/housefire/rpc.json). Public Namada delivery remains open. Require a matching chain ID, fresh advancing blocks and a separate testnet wallet before attempting a public send. Keep the local fixture client restricted to its lab.
 
 ## 4. Phase C — cheap seams on chains we already carry
 
