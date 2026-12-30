@@ -140,7 +140,11 @@ After shielded sync, Alice held 3 NAM and Bob held 1 NAM. Both transparent accou
 
 **Proof-backed offline test.** Set `MASP_PARAMS_DIR` to a directory containing the verified MASP spend, output and convert parameter files. Run `cargo test --locked --manifest-path tools/namada-carrier/Cargo.toml --features proof-test -- --include-ignored`. The opt-in test uses a synthetic transparent input, builds a MASP transaction, serializes and parses it, and checks each output proof. Only the recipient recovers the v2 pointer. Change carries no pointer and an unrelated wallet decrypts nothing. This fixture has no Namada wrapper and was never broadcast.
 
-Next, integrate asset resolution, real spends and wrapper construction with a Namada test wallet. Reject unpinned senders. Inspect the public transaction for pointer disclosure and document the fee payer before enabling a carrier.
+**Local Spore delivery, 2026-12-30.** Batch `EC13BE8924E0132AA89A66E7DF9154E714D9F061FF91ED953C3508E0E32473B1` succeeded at height 129 on the isolated chain. The public fixture account Albert paid the wrapper fee and shielded 1 local NAM to Bob. Alice was the Spore sender. The transfer used a fresh shielding template and a rebuilt MASP output containing a 74-byte v1 pointer. No public memo was set. An earlier template failed asset decoding during simulation. Check the inner transaction result even when the dry-run command exits zero.
+
+The lab reader checked the batch against block results and scanned the MASP output from the block. Bob recovered one pointer and Alice's viewing key recovered none. Neither the literal pointer nor the Spore memo prefix appeared in the raw transaction. Bob's Spore endpoint checked the preconfigured Alice identity pin and recovered the expected plaintext. After explicit deletion, the local disk store returned `ErrNotFound` for the 270-byte encrypted body. The encrypted note remains on chain.
+
+This was a single-host harness with a shared body store. The transparent source and funding amount are visible. Next, use a shielded spend, separate the endpoints and exercise rejection of unpinned senders before enabling a carrier.
 
 ### B3. Zano wallet comments
 
@@ -156,7 +160,11 @@ Funding check (2026-12-30). The [official faucet](https://docs.zano.org/docs/bui
 
 **Testnet mining (2026-12-30).** Two CPU workers on the testnet daemon mined block 5451 (`1426244654f5c07217d079d8935ddcc1cc429ef2acee887b819230fdd42582ab`). After wallet refresh Alice reported 1 tZANO and zero unlocked. The history reader correctly ignored the reward. Mining stopped after the first reward.
 
-Next, confirm the reward is spendable and check both comment lengths, compare raw transaction data with decrypted history and verify pagination, sender disclosure settings, fees and pinned receive before enabling a send command. Body expiry on either network cannot remove a historical encrypted note or comment.
+**Public testnet delivery (2026-12-30).** A second bounded mining run produced blocks 5457 and 5460. After the first reward unlocked, Alice sent 0.1 tZANO to Bob with a 0.01 tZANO fee and a 108-byte v1 comment. Transaction `e358862646b9b635fcf7d90b9c6e2d0a9141a017f814f1638fb9280f5d4f5a4e` appeared in daemon block details at height 5462. Both CPU workers and temporary wallet RPCs stopped.
+
+Bob's wallet showed the comment while pending. Spore ignored it until confirmation, then returned one matching message. The wallet reported `show_sender=false` and no remote addresses. The 3,418-byte raw transaction contained neither the literal comment, its prefix nor the binary pointer. This checks literal disclosure only. The lab endpoint verified the pinned Alice identity and decrypted the expected body from a shared local disk store. Explicit deletion of the 268-byte encrypted body returned `ErrNotFound` on the next read. The encrypted on-chain comment persists.
+
+Next, test the 151-byte v2 comment, pagination on a populated wallet, blocked contacts and independent body stores. These rehearsals used a lab harness. The production client remains read-only.
 
 ## 4. Phase C — cheap seams on chains we already carry
 
