@@ -16,7 +16,7 @@
 > | A5 | Extension panel EVM receive rendering against a real chain | `[ ]` needs A2b (the panel already renders EVM replies from `/e2/recv` via the shared compactor path; unverified end to end) |
 > | A3 | Solana second-party confirmation receipt | `[ ]` blocked: a second person's wallet on their own machine |
 > | B1 | Zcash shielded memo carrier — feasibility | `[x]` findings below: feasible as a **Zallet wallet-RPC carrier** (like DERO's wallet RPC), not as a pure-Go light client (building the shielded tx needs librustzcash; a light mode would be a Rust sidecar) |
-> | B1a | Zcash E2 carrier | `[~]` Two Zallet testnet wallets exchanged a pinned E2 message over Ironwood. Remaining checks below. |
+> | B1a | Zcash E2 carrier | `[~]` Verified pinned Ironwood delivery and off-chain body expiry on testnet. Blocked-contact and wallet privacy checks remain open. |
 > | B2 | Namada shielded memo carrier | `[ ]` |
 > | B3 | Zano encrypted attachment carrier | `[ ]` |
 > | B4 | Penumbra / Aleo / Aztec | `[ ]` watch-only: needs the sidecar architecture decision first |
@@ -108,13 +108,14 @@ proto (2026-12-30):
 - **Experimental testnet path.** Add `-chain zec -zec-unverified -rpc <wallet-url> -from <shielded-testnet-address> -zec-account <account-uuid>` to E2 commands. Use a dedicated test account and a local authenticated wallet. The account UUID selects the entire receiving account, including diversified addresses. The wallet validates addresses and ownership. Use `-min-height` on receive to bound history scans below 10,000 transactions.
 - Each pointer post requests one testnet zatoshi plus wallet fees via `z_sendmany` with `FullPrivacy`. Only shielded testnet prefixes are accepted. No automatic paid replies or unpinned receive. If polling fails, check the wallet operation before resending.
 - The memo starts with byte `ff`, ASCII `SPORE`, a one-byte pointer length and a canonical V1 or V2 pointer, then zero padding to 512 bytes. This preserves trailing zeros. The [Zallet history implementation](https://github.com/zcash/zallet/blob/main/zallet-core/src/components/json_rpc/methods/list_transactions.rs) renders arbitrary binary memos as full hex. Spore checks mined, non-change Sapling, Orchard and Ironwood outputs for the selected account. The local pinned bundle identifies the peer because shielded memos have no sender address. Body expiry cannot erase the chain memo.
-- **Testnet delivery verified 2026-12-30.** Two wallets on one host used Zebra 8.0.1 and Zallet 0.1.0-beta.5. Both recorded [the same Ironwood transaction](https://testnet.zcashexplorer.app/transactions/d6718f11f0209e4f60df627b26e95ad306003920dc4a0c126c027fa700b588ae) at height 4,803,856. The pinned receiver decrypted the exact challenge. The authenticated store returned HTTP 200 before expiry. Still open are post-expiry retrieval, blocked-contact rejection and independent verification of wallet privacy enforcement. Keep credentials, account IDs and message contents out of receipts. No mainnet support until these checks pass.
+- **Testnet delivery verified 2026-12-30.** Two wallets on one host used Zebra 8.0.1 and Zallet 0.1.0-beta.5. Both recorded [the same Ironwood transaction](https://testnet.zcashexplorer.app/transactions/d6718f11f0209e4f60df627b26e95ad306003920dc4a0c126c027fa700b588ae) at height 4,803,856. The pinned receiver decrypted the exact challenge.
+- **Off-chain expiry verified.** An authenticated GET for the encrypted body returned HTTP 200 before the 30-minute deadline at 13:36:25 UTC. The same request returned HTTP 404 at 13:36:30 UTC. This confirms the test store stopped serving the body. The shielded memo persists on-chain, and the check cannot establish whether anyone retained a copy.
+- **Remaining checks.** Verify blocked-contact rejection and independently confirm wallet privacy enforcement. Keep credentials, account IDs and message contents out of receipts. No mainnet support until these checks pass.
 
 Verdict: **go** for a Zallet wallet-RPC carrier (`internal/zec`: `z_sendmany`
 with the pointer as memo hex, opid polling, memo scan from history), designed
 exactly like the DERO wallet RPC carrier; **no-go** for a self-contained
-light-client carrier without a sidecar decision. Live receipt gates B1a, not
-the design.
+light-client carrier without a sidecar decision. B1a remains open until both checks pass.
 
 ## 4. Phase C — cheap seams on chains we already carry
 
