@@ -600,6 +600,13 @@ func webchat(args []string) {
 	storeURL := fs.String("store", "", "body store URL for E2 bodies (your mailbox)")
 	relayURL := fs.String("relay", "", "anonymous relay hop for E2 body WRITES (e.g. https://relay.example.org): the mailbox sees the relay's IP and the browser session needs no mailbox token")
 	ringSize := fs.Uint64("ringsize", dero.DefaultSporeRingSize, "DERO E2 ring size: 8 or 16 (default 16)")
+	// EVM carrier for the browser E2 routes (Phase A of docs/NETWORK_EXPANSION.md).
+	// The daemon holds no EVM key: /e2/send answers with an UNSIGNED
+	// MyceliumMailbox.deliver() transaction for the browser wallet to sign.
+	e2chain := fs.String("e2-chain", "dero", "E2 carrier for the browser routes: dero (default; daemon signs via -wallet-rpc) or evm (browser wallet signs an unsigned deliver() tx)")
+	evmRPC := fs.String("evm-rpc", "", "evm: JSON-RPC endpoint (e.g. https://mainnet.base.org)")
+	evmMailbox := fs.String("evm-mailbox", "", "evm: deployed MyceliumMailbox contract address (0x…)")
+	evmAddress := fs.String("evm-address", "", "evm: this identity's EVM address (0x…) — Inbox logs addressed to it are read")
 	_ = fs.Parse(args)
 
 	if err := safehttp.CheckBind(*listen, *webToken, "web"); err != nil {
@@ -652,7 +659,17 @@ func webchat(args []string) {
 			log.Fatalf("web: e2: %v", err)
 		}
 		e2 = loaded
-		log.Printf("web: E2 browser messaging enabled (dir %s)", *e2dir)
+		switch strings.ToLower(strings.TrimSpace(*e2chain)) {
+		case "dero":
+		case "evm":
+			if err := loaded.setEVM(*evmRPC, *evmMailbox, *evmAddress); err != nil {
+				log.Fatalf("web: e2: %v", err)
+			}
+			log.Printf("web: E2 carrier = evm (mailbox %s, address %s)", loaded.evmMailbox, loaded.evmAddress)
+		default:
+			log.Fatalf("web: -e2-chain %q is not supported (use dero or evm)", *e2chain)
+		}
+		log.Printf("web: E2 browser messaging enabled (dir %s, chain %s)", *e2dir, loaded.chainName())
 	}
 
 	mux := http.NewServeMux()
@@ -691,22 +708,57 @@ func webchat(args []string) {
 		// never advances the cursor, so a UI can check the daemon without
 		// draining the user's mail.
 		if r.URL.Path == "/e2/status" && r.Method == http.MethodGet {
+			isEVM := e2 != nil && e2.chainName() == "evm"
+			deroGate := *wrc != "" && *allowSpend
 			st := map[string]any{
 				"ok":       true,
 				"e2":       e2 != nil,
-				"can_send": e2 != nil && *wrc != "" && *allowSpend,
-				"can_recv": e2 != nil && *wrc != "" && *allowSpend,
-				"wallet":   *wrc != "" && *allowSpend,
+				"can_send": e2 != nil && (isEVM || deroGate),
+				"can_recv": e2 != nil && (isEVM || deroGate),
+				"wallet":   deroGate,
+				"evm":      isEVM,
 				"chain":    "",
 			}
 			if e2 != nil {
-				st["chain"] = "dero"
+				st["chain"] = e2.chainName()
 			}
 			writeJSON(w, st)
 			return
 		}
+		deroGate := *wrc != "" && *allowSpend
+		// E2 browser routes. With the DERO carrier they also need the wallet
+		// proxy gate (-wallet-rpc + -allow-browser-spend), because the daemon
+		// signs there; with the EVM carrier the browser's own wallet signs the
+		// unsigned mailbox transaction, so the loaded E2 kit is enough.
+		e2Gate := e2 != nil && (deroGate || e2.chainName() == "evm")
+		if !e2Gate && deroGate {
+			if (r.URL.Path == "/e2/send" && r.Method == http.MethodPost) ||
+				(r.URL.Path == "/e2/recv" && r.Method == "GET") ||
+				(r.URL.Path == "/whisper/send" && r.Method == http.MethodPost) {
+				writeJSON(w, map[string]string{"error": "E2 disabled — start `spore web` with -e2-dir"})
+				return
+			}
+		}
+		if e2Gate {
+			if r.URL.Path == "/e2/send" && r.Method == http.MethodPost {
+				webE2Send(w, r, e2, *wrc, *wlogin)
+				return
+			}
+			if r.URL.Path == "/e2/recv" && r.Method == "GET" {
+				webE2Recv(w, r, e2, *wrc, *wlogin)
+				return
+			}
+			// Compatibility route: the old browser whisper URL now uses the
+			// canonical E2 sender. It is a name-preserving alias, not a
+			// stateless DERO whisper fallback (DERO carrier only: it is the
+			// wallet-proxy name).
+			if deroGate && r.URL.Path == "/whisper/send" && r.Method == http.MethodPost {
+				webE2Send(w, r, e2, *wrc, *wlogin)
+				return
+			}
+		}
 		// Wallet-proxied routes: the browser posts/reads without holding keys.
-		if *wrc != "" && *allowSpend {
+		if deroGate {
 			// Browser wallet strip: read-only balance/address probe and a
 			// plain DERO payment from the local wallet RPC.
 			if r.URL.Path == "/wallet/status" && r.Method == http.MethodGet {
@@ -717,34 +769,7 @@ func webchat(args []string) {
 				webWalletSend(w, r, *wrc, *wlogin)
 				return
 			}
-			if r.URL.Path == "/e2/send" && r.Method == http.MethodPost {
-				if e2 == nil {
-					writeJSON(w, map[string]string{"error": "E2 disabled — start `spore web` with -e2-dir"})
-					return
-				}
-				webE2Send(w, r, e2, *wrc, *wlogin)
-				return
-			}
-			if r.URL.Path == "/e2/recv" && r.Method == "GET" {
-				if e2 == nil {
-					writeJSON(w, map[string]string{"error": "E2 disabled — start `spore web` with -e2-dir"})
-					return
-				}
-				webE2Recv(w, r, e2, *wrc, *wlogin)
-				return
-			}
-			// Compatibility route: the old browser whisper URL now uses the
-			// canonical E2 sender. It is a name-preserving alias, not a
-			// stateless DERO whisper fallback.
-			if r.URL.Path == "/whisper/send" && r.Method == "POST" {
-				if e2 == nil {
-					writeJSON(w, map[string]string{"error": "E2 disabled — start `spore web` with -e2-dir"})
-					return
-				}
-				webE2Send(w, r, e2, *wrc, *wlogin)
-				return
-			}
-			if r.URL.Path == "/whisper/recv" && r.Method == "GET" {
+			if r.URL.Path == "/whisper/recv" && r.Method == http.MethodGet {
 				webWhisperRecv(w, r, *wrc, *wlogin)
 				return
 			}
@@ -809,6 +834,18 @@ func webE2Send(w http.ResponseWriter, r *http.Request, e2 *webE2, wrc, wlogin st
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
 	defer cancel()
+	if e2.chainName() == "evm" {
+		// EVM carrier: the daemon cannot sign. Hand the browser an unsigned
+		// MyceliumMailbox.deliver() transaction; the user's wallet supplies
+		// `from`, pays gas and broadcasts, then reports the txid.
+		u, session, err := e2.sendEVM(ctx, req.To, req.Msg)
+		if err != nil {
+			writeJSON(w, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, map[string]any{"unsigned": u, "session": session})
+		return
+	}
 	txid, session, err := e2.send(ctx, req.To, req.Msg, wrc, wlogin)
 	if err != nil {
 		writeJSON(w, map[string]string{"error": err.Error()})
@@ -821,7 +858,15 @@ func webE2Send(w http.ResponseWriter, r *http.Request, e2 *webE2, wrc, wlogin st
 func webE2Recv(w http.ResponseWriter, r *http.Request, e2 *webE2, wrc, wlogin string) {
 	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
 	defer cancel()
-	msgs, err := e2.recvOnce(ctx, wrc, wlogin)
+	var (
+		msgs []webMsg
+		err  error
+	)
+	if e2.chainName() == "evm" {
+		msgs, err = e2.recvOnceEVM(ctx)
+	} else {
+		msgs, err = e2.recvOnce(ctx, wrc, wlogin)
+	}
 	if err != nil {
 		writeJSON(w, map[string]string{"error": err.Error()})
 		return

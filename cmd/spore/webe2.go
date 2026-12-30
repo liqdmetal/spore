@@ -47,6 +47,12 @@ type webE2 struct {
 	cursor     uint64
 	cursorFile string
 	seen       map[string]bool // delivered identity keys, this process
+
+	// Optional EVM carrier (-e2-chain evm + -evm-rpc/-evm-mailbox/-evm-address).
+	// Empty evmRPC = the default DERO carrier. See webe2_evm.go.
+	evmRPC     string
+	evmMailbox string
+	evmAddress string
 }
 
 func newWebE2(dir, storeURL, storeTok, relayBase string, ringsize ...uint64) (*webE2, error) {
@@ -115,24 +121,27 @@ func newWebE2(dir, storeURL, storeTok, relayBase string, ringsize ...uint64) (*w
 	return e, nil
 }
 
-// send delivers one forward-private message. to is an address or a maildb
-// contact nickname; the pinned sig and prekey route come from the contact
-// (saved by `spore msg mail add -invite`). Returns txid and session id.
-func (e *webE2) send(ctx context.Context, to, msg string, wrc, wlogin string) (txid, session string, err error) {
+// prepareSend resolves the recipient, checks the pinned sig, picks a
+// prekey bundle, advances the ratchet for a first-session frame and records
+// the send in the multi-device ledger. It returns the recipient's carrier
+// address, the pointer bytes a carrier must post, and the session id. The
+// carrier leg is the caller's (DERO posts via wallet RPC, EVM returns an
+// unsigned mailbox tx).
+func (e *webE2) prepareSend(ctx context.Context, to, msg string) (addr string, raw []byte, session string, err error) {
 	if to == "" || msg == "" {
-		return "", "", errors.New("to and msg are required")
+		return "", nil, "", errors.New("to and msg are required")
 	}
 	maildbPath := filepath.Join(e.dir, "mail.json")
 	addr, pinned, err := resolveTo(ctx, to, maildbPath, "")
 	if err != nil {
-		return "", "", err
+		return "", nil, "", err
 	}
 	if pinned == "" {
-		return "", "", fmt.Errorf("no pinned sig known for %s — the sender must save it once, e.g. `spore msg mail add -invite <token>`; Spore will not guess your trust anchor", to)
+		return "", nil, "", fmt.Errorf("no pinned sig known for %s — the sender must save it once, e.g. `spore msg mail add -invite <token>`; Spore will not guess your trust anchor", to)
 	}
 	sig, err := hex.DecodeString(pinned)
 	if err != nil || len(sig) != 32 {
-		return "", "", errors.New("pinned sig is not 32-byte hex")
+		return "", nil, "", errors.New("pinned sig is not 32-byte hex")
 	}
 	var contact maildb.Contact
 	haveContact := false
@@ -143,6 +152,31 @@ func (e *webE2) send(ctx context.Context, to, msg string, wrc, wlogin string) (t
 	}
 	b, err := pickBundle(ctx, "", "", "", contact, haveContact, fetchBundle,
 		func(m string) { fmt.Fprintln(os.Stderr, "web e2:", m) })
+	if err != nil {
+		return "", nil, "", err
+	}
+	ep, err := ratchetwire.NewDurableEndpoint(e.store, e.states, time.Now())
+	if err != nil {
+		return "", nil, "", err
+	}
+	_, raw, sessID, err := ep.SendFirstSession(e.identity, b, sig, []byte(msg), time.Now().Add(24*time.Hour))
+	if err != nil {
+		return "", nil, "", err
+	}
+	// Keep the multi-device ledger current so a second device can detect a
+	// collision with this send. Best-effort: a ledger failure must not
+	// cancel the message.
+	if dev, derr := ratchetwire.LoadOrCreateDevice(filepath.Join(e.dir, "state")); derr == nil {
+		_ = ratchetwire.RecordSend(filepath.Join(e.dir, "state"), sessID, dev)
+	}
+	return addr, raw, hex.EncodeToString(sessID[:]), nil
+}
+
+// send delivers one forward-private message over DERO. to is an address or a
+// maildb contact nickname; the pinned sig and prekey route come from the
+// contact (saved by `spore msg mail add -invite`). Returns txid and session id.
+func (e *webE2) send(ctx context.Context, to, msg string, wrc, wlogin string) (txid, session string, err error) {
+	addr, raw, session, err := e.prepareSend(ctx, to, msg)
 	if err != nil {
 		return "", "", err
 	}
@@ -155,25 +189,11 @@ func (e *webE2) send(ctx context.Context, to, msg string, wrc, wlogin string) (t
 		Chain: deroBackend,
 		Codec: ratchetwire.DeroChainCodec{},
 	}
-	ep, err := ratchetwire.NewDurableEndpoint(e.store, e.states, time.Now())
-	if err != nil {
-		return "", "", err
-	}
-	_, raw, sessID, err := ep.SendFirstSession(e.identity, b, sig, []byte(msg), time.Now().Add(24*time.Hour))
-	if err != nil {
-		return "", "", err
-	}
-	// Keep the multi-device ledger current so a second device can detect a
-	// collision with this send. Best-effort: a ledger failure must not
-	// cancel the message.
-	if dev, derr := ratchetwire.LoadOrCreateDevice(filepath.Join(e.dir, "state")); derr == nil {
-		_ = ratchetwire.RecordSend(filepath.Join(e.dir, "state"), sessID, dev)
-	}
 	res, err := carrier.PostPointer(ctx, addr, raw, 1)
 	if err != nil {
 		return "", "", err
 	}
-	return res.TxID, hex.EncodeToString(sessID[:]), nil
+	return res.TxID, session, nil
 }
 
 // webCard is the structured form of a typed plaintext (money envelope or

@@ -108,6 +108,12 @@ func uintWord(v uint64) [32]byte {
 	return out
 }
 
+// DeliverCalldata returns the ABI calldata for
+// MyceliumMailbox.deliver(address to, bytes data). It exists for callers that
+// cannot send from the daemon — a browser wallet signs this calldata itself
+// and submits it as a 0-value transaction to the mailbox.
+func DeliverCalldata(to string, data []byte) (string, error) { return encodeDeliver(to, data) }
+
 // encodeDeliver builds the calldata for `deliver(address to, bytes data)`:
 // selector || word(to) || word(offset=64) || word(len) || data(padded to 32).
 func encodeDeliver(to string, data []byte) (string, error) {
