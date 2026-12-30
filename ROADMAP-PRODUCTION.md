@@ -198,9 +198,11 @@ Every candidate keeps the 74-byte pointer rule, keeps the static pure-Go
 binary where it can, states what the chain reveals in `docs/CHAIN_PRIVACY.md`,
 and needs one real mainnet receipt before it is called live.
 
-**Status (mission board in `docs/NETWORK_EXPANSION.md`):** A2a shipped —
+**Status (mission board in `docs/NETWORK_EXPANSION.md`):** A2a + A4 shipped —
 `spore web -e2-chain evm` answers `/e2/send` with an unsigned
 `MyceliumMailbox.deliver()` transaction and scans Inbox logs in `/e2/recv`
-(verified against a stub JSON-RPC node; real Base run gated on A1). Next
-checks: A4 (extension EVM wallet flow), then A1 when a funded deployer key is
-available.
+(stub JSON-RPC node tests), and the extension panel routes that unsigned tx
+through the connected Phantom/MetaMask/Rabby wallet, refusing a wrong-chain
+wallet before signing (mock EIP-6963 E2E). Real Base run still gated on A1.
+Next check: B1 (Zcash shielded-memo feasibility), then A1 when a funded
+deployer key is available.
