@@ -774,6 +774,12 @@ The [November 9 closure](https://explorer.solana.com/tx/2QsnFW2VDCQkMGNVQLCTUkUw
   A finalized read of the inbox PDA shows the entry with zero-length data.
   Receipt: [live-chain walkthrough](LIVE_CHAIN_WALKTHROUGH.md). Both
   endpoints ran on one host with separate identities and wallets.
+- **Two-machine rerun on mainnet (2026-12-30 UTC, published v0.17.0)**:
+  sender on a separate Linux host, recipient on Windows; delivery tx
+  `yJbjGRvo…` (slot 487667976), burn tx `4Dfk4P4m…` (slot 487667995,
+  `burn(1)`), finalized inbox read shows vec length 2 with zero-length data
+  in both slots. Still one operator, not an independent second person.
+  Receipt: [live-chain walkthrough](LIVE_CHAIN_WALKTHROUGH.md).
 - The September 2026-09-05 cross-wallet delivery record applies only to the
   retired v3 program `4a3DB9nd5q37nCJbgTSDaNML8Vn5nCJNAuJUHpMNmXpa` (89,304 B).
   History: v2 `GbNWrvkTgRgPp8n1BPoh9Erp47fVFDNtoX6f1FKBraAs` fixed inbox rent on
@@ -791,7 +797,7 @@ The [November 9 closure](https://explorer.solana.com/tx/2QsnFW2VDCQkMGNVQLCTUkUw
    integration speced first?
 
 ## Not live-verified: what that means
-EVM was verified locally. Solana's replacement mailbox has one mainnet E2 delivery, decryption and burn receipt (same-host endpoints). XMR has settled a
+EVM was verified locally. Solana's replacement mailbox has two mainnet E2 delivery, decryption and burn receipts (same-host 2026-12-29; two-machine Linux → Windows 2026-12-30 with the published v0.17.0 binaries, one operator). XMR has settled a
 real payment through `bill watch` into a receipt whose `tx_proof` a live wallet
 answered `good` for (§1, MONERO_SETTLEMENT §8). What is still not live: `spore
 msg send/recv -chain xmr` as a pointer carrier — an 8-byte payment id cannot
