@@ -34,6 +34,17 @@
     </section>
 
     <section class="card">
+      <h2>EVM wallet (Phantom, MetaMask, Rabby)</h2>
+      <p class="hint">Signs EVM carrier transactions with the wallet extension you already use (EIP-1193 / EIP-6963). Browsers hide wallet providers from side panels, so the bridge runs on a loopback tab: open the daemon page in a tab, then Connect. The wallet only signs the fee transaction — spore identity keys stay in the daemon and are never reused from the wallet.</p>
+      <div class="row">
+        <button id="openBridgeTab" type="button">Open daemon page in a tab</button>
+        <button id="evmConnect" class="primary" type="button">Connect wallet</button>
+        <button id="evmDisconnect" type="button">Disconnect</button>
+      </div>
+      <div id="evmStatus" class="result" hidden></div>
+    </section>
+
+    <section class="card">
       <h2>Contacts</h2>
       <p class="hint">Recipients must already exist in the daemon's address book (<code>spore msg mail add -invite …</code>). Saved contacts here are just convenience shortcuts for the recipient box.</p>
       <div class="row contact-form">

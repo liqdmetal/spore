@@ -433,6 +433,67 @@ async function main() {
     );
     check("options Test connection reports OK", /^OK — connected/.test(optResult), optResult.slice(0, 90));
 
+    // ---- EVM wallet bridge (EIP-6963 / EIP-1193 via content scripts) ----
+    const noTab = await evalIn(cdp, optAttach.sessionId, `chrome.runtime.sendMessage({type:"spore:evm-wallet-connect", rdns:""})`);
+    check(
+      "wallet connect before any bridge tab explains itself",
+      noTab && noTab.ok === false && /bridge tab/i.test(noTab.error || ""),
+      JSON.stringify(noTab).slice(0, 140)
+    );
+
+    const { targetId: bridgeTarget } = await cdp.send("Target.createTarget", { url: mock.url + "/bridge" });
+    const { sessionId: bridgeSession } = await cdp.send("Target.attachToTarget", { targetId: bridgeTarget, flatten: true });
+    await cdp.send("Runtime.enable", {}, bridgeSession);
+    await waitFor(() => evalIn(cdp, bridgeSession, `!!window.__mockWalletCalls`).catch(() => false), {
+      label: "bridge page ready",
+    });
+
+    const bridgeHello = await waitFor(
+      () =>
+        evalIn(cdp, optAttach.sessionId, `chrome.runtime.sendMessage({type:"spore:evm-wallet-state"})`).then((r) =>
+          r && r.ok && r.bridgeTabs > 0 && r.providers && r.providers.length ? r : null
+        ),
+      { timeout: 10000, label: "bridge tab hello + provider announcement" }
+    );
+    check(
+      "content-script relay announces the tab and the EIP-6963 provider",
+      bridgeHello.providers[0].rdns === "app.phantom" && bridgeHello.providers[0].name === "Mock Phantom",
+      `tabs=${bridgeHello.bridgeTabs} providers=${JSON.stringify(bridgeHello.providers)}`
+    );
+
+    await evalIn(cdp, optAttach.sessionId, `(() => { document.getElementById("evmConnect").click(); return true; })()`);
+    const evmTxt = await waitFor(
+      () =>
+        evalIn(
+          cdp,
+          optAttach.sessionId,
+          `(() => { const b = document.getElementById("evmStatus"); return b && !b.hidden ? b.textContent : ""; })()`
+        ).then((v) => (/Connected: 0x1111|Connect failed/.test(v) ? v : null)),
+      { timeout: 15000, label: "wallet connected in options" }
+    );
+    check(
+      "Connect wallet shows the address + Base chain",
+      evmTxt === "Connected: 0x1111111111111111111111111111111111111111 on Base (Mock Phantom)",
+      evmTxt
+    );
+
+    const signed = await evalIn(
+      cdp,
+      optAttach.sessionId,
+      `chrome.runtime.sendMessage({type:"spore:evm-wallet-call", method:"eth_sendTransaction", params:[{from:"0x1111111111111111111111111111111111111111", to:"0x2222222222222222222222222222222222222222", value:"0x0", data:"0xdeadbeef"}]})`
+    );
+    check(
+      "eth_sendTransaction reaches the page wallet with its calldata",
+      signed && signed.ok === true && String(signed.result).startsWith("0xdeadbeef"),
+      JSON.stringify(signed).slice(0, 120)
+    );
+    const seen = await evalIn(cdp, bridgeSession, `window.__mockWalletCalls.map((c) => c.method)`);
+    check(
+      "provider saw requestAccounts + chainId + sendTransaction",
+      ["eth_requestAccounts", "eth_chainId", "eth_sendTransaction"].every((m) => seen.includes(m)),
+      JSON.stringify(seen)
+    );
+
     const failed = checks.filter((c) => !c.ok);
     console.log(`\n${checks.length - failed.length}/${checks.length} checks passed`);
     if (failed.length) throw new Error("E2E checks failed: " + failed.map((f) => f.name).join("; "));

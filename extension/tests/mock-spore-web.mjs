@@ -12,6 +12,47 @@ function fmtDero(atomic) {
   return frac ? `${whole}.${frac}` : String(whole);
 }
 
+// The mock provider page served at /bridge. It fakes an EIP-6963 wallet so
+// the headless E2E can prove the content-script bridge reaches a page-context
+// provider without a real extension installed.
+const BRIDGE_ADDR = "0x1111111111111111111111111111111111111111";
+const BRIDGE_HTML = `<!doctype html>
+<html><head><meta charset="utf-8"><title>Spore bridge test page</title></head>
+<body><h1>mock wallet page</h1>
+<script>
+(() => {
+  const ADDR = "${BRIDGE_ADDR}";
+  const calls = [];
+  const provider = {
+    request(args) {
+      calls.push(args);
+      const m = args && args.method;
+      if (m === "eth_requestAccounts" || m === "eth_accounts") return Promise.resolve([ADDR]);
+      if (m === "eth_chainId") return Promise.resolve("0x2105");
+      if (m === "eth_sendTransaction") {
+        const data = ((args.params && args.params[0] && args.params[0].data) || "0x").replace(/^0x/, "");
+        return Promise.resolve("0x" + data.padEnd(64, "0"));
+      }
+      if (m === "__calls") return Promise.resolve(calls);
+      return Promise.resolve(null);
+    },
+  };
+  window.__mockWalletCalls = calls;
+  const info = Object.freeze({
+    uuid: "mock-uuid-0001",
+    name: "Mock Phantom",
+    icon: "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciLz4=",
+    rdns: "app.phantom",
+  });
+  function announce() {
+    window.dispatchEvent(new CustomEvent("eip6963:announceProvider", { detail: Object.freeze({ info, provider }) }));
+  }
+  window.addEventListener("eip6963:requestProvider", announce);
+  setTimeout(announce, 0);
+  setTimeout(announce, 200);
+})();
+</script></body></html>`;
+
 export function startMockServer({ token = "", canSend = true } = {}) {
   const state = {
     incoming: [],
@@ -37,6 +78,12 @@ export function startMockServer({ token = "", canSend = true } = {}) {
       res.end(JSON.stringify(obj));
     };
     const authed = !token || req.headers.authorization === `Bearer ${token}`;
+    if (req.method === "GET" && (req.url === "/bridge" || req.url === "/bridge/")) {
+      // A plain page (no bearer) so the wallet content script can inject into it.
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.end(BRIDGE_HTML);
+      return;
+    }
     if (!authed) {
       state.unauthorized++;
       return sendJSON(401, { error: "unauthorized" });

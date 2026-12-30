@@ -32,6 +32,37 @@ async function load() {
     listen: new URL(normalizeBaseUrl(s.baseUrl || DEFAULT_BASE_URL)).host,
   });
   renderContacts(sanitizeContacts(s.contacts));
+  refreshEvm();
+}
+
+async function refreshEvm() {
+  let r;
+  try {
+    r = await chrome.runtime.sendMessage({ type: "spore:evm-wallet-state" });
+  } catch (e) {
+    r = { ok: false, error: String(e) };
+  }
+  const box = $("evmStatus");
+  if (r && r.ok && r.wallet) {
+    box.hidden = false;
+    box.className = "result ok";
+    box.textContent =
+      "Connected: " +
+      r.wallet.address +
+      " on " +
+      r.wallet.chainName +
+      (r.wallet.provider ? " (" + r.wallet.provider + ")" : "");
+  } else if (r && r.ok) {
+    box.hidden = false;
+    box.className = "result";
+    box.textContent =
+      r.bridgeTabs > 0
+        ? "Bridge tab ready (" + r.bridgeTabs + "). Click Connect wallet."
+        : "No bridge tab yet — open the daemon page in a tab, then Connect.";
+  } else {
+    box.hidden = true;
+  }
+  return r;
 }
 
 function renderContacts(contacts) {
@@ -145,6 +176,44 @@ function bind() {
       $("addContact").click();
     }
   });
+  $("openBridgeTab").addEventListener("click", async () => {
+    const base = normalizeBaseUrl($("baseUrl").value);
+    try {
+      await chrome.tabs.create({ url: base + "/" });
+    } catch (e) {
+      showResult("Could not open a tab: " + (e?.message || e), "bad");
+    }
+  });
+  $("evmConnect").addEventListener("click", async () => {
+    const box = $("evmStatus");
+    box.hidden = false;
+    box.className = "result";
+    box.textContent = "Waiting for wallet approval…";
+    let r;
+    try {
+      r = await chrome.runtime.sendMessage({ type: "spore:evm-wallet-connect", rdns: "" });
+    } catch (e) {
+      r = { ok: false, error: String(e) };
+    }
+    if (r && r.ok) {
+      await refreshEvm();
+    } else {
+      box.hidden = false;
+      box.className = "result bad";
+      box.textContent = "Connect failed: " + ((r && r.error) || "unknown error");
+    }
+  });
+  $("evmDisconnect").addEventListener("click", async () => {
+    try {
+      await chrome.runtime.sendMessage({ type: "spore:evm-wallet-disconnect" });
+    } catch {}
+    await refreshEvm();
+  });
+  try {
+    chrome.runtime.onMessage.addListener((m) => {
+      if (m && m.__sw && m.reason === "evm-wallet") refreshEvm();
+    });
+  } catch {}
   $("clearHistory").addEventListener("click", async () => {
     if (!confirm("Clear the extension's local message history? spore's own ratchet state is not touched.")) return;
     try {

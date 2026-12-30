@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Spore Messaging",
   "short_name": "Spore",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Side panel for forward-private Spore messaging through your own local `spore web` daemon.",
   "minimum_chrome_version": "116",
   "icons": {
@@ -30,6 +30,19 @@
     "type": "module"
   },
   "permissions": ["sidePanel", "storage", "alarms"],
+  "content_scripts": [
+    {
+      "matches": ["http://127.0.0.1/*", "http://localhost/*"],
+      "js": ["content/wallet-main.js"],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": ["http://127.0.0.1/*", "http://localhost/*"],
+      "js": ["content/wallet-relay.js"],
+      "run_at": "document_start"
+    }
+  ],
   "host_permissions": [
     "http://127.0.0.1/*",
     "http://localhost/*"

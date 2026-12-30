@@ -21,6 +21,84 @@ let inFlightPoll = null;
 let lastError = null;
 let lastStatus = null;
 
+// ---- EVM wallet bridge (Phantom / MetaMask / Rabby via EIP-1193) ----
+// The content scripts on loopback tabs relay provider.request() here. This
+// worker never sees a private key: the wallet extension signs inside its own
+// process and returns only an address / tx hash.
+/** @type {Set<number>} */
+const bridgeTabs = new Set();
+let bridgeProviders = [];
+
+function evmChainName(id) {
+  switch (Number(id)) {
+    case 8453:
+      return "Base";
+    case 84532:
+      return "Base Sepolia";
+    case 1:
+      return "Ethereum";
+    case 31337:
+      return "Anvil";
+    default:
+      return id ? "chain " + id : "unknown chain";
+  }
+}
+
+async function bridgeCall(msg) {
+  if (!bridgeTabs.size) {
+    return {
+      ok: false,
+      error: "no wallet bridge tab — open the daemon page (e.g. http://127.0.0.1:19192/) in a tab first",
+      kind: "nobridge",
+    };
+  }
+  for (const tabId of [...bridgeTabs]) {
+    try {
+      const r = await chrome.tabs.sendMessage(tabId, { type: "spore:wallet-bridge-call", ...msg });
+      if (r) return r;
+    } catch {
+      // Tab navigated/closed — drop it if it no longer has our content script.
+      try {
+        await chrome.tabs.get(tabId);
+      } catch {
+        bridgeTabs.delete(tabId);
+      }
+    }
+  }
+  return { ok: false, error: "wallet bridge tab is not responding — reload the page", kind: "nobridge" };
+}
+
+async function evmWalletConnect(rdns) {
+  const ann = await bridgeCall({ method: "__announce" });
+  if (!ann.ok) return ann;
+  await new Promise((r) => setTimeout(r, 300));
+  const acc = await bridgeCall({ method: "eth_requestAccounts", params: [], rdns });
+  if (!acc.ok) return acc;
+  const accounts = Array.isArray(acc.result) ? acc.result : [];
+  if (!accounts.length) return { ok: false, error: "wallet returned no accounts", kind: "wallet" };
+  const chain = await bridgeCall({ method: "eth_chainId", params: [], rdns });
+  let chainId = 0;
+  if (chain.ok && typeof chain.result === "string") {
+    chainId = parseInt(chain.result, 16) || 0;
+  }
+  const info = bridgeProviders.find((p) => rdns && p.rdns === rdns) || bridgeProviders[0] || {};
+  const evmWallet = {
+    address: accounts[0],
+    chainId,
+    chainName: evmChainName(chainId),
+    rdns: rdns || info.rdns || "",
+    provider: info.name || "",
+    connectedAt: Date.now(),
+  };
+  await chrome.storage.local.set({ evmWallet });
+  await broadcast({ type: "spore:update", reason: "evm-wallet" });
+  return { ok: true, wallet: evmWallet };
+}
+
+chrome.tabs?.onRemoved?.addListener((tabId) => {
+  bridgeTabs.delete(tabId);
+});
+
 async function getSettings() {
   const s = await chrome.storage.local.get({ baseUrl: DEFAULT_BASE_URL, token: "" });
   return { baseUrl: s.baseUrl || DEFAULT_BASE_URL, token: s.token || "" };
@@ -171,6 +249,39 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         }
         break;
       }
+      case "spore:wallet-bridge-hello": {
+        const tabId = _sender && _sender.tab && _sender.tab.id;
+        if (tabId !== undefined && tabId !== null) bridgeTabs.add(tabId);
+        bridgeProviders = Array.isArray(msg.providers) ? msg.providers : [];
+        sendResponse({ ok: true });
+        break;
+      }
+      case "spore:evm-wallet-state": {
+        const cur = await chrome.storage.local.get({ evmWallet: null });
+        sendResponse({
+          ok: true,
+          wallet: cur.evmWallet || null,
+          providers: bridgeProviders,
+          bridgeTabs: bridgeTabs.size,
+        });
+        break;
+      }
+      case "spore:evm-wallet-connect":
+        sendResponse(await evmWalletConnect(msg.rdns));
+        break;
+      case "spore:evm-wallet-call": {
+        if (!msg.method || typeof msg.method !== "string") {
+          sendResponse({ ok: false, error: "method is required", kind: "input" });
+          break;
+        }
+        sendResponse(await bridgeCall({ method: msg.method, params: msg.params || [], rdns: msg.rdns }));
+        break;
+      }
+      case "spore:evm-wallet-disconnect":
+        await chrome.storage.local.remove("evmWallet");
+        await broadcast({ type: "spore:update", reason: "evm-wallet" });
+        sendResponse({ ok: true });
+        break;
       case "spore:mark-read":
         await chrome.storage.local.set({ unread: 0 });
         await setBadge(0);

@@ -6,11 +6,18 @@ messaging. The extension is a UI: every message goes to the user's own local
 the ratchet state, the identity kit and the DERO wallet RPC connection. **The
 extension never holds a spore key or a wallet key.**
 
-> Status: v0.2.0, single-reviewer and unaudited — see
+> Status: v0.3.0, single-reviewer and unaudited — see
 > [docs/SECURITY_STATUS.md](../docs/SECURITY_STATUS.md).
 
 ## What it does
 
+- **EVM wallet bridge (Phantom, MetaMask, Rabby — EIP-1193 / EIP-6963)**:
+  content scripts injected into loopback tabs discover page-provided wallets;
+  the options page connects (address + chain, `Base` for `0x2105`) and can
+  submit an `eth_sendTransaction` through the wallet. The wallet extension
+  signs inside its own process and returns only an address or tx hash — the
+  extension never sees a private key, and a wallet key is never used as a
+  spore message identity.
 - **DERO wallet strip**: balance + address from the daemon's wallet RPC
   (`GET /wallet/status`, read-only) and a plain payment form
   (`POST /wallet/send`, destination + whole DERO amount, 5-decimal precision).
@@ -123,7 +130,7 @@ options.html/js    ──(chrome.runtime messages)──▶        │
 ```bash
 cd extension
 node --test tests/                                  # API client + state helpers (18 tests)
-node tests/e2e-cdp.mjs                              # headless Chromium + mock spore web (17 checks)
+node tests/e2e-cdp.mjs                              # headless Chromium + mock spore web (22 checks)
 SPORE_BIN=/path/to/spore.exe node tests/e2e-real-daemon.mjs   # headless Chromium + real spore web + wallet stub (11 checks)
 ```
 
@@ -138,7 +145,10 @@ SPORE_BIN=/path/to/spore.exe node tests/e2e-real-daemon.mjs   # headless Chromiu
   outgoing bubble, composer clear, incoming poll render, receipt card without
   raw JSON, txid replay dedupe, wrong-token auth banner, options Test
   connection, wallet strip balance + address, wallet send posts destination +
-  amount, tx confirmation, balance refresh after send.
+  amount, tx confirmation, balance refresh after send, and the EVM wallet
+  bridge against a mock EIP-6963 provider page: no-bridge-tab message,
+  relay hello, provider discovery, Connect wallet → address + Base, and
+  `eth_sendTransaction` echoing its calldata through the page provider.
 - `tests/e2e-real-daemon.mjs` — the real Go `spore web` binary behind the
   extension: `/e2/status` gating, 401 without token, poll loop hits
   `get_transfers` on the wallet RPC, unpinned-recipient refusal text reaches
@@ -160,12 +170,12 @@ when present because branded Chrome 137+ ignores `--load-extension`; set
   `spore web` today ("your own server as a convenience surface").
 - **DERO only for now.** `spore web`'s E2 routes call the DERO backend; the
   status probe reports `chain: "dero"`.
-- **No wallet-extension integration yet.** Phase 2 design: a content-script
-  bridge to the page's injected wallet (Phantom via Wallet Standard;
-  MetaMask/Rabby via EIP-1193 / EIP-6963) that signs only the carrier tx the
-  service worker builds, while spore identity keys stay separate (never reuse a
-  wallet key as the message identity — that links wallet and messages, and a
-  wallet compromise becomes a message compromise). A self-contained mode would
+- **EVM wallet signing: bridge only so far.** The EIP-1193/EIP-6963 bridge is
+  built and E2E-tested with a mock provider; wiring `spore web` in EVM mode
+  (unsigned `deliver()` transaction out, signed tx back) and a Base
+  `MyceliumMailbox` deployment are the remaining pieces before the panel's
+  message send can be signed by Phantom.
+- **No self-contained wallet mode yet.** A future self-contained mode would
   compile the pure-Go crypto core to WASM in an offscreen document with keys
   encrypted at rest in IndexedDB.
 - **Wallet strip is DERO-only and daemon-custodied today.** It reads the
