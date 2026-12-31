@@ -1,4 +1,5 @@
 """Compare a forced Aztec mailbox build to an independent one-field event."""
+import argparse
 from collections import Counter
 import os
 from pathlib import Path
@@ -51,6 +52,11 @@ def build(folder):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--export-control", type=Path,
+                        help="Save the standalone reproducer to a new directory before compiling")
+    args = parser.parse_args()
+    print(subprocess.check_output(["aztec-nargo", "--version"], text=True).strip())
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
         for name in ("aztec_mailbox", "aztec_wire"):
@@ -64,6 +70,8 @@ def main():
         (control / "Nargo.toml").write_text(
             '[package]\nname = "control"\ntype = "contract"\n\n[dependencies]\n' + dependency + "\n")
         (control / "src/main.nr").write_text(CONTROL)
+        if args.export_control:
+            shutil.copytree(control, args.export_control)
         code, mailbox = build(base / "aztec_mailbox")
         other, reference = build(control)
         if mailbox and mailbox == reference:
