@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sort"
 	"strings"
 	"time"
 
@@ -49,9 +50,27 @@ func (e *webE2) deroDestination(addr string) (string, error) {
 	return dero.ValidateAddress(addr)
 }
 
+// Wallets return a CBOR map, which has no field order. Restore the E2 v1
+// encoder's order before strict transcoding, preserving every typed field.
+func routeDeroPayload(entry dero.Entry) ([]byte, error) {
+	wire, err := dero.EntryPayload(entry)
+	if err != nil {
+		return nil, err
+	}
+	args, err := dero.PayloadToArgs(wire)
+	if err != nil {
+		return nil, err
+	}
+	const order = "WRCD"
+	sort.Slice(args, func(i, j int) bool {
+		return strings.Index(order, args[i].Name) < strings.Index(order, args[j].Name)
+	})
+	return dero.ArgsToPayload(args)
+}
+
 // The operator supplies a single agreed transaction ID out of band. Do not
 // infer a destination or authorize a payment from wallet-provided metadata.
-func routeToBase(ctx context.Context, w io.Writer, rpc, wallet, tx, sender, inbox, from, to, journal string, submit bool) error {
+func routeToBase(ctx context.Context, w io.Writer, rpc, wallet, tx, sender, inbox, from, to, journal string, submit, outgoing bool) error {
 	if !localRouteRPC(wallet) || tx == "" || len(tx) > 128 || strings.IndexFunc(tx, func(r rune) bool {
 		return !(r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r == '-')
 	}) >= 0 {
@@ -79,10 +98,16 @@ func routeToBase(ctx context.Context, w io.Writer, rpc, wallet, tx, sender, inbo
 	if err != nil {
 		return err
 	}
-	if actual != inbox {
+	if sender == inbox {
+		return errors.New("DERO sender and relay must be distinct")
+	}
+	if outgoing && actual != sender {
+		return errors.New("outgoing verification requires the DERO sender's wallet")
+	}
+	if !outgoing && actual != inbox {
 		return errors.New("DERO wallet does not match the relay inbox")
 	}
-	rows, err := src.GetTransfers(ctx, dero.GetTransfersParams{In: true})
+	rows, err := src.GetTransfers(ctx, dero.GetTransfersParams{In: !outgoing, Out: outgoing})
 	if err != nil {
 		return err
 	}
@@ -97,8 +122,11 @@ func routeToBase(ctx context.Context, w io.Writer, rpc, wallet, tx, sender, inbo
 		}
 		found = entry
 	}
-	if found == nil || !found.Incoming || found.Amount != 1 || found.Sender != sender || found.TopoHeight <= 0 {
-		return errors.New("no unique incoming one-atomic DERO delivery from expected sender")
+	if found == nil || found.Incoming == outgoing || found.Amount != 1 || found.Sender != sender || found.TopoHeight <= 0 {
+		return errors.New("no unique one-atomic DERO delivery matching direction and sender")
+	}
+	if outgoing && found.Destination != inbox {
+		return errors.New("outgoing DERO destination does not match the relay inbox")
 	}
 	height, err := src.GetHeight(ctx)
 	if err != nil {
@@ -108,7 +136,7 @@ func routeToBase(ctx context.Context, w io.Writer, rpc, wallet, tx, sender, inbo
 	if height < uint64(found.TopoHeight)+6 {
 		return errors.New("waiting for six more DERO topoheights after delivery")
 	}
-	wire, err := dero.EntryPayload(*found)
+	wire, err := routeDeroPayload(*found)
 	if err != nil {
 		return err
 	}

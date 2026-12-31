@@ -34,6 +34,7 @@ func routeCommand(ctx context.Context, args []string, w io.Writer) error {
 	from := fs.String("base-from", "", "reverse route: Base gas payer")
 	deroInbox := fs.String("dero-inbox", "", "reverse route: expected DERO relay wallet address")
 	deroSender := fs.String("dero-sender", "", "reverse route: expected DERO transfer sender")
+	outgoing := fs.Bool("dero-outgoing", false, "verify the reverse route on the sender's own local wallet using outgoing history")
 	sender := fs.String("base-sender", "", "expected Base sender")
 	inbox := fs.String("base-inbox", "", "assigned relay inbox")
 	tx := fs.String("tx", "", "one source transaction ID")
@@ -47,11 +48,11 @@ func routeCommand(ctx context.Context, args []string, w io.Writer) error {
 	if fs.NArg() != 0 || *source == "" {
 		return errors.New("use spore route -h for routing flags")
 	}
-	if *baseTo != "" || *from != "" || *deroInbox != "" || *deroSender != "" {
+	if *baseTo != "" || *from != "" || *deroInbox != "" || *deroSender != "" || *outgoing {
 		if *to != "" || *sender != "" || *inbox != "" {
 			return errors.New("cannot mix route directions")
 		}
-		return routeToBase(ctx, w, *source, *wallet, *tx, *deroSender, *deroInbox, *from, *baseTo, *journal, *submit)
+		return routeToBase(ctx, w, *source, *wallet, *tx, *deroSender, *deroInbox, *from, *baseTo, *journal, *submit, *outgoing)
 	}
 	recipient, err := routeDeroAddress(*to)
 	if err != nil {

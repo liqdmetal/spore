@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"encoding/hex"
@@ -40,6 +41,7 @@ func TestRouteBrowserToDeroSim(t *testing.T) {
 	sim := derosim.New("aaa1", "bbb2", "ccc3")
 	sim.AddWallet("relay")
 	sim.AddWallet("bob")
+	sim.AddWallet("alice")
 	wallet := httptest.NewServer(sim.Handler())
 	defer wallet.Close()
 	base := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -84,6 +86,23 @@ func TestRouteBrowserToDeroSim(t *testing.T) {
 	}
 	payload, ptr, err := ratchetwire.TranscodePointer(ratchetwire.JSONCodec{}, ratchetwire.DeroChainCodec{}, data[96:96+size], time.Now())
 	check(err)
+	argsFromWallet, err := dero.PayloadToArgs(payload)
+	check(err)
+	// Engram returns CH, DU, RH, WU in CBOR map order.
+	argsFromWallet[0], argsFromWallet[1], argsFromWallet[2], argsFromWallet[3] =
+		argsFromWallet[2], argsFromWallet[3], argsFromWallet[1], argsFromWallet[0]
+	ordered, err := routeDeroPayload(dero.Entry{PayloadRPC: argsFromWallet})
+	check(err)
+	if !bytes.Equal(ordered, payload) {
+		t.Fatal("wallet map order changed the pointer")
+	}
+	extra := argsFromWallet[1]
+	extra.Name = "X"
+	extended, err := routeDeroPayload(dero.Entry{PayloadRPC: append(argsFromWallet, extra)})
+	check(err)
+	if _, _, err := ratchetwire.TranscodePointer(ratchetwire.DeroChainCodec{}, ratchetwire.JSONCodec{}, extended, time.Now()); err == nil {
+		t.Fatal("unexpected wallet field was discarded")
+	}
 	dst := dero.NewBackend(dero.NewClient(wallet.URL+"/w/relay/json_rpc", "", ""))
 	check(postRoute(ctx, dst, t.TempDir(), bob.Address, payload, ptr, io.Discard))
 	receiver, err := newWebE2(b, store, "", "")
@@ -172,7 +191,15 @@ func TestRouteBrowserToDeroSim(t *testing.T) {
 		}
 	}
 	refuse(submit)
+	outgoing := append(append([]string{}, args...), "-dero-outgoing")
+	refuse(outgoing) // relay cannot attest to an outgoing transfer by the sender
+	outgoing[11] = wallet.URL + "/w/bob/json_rpc"
+	refuse(outgoing) // same six-height wait
 	sim.Bump(6)
+	check(routeCommand(ctx, outgoing, io.Discard))
+	wrongInbox := append([]string{}, outgoing...)
+	wrongInbox[1] = sim.Address("alice")
+	refuse(wrongInbox)
 	for i, v := range map[int]string{1: bob.Address, 3: sim.Address("relay"), 7: "0x" + strings.Repeat("0", 40), 9: "missing", 13: proxy.URL + "/wrong"} {
 		bad := append([]string{}, submit...)
 		bad[i] = v
@@ -186,6 +213,7 @@ func TestRouteBrowserToDeroSim(t *testing.T) {
 		t.Fatal("preview or invalid route spent gas")
 	}
 	check(routeCommand(ctx, submit, io.Discard))
+	refuse(append(outgoing, "-submit")) // same encrypted body, same journal
 	refuse(submit)
 	if requests.Load() != 1 {
 		t.Fatal("expected one submission")

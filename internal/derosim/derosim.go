@@ -201,6 +201,7 @@ type Entry struct {
 	Pos            int64            `json:"pos"`
 	TopoHeight     int64            `json:"topoheight"`
 	Incoming       bool             `json:"incoming"`
+	Destination    string           `json:"destination,omitempty"`
 	TXID           string           `json:"txid"`
 	Sender         string           `json:"sender"`
 	Amount         uint64           `json:"amount"`
@@ -425,7 +426,8 @@ func (s *Sim) doTransfer(route string, params json.RawMessage) (interface{}, *rp
 		w.entries = append(w.entries, Entry{
 			Height: s.height, TopoHeight: int64(s.height),
 			TXID: txid, Sender: w.addr, Amount: t.Amount, Incoming: false,
-			PayloadRPC: t.PayloadRPC,
+			Destination: t.Destination,
+			PayloadRPC:  t.PayloadRPC,
 		})
 	}
 	return map[string]string{"txid": txid}, nil

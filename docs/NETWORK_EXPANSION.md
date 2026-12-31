@@ -13,7 +13,7 @@
 > | A3 | Solana second-party confirmation receipt | `[ ]` blocked: a second person's wallet on their own machine |
 > | A4 | Extension panel EVM send flow | `[x]` panel takes `{unsigned}`, queries the wallet's live chain id, refuses on mismatch (banner names both chains, no bubble), submits `eth_sendTransaction` (from = wallet, to = mailbox, data = calldata, value 0x0) and records the wallet txid (`via: evm`, bubble labelled `evm tx`); no-wallet refusal; verified against the mock EIP-6963 provider page (28/28 mock E2E). Real browser wallet round trip tracked in A2b |
 > | A5 | Extension panel EVM receive rendering | `[x]` Recipient reported the message in the Chrome side panel. Base block 77,785,715 delivered slot 0. Block 77,802,564 cleared it through a separate manual wallet page. |
-> | R1 | [Any network to any network](#any-network-to-any-network) | `[~]` Base ↔ DERO verified locally. Next, two independent operators and a live round trip. |
+> | R1 | [Any network to any network](#any-network-to-any-network) | `[~]` Base ↔ DERO mainnet receipts verified with one operator. Next, independent devices and operators. |
 > | B1 | Zcash shielded memo carrier — feasibility | `[x]` findings below: feasible as a **Zallet wallet-RPC carrier** (like DERO's wallet RPC), not as a pure-Go light client (building the shielded tx needs librustzcash; a light mode would be a Rust sidecar) |
 > | B1a | Zcash E2 carrier | `[x]` Verified Ironwood delivery and body expiry on testnet, blocked-contact handling in local E2 tests and wallet privacy policy with unsigned controls. Testnet only. |
 > | B2 | Namada shielded memo carrier | `[~]` Shielded local v1 and v2 delivery, extension UI, history sync and expiry verified. Public testnet pending. |
@@ -32,7 +32,7 @@ receives on theirs. Track each direction separately. Adding a chain to the
 
 | Stage | Work | Evidence needed |
 |---|---|---|
-| R1 · local pass | Base ↔ DERO, one fixed recipient per direction, explicit forwarding per delivery | Anvil running Base mailbox code, DERO wallet simulator and two independent Spore kits. Correct plaintext once in each direction, duplicate postage refused. |
+| R1 · single-operator pilot | Base ↔ DERO, one fixed recipient per direction, explicit forwarding per delivery | Local simulation verified plaintext and duplicate protection. Mainnet testing verified Base delivery, pinned DERO decryption, an outgoing Engram reply and matching Base mailbox delivery. The two kits shared a body store. |
 | R2 · next | Two-person Base → DERO pilot and DERO → Base replies | Independent keys and devices, funded postage on each outbound leg, pinned peer, both receipts, restart and expiry checks. Test an offline recipient and a wrong pin. |
 | R3 | Signed, expiring contact routes and a unified inbox | Verify the intended network, address, relay and fee limit before sending. Support rotation, blocking, cancellation and replay-safe retries. Show source, relay, destination and read status separately. |
 | R4 | Add Solana in both directions with Base and DERO, then additional EVM deployments | Prove all six directed pairs in the first three-network set. Check chain IDs, program or contract identity, finality and independent burns. |
@@ -115,6 +115,13 @@ spore route -wallet-rpc "$LOCAL_DERO_RPC" -dero-inbox "$DERO_RELAY" \
   -base-from "$GAS_PAYER" -base-to "$BASE_FRIEND"
 ```
 
+Engram can report the receiving wallet itself as the incoming sender. In
+that case the relay check fails. An operator who controls the original
+sender's wallet can instead use `-dero-outgoing` with that wallet's loopback
+RPC. This checks its address, outgoing sender and destination, amount, unique
+transaction and six-height wait. Never share wallet access with a relay.
+Use the same journal in both modes to prevent duplicate forwarding.
+
 Check the destination and expiry. To forward, use a trusted loopback HTTP
 signing RPC for `-base-rpc` and add `-submit -journal "$PRIVATE_JOURNAL"`.
 The operator pays Base gas for a zero-value mailbox delivery. Keep the journal
@@ -126,8 +133,8 @@ Base recipient and enable automatic requests **before** forwarding. The local
 Chromium run decrypted the reply, requested one burn through a simulated
 wallet, verified its receipt and independently read an empty slot on Anvil.
 This clears the reply slot only. The initial Base relay slot, DERO history,
-Base transaction data and any retained copies remain separate. Live Phantom
-approval and sender visibility on a real DERO wallet still need verification.
+Base transaction data and any retained copies remain separate. Verify live
+Phantom approval independently of the mailbox delivery receipt.
 
 ### Browser wallet coverage
 

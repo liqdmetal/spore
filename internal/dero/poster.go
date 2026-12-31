@@ -288,6 +288,7 @@ type Entry struct {
 	Incoming       bool             `json:"incoming"`
 	TXID           string           `json:"txid"`
 	Sender         string           `json:"sender"`
+	Destination    string           `json:"destination,omitempty"`
 	Amount         uint64           `json:"amount"` // atomic DERO (1 DERO = 100000)
 	PayloadRPC     anchor.Arguments `json:"payload_rpc"`
 	// Data is the raw payload bytes as base64 (wallets like Engram that fail
