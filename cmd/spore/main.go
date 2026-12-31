@@ -687,6 +687,17 @@ func webchat(args []string) {
 
 	mux := http.NewServeMux()
 	mux.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The chat page polls /e2/recv and advances the same cursor as the
+		// extension. A wallet bridge must never compete for those messages.
+		if r.URL.Path == "/bridge" && r.Method == http.MethodGet {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write([]byte(`<!doctype html><meta charset="utf-8"><title>Spore wallet bridge</title>
+<h1>Spore wallet bridge</h1>
+<p>Leave this tab open for wallet prompts. Open Spore Messaging in Chrome's side panel to receive messages.</p>
+<p>Close any other Spore chat tabs for this daemon. They can receive messages before the extension does.</p>
+<p>This page does not need your daemon token or wallet recovery phrase.</p>`))
+			return
+		}
 		if r.URL.Path == "/" || r.URL.Path == "/chat" || r.URL.Path == "/index.html" {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			_, _ = w.Write(chatHTML)

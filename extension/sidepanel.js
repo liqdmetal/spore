@@ -16,6 +16,8 @@ const $ = (id) => document.getElementById(id);
 /** @type {Array<object>} */
 let history = [];
 const burns = new Map();
+let autoBurn = false;
+let evmWallet = null;
 /** @type {Array<{addr: string, nick: string}>} */
 let contacts = [];
 let sending = false;
@@ -207,7 +209,9 @@ function renderMessage(m) {
     const state = burns.get(key);
     const label = document.createElement("div");
     label.className = "tx burn-status";
-    label.textContent = state?.status || "Base slot " + m.base_slot.sequence;
+    const recipient = m.base_slot.recipient;
+    const matches = evmWallet?.address?.toLowerCase() === recipient.toLowerCase();
+    label.textContent = state?.status || "Base slot " + m.base_slot.sequence + " · no burn requested";
     if (state?.txid) {
       const receipt = document.createElement("a");
       receipt.href = "https://basescan.org/tx/" + state.txid;
@@ -218,7 +222,13 @@ function renderMessage(m) {
     }
     wrap.appendChild(label);
     if (!state?.verified && state?.status !== "Slot empty") {
+      const detail = document.createElement("div");
+      detail.className = "burn-detail";
+      detail.textContent = "Auto-burn " + (autoBurn ? "on for new messages" : "off") + " · " +
+        (matches ? "Saved wallet " + shortAddr(recipient) : "Connect " + shortAddr(recipient) + " on Base in Settings");
+      wrap.appendChild(detail);
       const action = document.createElement("button");
+      action.className = "mini-btn";
       action.textContent = state?.locked ? "Check burn" : "Burn slot · Base gas";
       action.onclick = () => chrome.runtime.sendMessage({ type: "spore:burn", id: m.id });
       wrap.appendChild(action);
@@ -450,6 +460,9 @@ chrome.storage.onChanged.addListener((changes, area) => {
       renderThread();
     }
   }
+  if (changes.autoBurn) autoBurn = changes.autoBurn.newValue === true;
+  if (changes.evmWallet) evmWallet = changes.evmWallet.newValue;
+  if (changes.autoBurn || changes.evmWallet) renderThread();
   if (changes.history) {
     history = Array.isArray(changes.history.newValue) ? changes.history.newValue : [];
     renderThread();
@@ -471,7 +484,9 @@ chrome.runtime.onMessage.addListener((msg) => {
 });
 
 async function init() {
-  const s = await chrome.storage.local.get({ history: [], contacts: [], unread: 0 });
+  const s = await chrome.storage.local.get({ history: [], contacts: [], unread: 0, autoBurn: false, evmWallet: null });
+  autoBurn = s.autoBurn === true;
+  evmWallet = s.evmWallet;
   history = Array.isArray(s.history) ? s.history : [];
   for (const [key, value] of Object.entries(await chrome.storage.local.get(history.map(slotKey).filter(Boolean)))) {
     burns.set(key, value);

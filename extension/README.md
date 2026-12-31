@@ -12,8 +12,11 @@ extension never holds a spore key or a wallet key.**
 ## Base inbox burns
 
 Use a matching build of `spore web` from this revision. The v0.19.0 binary
-doesn't supply slot metadata. Reload the unpacked extension, open the daemon
-tab, and connect the recipient wallet on Base mainnet in Options.
+doesn't supply slot metadata. Reload the unpacked extension, choose **Open
+wallet bridge** in Options, and connect the recipient wallet on Base mainnet.
+Keep the bridge open and close the daemon's chat page, which can consume
+incoming messages before the extension. The panel's connection indicator
+reports daemon connectivity only.
 
 Choose **Burn slot · Base gas** on a received message, or enable **Request
 Base burns automatically** for new messages saved while the panel is open.

@@ -441,7 +441,12 @@ async function main() {
       JSON.stringify(noTab).slice(0, 140)
     );
 
-    const { targetId: bridgeTarget } = await cdp.send("Target.createTarget", { url: mock.url + "/bridge" });
+    await evalIn(cdp, optAttach.sessionId, 'document.getElementById("openBridgeTab").click();true');
+    const bridgeTarget = await waitFor(async () => {
+      const { targetInfos } = await cdp.send("Target.getTargets", {});
+      return targetInfos.find(t => t.url === mock.url + "/bridge")?.targetId;
+    }, { label: "wallet-only bridge tab" });
+    check("wallet setup opens a separate bridge instead of the chat inbox", !!bridgeTarget);
     const { sessionId: bridgeSession } = await cdp.send("Target.attachToTarget", { targetId: bridgeTarget, flatten: true });
     await cdp.send("Runtime.enable", {}, bridgeSession);
     await waitFor(() => evalIn(cdp, bridgeSession, `!!window.__mockWalletCalls`).catch(() => false), {
@@ -575,13 +580,21 @@ async function main() {
       base_slot: { recipient: "0x" + "1".repeat(40), sequence: "0" } };
     check("automatic burn defaults off", await evalIn(cdp, optAttach.sessionId,
       '!document.getElementById("autoBurn").checked'));
+    mock.enqueue({ ...delivery, text: "Earlier delivery", txid: "0x" + "c".repeat(64),
+      base_slot: { ...delivery.base_slot, sequence: "8" } });
+    await evalIn(cdp, sessionId, 'chrome.runtime.sendMessage({type:"spore:recv"})');
+    await waitFor(() => evalIn(cdp, sessionId,
+      'document.querySelector(".burn-detail")?.textContent.includes("Auto-burn off")'),
+      { label: "manual burn diagnostic" });
+    check("saved recipient is distinct from daemon connection", await evalIn(cdp, sessionId,
+      'document.querySelector(".burn-detail").textContent.includes("Saved wallet")'));
     await evalIn(cdp, optAttach.sessionId, 'document.getElementById("autoBurn").click();true');
     await waitFor(() => evalIn(cdp, sessionId, 'chrome.storage.local.get("autoBurn").then(v=>v.autoBurn)'),
       { timeout: 3000, label: "auto burn preference saved" });
     mock.enqueue(delivery, delivery);
     await evalIn(cdp, sessionId, 'chrome.runtime.sendMessage({type:"spore:recv"})');
     const status = await waitFor(() => evalIn(cdp, sessionId,
-      'document.querySelector(".msg.in .burn-status")?.textContent || ""').then(s => s.includes("Burn verified") && s),
+      '[...document.querySelectorAll(".msg.in .burn-status")].at(-1)?.textContent || ""').then(s => s.includes("Burn verified") && s),
       { timeout: 12000, label: "Base slot verified empty after wallet confirmation" });
     check("Base inbox records verified burn receipt", status.includes("0xbbbbbb"));
     const inboxCount = await evalIn(cdp, sessionId,

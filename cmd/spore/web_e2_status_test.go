@@ -48,6 +48,11 @@ func TestWebE2StatusWithoutKitAndWithToken(t *testing.T) {
 	// With a token: unauthenticated is refused, the token is served.
 	tbase, tstop := webTokenServer(t, webTestSecret)
 	defer tstop()
+	code, body = doWeb(t, "GET", tbase+"/bridge", "", "")
+	if code != 200 || !strings.Contains(body, "Spore wallet bridge") ||
+		strings.Contains(body, "/e2/recv") || strings.Contains(body, "<script") {
+		t.Fatal("wallet bridge must be static and leave the inbox to the extension")
+	}
 	code, _ = doWeb(t, "GET", tbase+"/e2/status", "", "")
 	if code != 401 {
 		t.Errorf("GET /e2/status without token = %d, want 401", code)

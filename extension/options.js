@@ -182,7 +182,7 @@ function bind() {
   $("openBridgeTab").addEventListener("click", async () => {
     const base = normalizeBaseUrl($("baseUrl").value);
     try {
-      await chrome.tabs.create({ url: base + "/" });
+      await chrome.tabs.create({ url: base + "/bridge" });
     } catch (e) {
       showResult("Could not open a tab: " + (e?.message || e), "bad");
     }
