@@ -129,8 +129,8 @@ func encodeDeliver(to string, data []byte) (string, error) {
 	ln := uintWord(uint64(len(data)))
 	buf = append(buf, ln[:]...)
 	buf = append(buf, data...)
-	// pad to 32-byte boundary
-	for len(buf)%32 != 0 {
+	// ABI words start after the four-byte selector.
+	for (len(buf)-4)%32 != 0 {
 		buf = append(buf, 0)
 	}
 	return "0x" + hex.EncodeToString(buf), nil
@@ -193,21 +193,20 @@ func decodeInboxLog(l *ethLog) (sender string, seq uint64, block uint64, ok bool
 // decodeReadResult parses the ABI return of `read(address,uint256)`:
 // (address from, uint256 blockNumber, bytes data). Returns the opaque payload.
 func decodeReadResult(raw []byte) (data []byte, err error) {
-	if len(raw) < 64 {
+	if len(raw) < 128 {
 		return nil, fmt.Errorf("evm mailbox: short read() return (%d bytes)", len(raw))
 	}
 	// word0 = from (address right-aligned, unused), word1 = blockNumber (unused),
-	// word2 = offset to bytes data (should be 64), word3 = length, then data.
-	offset := new(big.Int).SetBytes(raw[64:96]).Uint64()
-	if offset+32 > uint64(len(raw)) {
-		return nil, fmt.Errorf("evm mailbox: bad read() offset %d (len %d)", offset, len(raw))
+	// word2 = offset to bytes data (96), word3 = length, then data.
+	if new(big.Int).SetBytes(raw[64:96]).Cmp(big.NewInt(96)) != 0 {
+		return nil, fmt.Errorf("evm mailbox: bad read() offset")
 	}
-	length := new(big.Int).SetBytes(raw[offset : offset+32]).Uint64()
-	if offset+32+length > uint64(len(raw)) {
-		return nil, fmt.Errorf("evm mailbox: read() data %d exceeds return len %d", length, len(raw))
+	length := new(big.Int).SetBytes(raw[96:128])
+	if !length.IsUint64() || length.Uint64() > uint64(len(raw)-128) {
+		return nil, fmt.Errorf("evm mailbox: read() data exceeds return length")
 	}
-	data = make([]byte, length)
-	copy(data, raw[offset+32:offset+32+length])
+	data = make([]byte, length.Uint64())
+	copy(data, raw[128:])
 	return data, nil
 }
 

@@ -126,7 +126,8 @@ const boolCensusPinnedTrueDefaults = 3
 // MEASURED 2026-12-14: 66, up from 65 by ONE, `-print-topic` on `spore fetch`.
 // It defaults to FALSE and, when set, contacts no store at all: it prints the
 // holder topic derived from the ticket and stops.
-const boolCensusPinnedSites = 71
+// 72: spore route -submit defaults to false. Preview must never spend postage.
+const boolCensusPinnedSites = 72
 
 // justifiedTrueDefaults names every bool that is ON unless the user says
 // otherwise, with the reason its ON state is the safe one.

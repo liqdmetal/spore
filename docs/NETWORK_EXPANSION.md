@@ -8,11 +8,12 @@
 > | ID | Item | Status |
 > |---|---|---|
 > | A1 | Base mainnet mailbox | `[x]` Deployed, CLI delivery and auto-burn verified. [Receipts](LIVE_NODES.md) |
-> | A2a | `spore web` EVM mode: `/e2/send` returns unsigned `deliver()` tx, `/e2/recv` scans Inbox logs | `[x]` `-e2-chain evm -evm-rpc -evm-mailbox -evm-address`; verified against a stub JSON-RPC node (chain id 0x2105, ABI calldata decoded back to a JSON pointer, cursor advances past the scanned block, status reports `chain:"evm"`); NOT yet run against Base mainnet |
-> | A2b | Browser wallet round trip through the Base mailbox | `[ ]` CLI verified, browser proof pending |
+> | A2a | Base web send and receive | `[x]` Unsigned delivery, Phantom submission and mainnet receive verified. |
+> | A2b | Browser wallet round trip through the Base mailbox | `[~]` Manual Phantom burn verified on mainnet. The extension must still trigger the approval prompt on a fresh delivery. |
 > | A3 | Solana second-party confirmation receipt | `[ ]` blocked: a second person's wallet on their own machine |
 > | A4 | Extension panel EVM send flow | `[x]` panel takes `{unsigned}`, queries the wallet's live chain id, refuses on mismatch (banner names both chains, no bubble), submits `eth_sendTransaction` (from = wallet, to = mailbox, data = calldata, value 0x0) and records the wallet txid (`via: evm`, bubble labelled `evm tx`); no-wallet refusal; verified against the mock EIP-6963 provider page (28/28 mock E2E). Real browser wallet round trip tracked in A2b |
-> | A5 | Extension panel EVM receive rendering against a real chain | `[ ]` needs A2b (the panel already renders EVM replies from `/e2/recv` via the shared compactor path; unverified end to end) |
+> | A5 | Extension panel EVM receive rendering | `[x]` Recipient reported the message in the Chrome side panel. Base block 77,785,715 delivered slot 0. Block 77,802,564 cleared it through a separate manual wallet page. |
+> | R1 | [Any network to any network](#any-network-to-any-network) | `[~]` Base → DERO verified locally. Next, two independent operators and a reverse route. |
 > | B1 | Zcash shielded memo carrier — feasibility | `[x]` findings below: feasible as a **Zallet wallet-RPC carrier** (like DERO's wallet RPC), not as a pure-Go light client (building the shielded tx needs librustzcash; a light mode would be a Rust sidecar) |
 > | B1a | Zcash E2 carrier | `[x]` Verified Ironwood delivery and body expiry on testnet, blocked-contact handling in local E2 tests and wallet privacy policy with unsigned controls. Testnet only. |
 > | B2 | Namada shielded memo carrier | `[~]` Shielded local v1 and v2 delivery, extension UI, history sync and expiry verified. Public testnet pending. |
@@ -22,6 +23,81 @@
 > | C1 | EVM chains beyond Base (same contract, one deploy per chain id) | `[ ]` after A1 |
 > | D1 | `derohe-rs` `wasm-light-client` address/key check in the extension | `[ ]` optional |
 > | D2 | Multi-device E2 over the EVM backend | `[ ]` after A2b |
+
+## Any network to any network
+
+**Goal:** pick a verified friend and pay from your own network. Your friend
+receives on theirs. Track each direction separately. Adding a chain to the
+[carrier matrix](CARRIER_MATRIX.md) does not make every pair operational.
+
+| Stage | Work | Evidence needed |
+|---|---|---|
+| R1 · local pass | Base → DERO, one fixed recipient, one explicit forwarding decision per delivery | Local Anvil running the Base mailbox code → DERO wallet simulator → independent Spore kit. Correct plaintext once, duplicate postage refused. |
+| R2 · next | Two-person Base → DERO pilot and DERO → Base replies | Independent keys and devices, funded postage on each outbound leg, pinned peer, both receipts, restart and expiry checks. Test an offline recipient and a wrong pin. |
+| R3 | Signed, expiring contact routes and a unified inbox | Verify the intended network, address, relay and fee limit before sending. Support rotation, blocking, cancellation and replay-safe retries. Show source, relay, destination and read status separately. |
+| R4 | Add Solana in both directions with Base and DERO, then additional EVM deployments | Prove all six directed pairs in the first three-network set. Check chain IDs, program or contract identity, finality and independent burns. |
+| R5 | Zcash, Zano, Penumbra, Namada, Aleo and Aztec as each becomes eligible | Keep testnet and mainnet separate. Measure metadata leakage, memo limits and wallet scan behavior before enabling either direction. Require explicit consent before leaving a shielded network. |
+| R6 | Nostr, Bitcoin, Cosmos, TON, Tron and other compatible transports, including LoRa | Generate a directed compatibility matrix from tested read/write adapters. Enforce size and expiry limits. Keep unsupported routes disabled. Monero remains settlement-only unless it gains a viable message transport. |
+
+Every pair needs a source reader, a lossless pointer translation and a
+destination writer. Test both directions independently, including malformed
+and expired input, duplicate delivery, ambiguous submission and relay outage.
+Require live receipts before marking a direction live. Never imply that a
+burn on one chain deletes the other chain's history.
+
+### Base → DERO operator pilot
+
+Build from this revision. The published v0.19.0 binary predates `spore route`.
+The sender needs Base gas. The operator supplies a dedicated Base inbox and
+a funded DERO wallet. The friend needs a standard DERO address and a scanning
+wallet, with no Base account. The operator and sender must agree privately on
+one inbox per destination and verify the address mapping out of band. The
+current pointer does not authenticate that mapping. A misconfigured relay can
+misdeliver the pointer, waste postage or withhold it.
+
+1. Create separate kits with `spore init -chain evm` and `spore init -chain dero`.
+   Exchange signed invites, verify fingerprints independently with
+   `spore invite verify -invite "$INVITE" -expect "$FINGERPRINT"`, and import
+   each other with `spore msg mail -db "$KIT/mail.json" add -invite "$INVITE"`.
+   Use a fresh recipient prekey for each new session. Restart the daemons after
+   editing contacts. Both users must reach the same encrypted body store.
+2. Start the friend's normal DERO receiver with their pinned contacts before
+   sending. On the sender's existing Base web command add
+   `-base-dero-route "$FRIEND_DERO=$RELAY_INBOX"`. Send to the friend's
+   **pinned nickname**. The wallet signs a zero-value Base delivery to the
+   mailbox contract. Only the outer address changes. Keep the Base slot intact
+   until forwarding completes.
+3. Give the operator the delivery hash. Use the independently agreed sender,
+   relay inbox and recipient values. The operator previews the exact transfer
+   without a wallet. Both finalized and latest reads must match the receipt.
+
+```bash
+spore route -base-rpc "$BASE_RPC" -base-sender "$SENDER" \
+  -base-inbox "$RELAY_INBOX" -tx "$DELIVERY_TX" -dero-to "$FRIEND_DERO"
+```
+
+4. After checking the destination and expiry, repeat the same command with
+   `-submit -wallet-rpc "$LOCAL_DERO_RPC" -journal "$PRIVATE_JOURNAL"`.
+   Use a loopback HTTP wallet and set `SPORE_ROUTE_LOGIN` locally if required.
+   This spends one atomic DERO plus wallet fees. Keep one persistent journal
+   per operator. The journal reserves the body ID before submitting. An
+   interrupted call can leave a reservation without a transaction ID. Check
+   wallet history and reconcile manually. Never reset the journal to retry.
+5. Verify the DERO transaction and ask the recipient to confirm decryption.
+   Wallet acceptance alone is insufficient. Only the Base inbox owner can
+   clear the original slot. A reverse route requires separate implementation.
+
+The relay handles an opaque pointer only. Both chains share its content ID
+and expiry, so observers may correlate the legs. The relay knows both
+addresses. Use test identities and non-sensitive text. V1 pointers only in
+this pilot. Compact DERO V2 drops a field and is refused. The relay trusts
+its configured Base RPC and never retrieves the encrypted body.
+
+Run `go test ./internal/ratchetwire ./cmd/spore -run 'TestBaseDero|TestRoute'`
+for the offline checks. These cover encrypted delivery, recipient policy,
+receipt validation, preview, replay and ambiguous wallet failure.
+
+### Carrier selection
 
 Each candidate answers three questions:
 
@@ -51,10 +127,9 @@ Each candidate answers three questions:
 | LoRa | pager payload | public (RF) | live |
 | Monero | **not an E2 carrier** (`xmr unsupported`) | — | settlement only |
 
-Browser surfaces at v0.18.0: MV3 side panel over the local `spore web`
-daemon, DERO wallet strip, and an EIP-1193/EIP-6963 EVM wallet bridge
-(Phantom, MetaMask, Rabby — bridge tested against a mock provider; the daemon
-side of EVM send/receive is not built yet).
+The MV3 side panel uses the local `spore web` daemon. Open the dedicated
+wallet bridge for Phantom and close competing chat tabs. The extension's
+automatic burn request remains a separate live test.
 
 ## 2. Phase A — finish what is already wired (no new chain code)
 
@@ -272,7 +347,9 @@ These do not add privacy; they add reach. Only worth it when someone asks.
 - **Failed chains stay failed.** If the pointer room, fee, or SDK is wrong,
   the row says "no-go" with the reason — it is not quietly retried.
 
-## 7. Ranking (value vs work)
+## 7. Original carrier ranking (historical)
+
+The [routing mission](#any-network-to-any-network) now takes priority.
 
 | Rank | Item | Work | Value |
 |---|---|---|---|

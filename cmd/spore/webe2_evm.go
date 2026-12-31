@@ -78,6 +78,33 @@ func (e *webE2) chainName() string {
 	return "dero"
 }
 
+func (e *webE2) configureBaseRoute(spec string) error {
+	to, inbox, ok := strings.Cut(spec, "=")
+	if !ok || !strings.EqualFold(e.evmMailbox, evm.DefaultMailboxContract(8453)) || e.evmMailbox == "" {
+		return errors.New("expected DERO_ADDRESS=0xRELAY_INBOX on the Base mailbox")
+	}
+	recipient, err := routeDeroAddress(to)
+	if err != nil {
+		return err
+	}
+	addr, err := evm.ValidateAddress(inbox)
+	if err != nil || addr == "0x"+strings.Repeat("0", 40) {
+		return errors.New("invalid Base relay inbox")
+	}
+	e.routeRecipient, e.routeInbox = recipient, addr
+	return nil
+}
+
+func (e *webE2) evmDestination(addr string) (string, error) {
+	if e.routeRecipient != "" && addr == e.routeRecipient {
+		return e.routeInbox, nil
+	}
+	if strings.HasPrefix(addr, "dero") {
+		return "", errors.New("no Base route for this DERO contact")
+	}
+	return evm.ValidateAddress(addr)
+}
+
 // sendEVM prepares the first-session frame exactly like the DERO send, then
 // returns the unsigned mailbox transaction instead of posting it.
 func (e *webE2) sendEVM(ctx context.Context, to, msg string) (*webEVMUnsigned, string, error) {
@@ -171,7 +198,7 @@ func (e *webE2) recvOnceEVM(ctx context.Context) ([]webMsg, error) {
 			continue
 		}
 		frame, ptr, ferr := carrier.FetchIncomingE2(e.store, in, time.Now())
-		if ferr != nil {
+		if ferr != nil || !e.walletAllowed(ep, frame) {
 			continue
 		}
 		m, show, decErr := e.ingestFrame(ep, frame, ptr)

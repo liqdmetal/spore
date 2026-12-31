@@ -48,8 +48,8 @@ func TestMailboxDeliverEncode(t *testing.T) {
 	if !bytes.Equal(raw[100:105], []byte("hello")) {
 		t.Fatalf("payload = %q", raw[100:105])
 	}
-	if len(raw)%32 != 0 {
-		t.Fatalf("calldata length %d not 32-aligned", len(raw))
+	if (len(raw)-4)%32 != 0 {
+		t.Fatalf("ABI arguments not 32-aligned after selector: %d bytes", len(raw))
 	}
 }
 

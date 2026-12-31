@@ -83,6 +83,14 @@ func main() {
 		chat(os.Args[2:])
 	case "web":
 		webchat(os.Args[2:])
+	case "route":
+		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+		err := routeCommand(ctx, os.Args[2:], os.Stdout)
+		cancel()
+		if err != nil && !errors.Is(err, flag.ErrHelp) {
+			fmt.Fprintln(os.Stderr, "route:", err)
+			os.Exit(1)
+		}
 	case "whisper":
 		whispercmd(os.Args[2:])
 	case "donate":
@@ -181,6 +189,7 @@ func usage() {
   spore channel -listen :PORT [-linettl 7d] [-presencettl 1m] [-dir D]   (run an IRC box; rooms rot after linettl)
   spore chat -box URL -channel NAME -nick X [-key HEX] [-interval 3s]
              [-say "text"] [-online]
+  spore route -h  (preview or forward a finalized Base pointer to DERO)
   spore web -listen :PORT [-wallet-rpc URL -wallet-login u:p] [-e2-dir DIR] [-store URL] [-ringsize 8|16] [-dir D]  (browser chat; -e2-dir enables forward-private E2 send/recv)
   spore whisper send -to ADDR -identity F (-bundle F | -bundle-url URL) -pinned-sig HEX [-ringsize 8|16] [-msg-file F|-] ...   (DERO carrier; canonical forward-private E2; default ring 16)
   spore whisper send-long -to ADDR -identity F (-bundle F | -bundle-url URL) -pinned-sig HEX -file F [-ringsize 8|16] ...   (DERO carrier; canonical forward-private E2 long body; default ring 16)
@@ -609,8 +618,12 @@ func webchat(args []string) {
 	evmRPC := fs.String("evm-rpc", "", "evm: JSON-RPC endpoint (e.g. https://mainnet.base.org)")
 	evmMailbox := fs.String("evm-mailbox", "", "evm: mailbox override (defaults to evm_mailbox from the E2 directory)")
 	evmAddress := fs.String("evm-address", "", "evm: this identity's EVM address (0x…) — Inbox logs addressed to it are read")
+	baseRoute := fs.String("base-dero-route", "", "Base only: DERO_ADDRESS=0xRELAY_INBOX for one pinned DERO contact")
 	_ = fs.Parse(args)
 
+	if *baseRoute != "" && (*e2dir == "" || !strings.EqualFold(*e2chain, "evm")) {
+		log.Fatal("web: -base-dero-route requires -e2-dir and -e2-chain evm")
+	}
 	if err := safehttp.CheckBind(*listen, *webToken, "web"); err != nil {
 		fmt.Fprintln(os.Stderr, "web:", err)
 		os.Exit(2)
@@ -677,6 +690,11 @@ func webchat(args []string) {
 		case "evm":
 			if err := loaded.setEVMFromKit(*e2dir, *evmRPC, *evmMailbox, *evmAddress); err != nil {
 				log.Fatalf("web: e2: %v", err)
+			}
+			if *baseRoute != "" {
+				if err := loaded.configureBaseRoute(*baseRoute); err != nil {
+					log.Fatal(err)
+				}
 			}
 			log.Printf("web: E2 carrier = evm (mailbox %s, address %s)", loaded.evmMailbox, loaded.evmAddress)
 		default:

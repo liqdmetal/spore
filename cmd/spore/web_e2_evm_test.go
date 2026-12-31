@@ -111,7 +111,7 @@ func stubEVMNode(t *testing.T, chainCalls *int32) *httptest.Server {
 	callReturn := "0x" +
 		strings.Repeat("0", 64) + // word0 from
 		strings.Repeat("0", 64) + // word1 blockNumber
-		fmt.Sprintf("%064x", 64) + // word2 offset to data
+		fmt.Sprintf("%064x", 96) + // word2 offset past the three return words
 		fmt.Sprintf("%064x", len(payload)) + // word3 length
 		hexPayload + strings.Repeat("0", (64-len(hexPayload)%64)%64)
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

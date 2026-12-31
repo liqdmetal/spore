@@ -132,9 +132,8 @@ func TestEstimateMyceliumCostsPricedShapesAndFallback(t *testing.T) {
 		t.Fatalf("deliver calldata selector = %q, want %s…", deliver, wantSel)
 	}
 	// Payload sizing: selector + 3 head words (100 bytes) + the 116-byte
-	// payload + 8 bytes padding — encodeDeliver pads the whole buffer to a
-	// 32-byte boundary, and this is exactly the calldata PostPayload sends.
-	if got, want := (len(deliver)-2)/2, 100+116+8; got != want {
+	// payload + 12 bytes padding. The selector precedes the ABI words.
+	if got, want := (len(deliver)-2)/2, 100+116+12; got != want {
 		t.Fatalf("deliver calldata = %d bytes, want %d (116-byte payload)", got, want)
 	}
 }

@@ -51,9 +51,11 @@ type webE2 struct {
 
 	// Optional EVM carrier (-e2-chain evm + -evm-rpc/-evm-mailbox/-evm-address).
 	// Empty evmRPC = the default DERO carrier. See webe2_evm.go.
-	evmRPC     string
-	evmMailbox string
-	evmAddress string
+	evmRPC         string
+	evmMailbox     string
+	evmAddress     string
+	routeRecipient string
+	routeInbox     string
 }
 
 func newWebE2(dir, storeURL, storeTok, relayBase string, ringsize ...uint64) (*webE2, error) {
@@ -147,6 +149,14 @@ func (e *webE2) prepareSend(ctx context.Context, to, msg string) (addr string, r
 	}
 	if pinned == "" {
 		return "", nil, "", fmt.Errorf("no pinned sig known for %s — the sender must save it once, e.g. `spore msg mail add -invite <token>`; Spore will not guess your trust anchor", to)
+	}
+	// Resolve the peer's keys from the original contact. Only the outer
+	// mailbox destination changes. Reject unmapped routes before storing a body.
+	if e.evmRPC != "" {
+		addr, err = e.evmDestination(addr)
+		if err != nil {
+			return "", nil, "", err
+		}
 	}
 	sig, err := hex.DecodeString(pinned)
 	if err != nil || len(sig) != 32 {
@@ -309,7 +319,9 @@ func (e *webE2) recvOnce(ctx context.Context, wrc, wlogin string) ([]webMsg, err
 		if ferr != nil {
 			continue
 		}
-		if entryID == "" || e.seen[entryID] {
+		// The carrier sender can be a forwarding wallet. Authenticate the
+		// inner peer against the receiver's pins before touching the OPK.
+		if entryID == "" || e.seen[entryID] || !e.walletAllowed(ep, frame) {
 			continue
 		}
 		m, show, decErr := e.ingestFrame(ep, frame, ptr)
