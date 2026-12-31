@@ -653,3 +653,43 @@ func TestNostrStoreGetDeduplicatesAcrossRelays(t *testing.T) {
 		t.Fatalf("get = %q", got)
 	}
 }
+
+type singleLetterPool struct{ fakePool }
+
+func (p *singleLetterPool) Query(ctx context.Context, f nostr.Filter) ([]*nostr.Event, error) {
+	if len(f.Tags["x"]) != 1 || len(f.Tags) != 1 {
+		return nil, nil
+	}
+	return p.fakePool.Query(ctx, f)
+}
+
+func TestNostrIndexedLookupAndLegacyFallback(t *testing.T) {
+	pool := &singleLetterPool{}
+	s := newTestStore(t, pool, "")
+	body := []byte("indexed ciphertext")
+	cid := cidOf(body)
+	if err := s.Put(cid, body, time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Get(cid); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Delete(cid); err != nil {
+		t.Fatal(err)
+	}
+	ev := pool.published()[0]
+	var tags nostr.Tags
+	for _, tag := range ev.Tags {
+		if tag[0] != "x" {
+			tags = append(tags, tag)
+		}
+	}
+	ev.Tags = tags
+	if err := ev.Sign(testKey); err != nil {
+		t.Fatal(err)
+	}
+	legacy := newTestStore(t, &fakePool{events: []nostr.Event{ev}}, "")
+	if _, err := legacy.Get(cid); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -29,7 +29,8 @@ import (
 //
 //	Kind:      BodyKind (a REGULAR NIP-01 kind — relays SHOULD store it, and
 //	           regular kinds are not replaceable, so many CIDs coexist)
-//	Tags:      ["cid", <64-hex>]  content address, the retrieval key
+//	Tags:      ["x", <64-hex>]    indexed SHA-256 lookup (NIP-01)
+//             ["cid", <64-hex>]  legacy content address
 //	           ["exp", <unix>]    the burn deadline, advisory to relays
 //	Content:   base64(ratchet ciphertext)
 //
@@ -216,6 +217,7 @@ func (s *NostrStore) Put(cid [32]byte, body []byte, deadline time.Time) error {
 
 	tags := nostr.Tags{
 		nostr.Tag{"cid", hex.EncodeToString(cid[:])},
+		nostr.Tag{"x", hex.EncodeToString(cid[:])},
 		nostr.Tag{"exp", strconv.FormatInt(deadline.Unix(), 10)},
 	}
 	ev := nostr.Event{
@@ -238,17 +240,26 @@ func (s *NostrStore) Put(cid [32]byte, body []byte, deadline time.Time) error {
 	return nil
 }
 
+// NIP-01 relays index single-letter tags. Fall back to the old query for
+// bodies published before the x tag was added, within the same timeout.
+func (s *NostrStore) queryBody(ctx context.Context, cid string) ([]*nostr.Event, error) {
+	query := func(tag string) ([]*nostr.Event, error) {
+		return s.pool.Query(ctx, nostr.Filter{Kinds: []int{BodyKind}, Tags: nostr.TagMap{tag: []string{cid}}, Limit: 4})
+	}
+	events, err := query("x")
+	if err != nil || len(events) != 0 {
+		return events, err
+	}
+	return query("cid")
+}
+
 // Get fetches a body by CID from the relays, rejecting anything that does not
 // hash to cid or is past its advertised deadline.
 func (s *NostrStore) Get(cid [32]byte) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), s.timeout)
 	defer cancel()
 	cidHex := hex.EncodeToString(cid[:])
-	evs, err := s.pool.Query(ctx, nostr.Filter{
-		Kinds: []int{BodyKind},
-		Tags:  nostr.TagMap{"cid": []string{cidHex}},
-		Limit: 4,
-	})
+	evs, err := s.queryBody(ctx, cidHex)
 	if err != nil {
 		return nil, err
 	}
@@ -305,11 +316,7 @@ func (s *NostrStore) Delete(cid [32]byte) error {
 		// rediscover from the relays so the delete still has a target.
 		ctx, cancel := context.WithTimeout(context.Background(), s.timeout)
 		defer cancel()
-		evs, err := s.pool.Query(ctx, nostr.Filter{
-			Kinds: []int{BodyKind},
-			Tags:  nostr.TagMap{"cid": []string{hex.EncodeToString(cid[:])}},
-			Limit: 4,
-		})
+		evs, err := s.queryBody(ctx, hex.EncodeToString(cid[:]))
 		if err != nil {
 			return err
 		}
