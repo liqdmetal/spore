@@ -34,15 +34,23 @@ async function walletBridge(open = false) {
   if (url.protocol !== "http:" || !["127.0.0.1", "localhost"].includes(url.hostname))
     throw Error("Choose a loopback Spore daemon for the wallet bridge");
   const tabs = await chrome.tabs.query({ url: "http://" + url.hostname + "/bridge*" });
-  const found = tabs.find(t => t.url && new URL(t.url).origin === url.origin && new URL(t.url).pathname === "/bridge");
-  if (found || !open) return found;
-  const tab = await chrome.tabs.create({ url: url.href, active: true });
+  // Tabs left over from an extension update can have the right URL but
+  // no working content script. Only probe discovery, never replay wallet RPC.
+  const candidates = tabs.filter(t => !t.discarded && t.url &&
+    new URL(t.url).origin === url.origin && new URL(t.url).pathname === "/bridge");
+  candidates.sort((a, b) => Number(b.active) - Number(a.active) || b.id - a.id);
+  for (const tab of candidates) {
+    if ((await bridgeCall({ method: "__ping" }, tab)).ok) return tab;
+  }
+  if (!open) return;
+  const tab = await chrome.tabs.create({ url: url.href, active: false });
   for (let i = 0; i < 40; i++) {
     await new Promise(resolve => setTimeout(resolve, 100));
     const current = await chrome.tabs.get(tab.id);
-    if (current.status === "complete" && current.url === url.href) return current;
+    if (current.status === "complete" && current.url === url.href &&
+        (await bridgeCall({ method: "__ping" }, current)).ok) return current;
   }
-  throw Error("Wallet bridge did not load. Check the daemon URL.");
+  throw Error("Bridge unavailable. Allow Spore site access to " + url.origin + " and reload the extension.");
 }
 
 function evmChainName(id) {
@@ -80,12 +88,17 @@ async function evmWalletConnect(rdns, open = false, discover = false) {
   const tab = await walletBridge(open);
   const ann = await bridgeCall({ method: "__announce" }, tab);
   if (!ann.ok) return ann;
-  await new Promise((r) => setTimeout(r, 300));
-  const list = await bridgeCall({ method: "__providers" }, tab);
+  let list;
+  for (const delay of [300, 500, 900, 1300]) {
+    await new Promise(resolve => setTimeout(resolve, delay));
+    list = await bridgeCall({ method: "__providers" }, tab);
+    if (!list.ok || list.result?.length) break;
+    await bridgeCall({ method: "__announce" }, tab);
+  }
   if (!list.ok || !Array.isArray(list.result)) return { ok: false, error: "Wallet discovery failed" };
   const providers = list.result;
-  if (discover || (!rdns && providers.length > 1)) {
-    return { ok: false, providers, error: providers.length ? "Choose a wallet and click Connect wallet." : "No wallet detected. Unlock your wallet and try again." };
+  if (discover || !providers.length || (!rdns && providers.length > 1)) {
+    return { ok: false, providers, error: providers.length ? "Choose a wallet and click Connect wallet." : "No wallet detected. Unlock your wallet in this browser profile, allow site access to " + new URL(tab.url).origin + " and refresh the bridge tab." };
   }
   rdns ||= providers[0]?.rdns || "";
   const acc = await bridgeCall({ method: "eth_requestAccounts", params: [], rdns }, tab);
@@ -467,7 +480,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       default:
         sendResponse({ ok: false, error: "unknown message: " + msg.type });
     }
-  })();
+  })().catch(err => sendResponse({ok: false, error: err.message || "Spore request failed"}));
   return true; // keep the channel open for the async reply
 });
 

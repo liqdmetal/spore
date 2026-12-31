@@ -199,6 +199,11 @@ async function main() {
     );
     cdp = new CDP(version.webSocketDebuggerUrl);
     await cdp.open();
+    // Simulate a bridge left open before the extension was installed.
+    const stale = await cdp.send("Target.createTarget", {url: mock.url + "/bridge?stale=1"});
+    const old = await cdp.send("Target.attachToTarget", {targetId: stale.targetId, flatten: true});
+    await waitFor(() => evalIn(cdp, old.sessionId, "!!window.__mockWalletCalls").catch(() => false),
+      {label: "pre-install bridge loaded"});
     const loaded = await cdp.send("Extensions.loadUnpacked", {
       path: process.platform === "win32" ? EXT_DIR.replace(/\//g, "\\") : EXT_DIR,
     });
@@ -447,6 +452,7 @@ async function main() {
       return targetInfos.find(t => t.url === mock.url + "/bridge")?.targetId;
     }, { label: "wallet-only bridge tab" });
     check("wallet setup opens a separate bridge instead of the chat inbox", !!bridgeTarget);
+    check("stale bridge receives no wallet requests", await evalIn(cdp, old.sessionId, "window.__mockWalletCalls.length===0"));
     const { sessionId: bridgeSession } = await cdp.send("Target.attachToTarget", { targetId: bridgeTarget, flatten: true });
     await cdp.send("Runtime.enable", {}, bridgeSession);
     await waitFor(() => evalIn(cdp, bridgeSession, `!!window.__mockWalletCalls`).catch(() => false), {
@@ -701,6 +707,9 @@ async function main() {
     await evalIn(cdp, sessionId, 'document.getElementById("findWallets").click();true');
     await waitFor(() => evalIn(cdp, sessionId, 'document.getElementById("providers").options.length === 3 && !document.getElementById("connectWallet").disabled'), {label:"two wallets listed"});
     check("discovery requests no Brave account access", await evalIn(cdp, multi, "window.braveCalls.length === 0"));
+    await sleep(4400);
+    check("provider choice survives an inbox refresh", await evalIn(cdp, sessionId,
+      'document.getElementById("baseState").textContent.includes("Choose a wallet")'));
     await evalIn(cdp, sessionId, 'document.getElementById("providers").value="com.brave.wallet";document.getElementById("connectWallet").click();true');
     await waitFor(() => evalIn(cdp, sessionId, 'document.getElementById("baseState").textContent.includes("Ethereum")'), {label:"selected wallet network"});
     check("selected provider only, Base controls hidden on Ethereum", await evalIn(cdp, sessionId,

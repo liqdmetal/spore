@@ -38,6 +38,10 @@
       sendResponse({ ok: false, error: "Wallet bridge changed" });
       return;
     }
+    if (msg.method === "__ping") {
+      sendResponse({ok: true});
+      return;
+    }
     if (msg.method === "__announce") {
       // Fire-and-forget: ask the page to re-announce its EIP-6963 providers.
       window.postMessage({ source: CMD, id: -1, method: "__announce", params: [] }, "*");
@@ -47,7 +51,7 @@
     const id = ++seq;
     const timer = setTimeout(() => {
       if (pending.delete(id)) sendResponse({ ok: false, error: "wallet did not answer (no provider on this page?)", kind: "nowallet" });
-    }, 120000);
+    }, msg.method === "__providers" ? 2500 : 120000);
     pending.set(id, {
       resolve: (result) => {
         clearTimeout(timer);

@@ -64,6 +64,7 @@ function showProviders(providers) {
   else if (providers.length === 1) select.selectedIndex = 1;
 }
 
+let walletNotice = "";
 async function renderBase() {
   $("deroHint").hidden = lastStatus?.chain !== "dero" || !!lastStatus.wallet;
   $("baseTools").hidden = lastStatus?.chain !== "evm";
@@ -71,12 +72,16 @@ async function renderBase() {
   $("panelAutoBurn").checked = autoBurn;
   if ($("baseTools").hidden || $("connectWallet").disabled) return;
   const state = $("baseState");
+  if (walletNotice) {
+    state.textContent = walletNotice;
+    return;
+  }
   if (!evmWallet?.address) {
     state.textContent = "Wallet disconnected";
     return;
   }
   const r = await chrome.runtime.sendMessage({type: "spore:evm-wallet-state"}).catch(() => null);
-  if (!$("connectWallet").disabled && evmWallet?.address) {
+  if (!walletNotice && !$("connectWallet").disabled && evmWallet?.address) {
     if (r?.providers?.length) showProviders(r.providers);
     state.textContent = !r?.bridgeTabs ? "Bridge closed" :
       "Saved " + shortAddr(evmWallet.address) + " · " + evmWallet.chainName;
@@ -416,6 +421,7 @@ function bind() {
   $("findWallets").onclick = () => connectWallet(true);
   $("connectWallet").onclick = () => connectWallet(false);
   async function connectWallet(discover) {
+    walletNotice = "";
     const button = $("connectWallet");
     $("findWallets").disabled = true;
     button.disabled = true;
@@ -428,7 +434,8 @@ function bind() {
       button.disabled = false;
       await renderBase();
     } catch (err) {
-      $("baseState").textContent = err.message;
+      walletNotice = err.message;
+      $("baseState").textContent = walletNotice;
     } finally {
       button.disabled = false;
       $("findWallets").disabled = false;
@@ -514,7 +521,10 @@ chrome.storage.onChanged.addListener((changes, area) => {
     }
   }
   if (changes.autoBurn) autoBurn = changes.autoBurn.newValue === true;
-  if (changes.evmWallet) evmWallet = changes.evmWallet.newValue;
+  if (changes.evmWallet) {
+    walletNotice = "";
+    evmWallet = changes.evmWallet.newValue;
+  }
   if (changes.autoBurn || changes.evmWallet) {
     renderBase();
     renderThread();
