@@ -604,8 +604,8 @@ func webchat(args []string) {
 	// The daemon holds no EVM key: /e2/send answers with an UNSIGNED
 	// MyceliumMailbox.deliver() transaction for the browser wallet to sign.
 	zanoConfig := fs.String("zano-config", "", "absolute path to native Zano testnet wallet JSON config")
-	walletPath := fs.String("test-wallet", "", "trusted local Namada lab or Zano testnet wallet adapter")
-	e2chain := fs.String("e2-chain", "dero", "E2 carrier for the browser routes: dero (default; daemon signs via -wallet-rpc) or namada/zano (-test-wallet, or -zano-config for native Zano testnet) or evm (browser wallet signs an unsigned deliver() tx)")
+	walletPath := fs.String("test-wallet", "", "trusted local Namada/Penumbra lab or Zano testnet wallet adapter")
+	e2chain := fs.String("e2-chain", "dero", "E2 carrier for the browser routes: dero (default; daemon signs via -wallet-rpc) or namada/zano/penumbra (-test-wallet, or -zano-config for native Zano testnet) or evm (browser wallet signs an unsigned deliver() tx)")
 	evmRPC := fs.String("evm-rpc", "", "evm: JSON-RPC endpoint (e.g. https://mainnet.base.org)")
 	evmMailbox := fs.String("evm-mailbox", "", "evm: deployed MyceliumMailbox contract address (0x…)")
 	evmAddress := fs.String("evm-address", "", "evm: this identity's EVM address (0x…) — Inbox logs addressed to it are read")
@@ -665,7 +665,7 @@ func webchat(args []string) {
 		}
 		e2 = loaded
 		switch strings.ToLower(strings.TrimSpace(*e2chain)) {
-		case "namada", "zano":
+		case "namada", "zano", "penumbra":
 			if *webToken == "" || !safehttp.HostIsLoopback(*listen) || *wrc != "" {
 				log.Fatal("test wallets require a loopback bind, -token and no DERO -wallet-rpc")
 			}
@@ -680,7 +680,7 @@ func webchat(args []string) {
 			}
 			log.Printf("web: E2 carrier = evm (mailbox %s, address %s)", loaded.evmMailbox, loaded.evmAddress)
 		default:
-			log.Fatalf("web: -e2-chain %q is not supported (use dero, evm, namada or zano)", *e2chain)
+			log.Fatalf("web: -e2-chain %q is not supported (use dero, evm, namada, penumbra or zano)", *e2chain)
 		}
 		log.Printf("web: E2 browser messaging enabled (dir %s, chain %s)", *e2dir, loaded.chainName())
 	}

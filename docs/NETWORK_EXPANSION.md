@@ -19,7 +19,7 @@
 > | B1a | Zcash E2 carrier | `[x]` Verified Ironwood delivery and body expiry on testnet, blocked-contact handling in local E2 tests and wallet privacy policy with unsigned controls. Testnet only. |
 > | B2 | Namada shielded memo carrier | `[~]` Shielded local v1 and v2 delivery, extension UI, history sync and expiry verified. Public testnet pending. |
 > | B3 | Zano wallet comment carrier | `[x]` Testnet scope complete. Native Go v2 send and receive, extension UI, history sync, blocking, expiry and pagination verified. Mainnet disabled. |
-> | B4a | Penumbra shielded transaction memo | `[~]` Local shielded v1 delivery verified with two disposable wallets. Structured wallet integration and v2 live round trip pending. |
+> | B4a | Penumbra shielded transaction memo | `[x]` Lab milestone verified. Structured pclientd history, cross-host v2 retrieval and Chromium Messenger delivery. Public network support remains open. |
 > | B4b | Aleo / Aztec | `[ ]` Watch for stable sidecar interfaces. |
 > | C1 | EVM chains beyond Base (same contract, one deploy per chain id) | `[ ]` after A1 |
 > | D1 | `derohe-rs` `wasm-light-client` address/key check in the extension | `[ ]` optional |
@@ -76,7 +76,7 @@ spore, hides who paid whom.
 |---|---|---|---|---|---|
 | **Zcash** (shielded memo) | 512 bytes | Orchard/Sapling shielded pool | **M** | Pure-Go possible (lightwalletd gRPC or a Go ZIP-302 lib; no CGO) | `zcashd`/lightwalletd JSON-RPC is gRPC (HTTP/2). A pure-Go client is feasible but adds a dependency tree. Most mature shielded memo in the set. |
 | **Namada** | 512-byte `memo` field on a shielded transfer | MASP shielded transfers | **M** | Tendermint/CometBFT JSON-RPC + a transparent/shielded tx builder — Namada tx building is not JSON-only; needs a Rust SDK or a shielded sidecar | Requires a custom shielded output. The regular memo is public. |
-| **Penumbra** | encrypted transaction memo | Shielded notes (authority + nullifiers) | **L** | Local pcli bridge verified. Keep proof construction in the Rust wallet | Good privacy; heavy operational footprint. |
+| **Penumbra** | encrypted transaction memo | Shielded notes (authority + nullifiers) | **L** | pclientd view service and local pcli signing verified | Good privacy; heavy operational footprint. |
 | **Aleo** | encrypted record payload | Encrypted records (snarkVM) | **L** | snarkVM is Rust; records are decrypted client-side | Record-oriented, not a memo; a very different integration. |
 | **Aztec** | private logs / private events | Private state in the Aztec network | **L+** | Noir + PXE (TypeScript) sidecar; testnet-era | The strongest "private logs" story, the furthest from a static Go binary. Watch, do not build yet. |
 | **Zano** | wallet comment | Encrypted transaction extra | **M** | Small C++ wallet RPC; an HTTP daemon like DERO's wallet RPC | Easiest to reuse the DERO wallet-RPC pattern; small ecosystem. |
@@ -153,7 +153,13 @@ The [official testnet guide](https://guide.penumbra.zone/dev/testnet) lists two 
 
 Each of two independent one-validator networks confirmed one 1-penumbra transfer of genesis-allocated lab funds. The first receipt at height 34 was `f38e0298f6a216698fa73257cbbce122dd28ca60182a1583b1c2d9fbeea7180d`. An unrelated wallet scanned through height 62 without receiving the memo. The repeat using the checked-in bridge confirmed at height 2 with `1c49c96e84db47f9ad41040d531a3dfeef4c0dc303131e90e2ac107f667c25f9`. Both wallet hashes matched the raw block transactions and neither transaction contained the literal Spore prefix. This limited check cannot establish metadata privacy.
 
-Bob recovered a v1 pointer from the wallet, checked the sender identity and decrypted the matching random message. The two Go endpoints shared a memory store. Expiry was checked by supplying the deadline to the reader. These were lab tests only. Next, replace CLI table parsing with a structured view service, test multi-output filtering and use independent Iroh stores for v2 before exposing a Messenger route.
+Bob recovered a v1 pointer from the wallet, checked the sender identity and decrypted the matching random message. The two Go endpoints shared a memory store. Expiry was checked by supplying the deadline to the reader. These were lab tests only.
+
+**Cross-host v2 receipt (2026-12-31 UTC).** On the isolated `spore-penumbra-lab-x9799d2af` chain, block 112 included `446bf692daaa8cdaac99ad68e2fbe18f080387a6394f24deb585b671a6e6708d`. The Chromium extension composer submitted one transfer of 1 lab penumbra. The receiving panel displayed the expected plaintext through a separate Spore daemon on the other machine. Both profiles loaded the unpacked extension and opened its side-panel page directly. The wallets and validator stayed on the first host. The receiving daemon queried Bob's view-only pclientd via SSH and fetched the encrypted body directly from Alice's Iroh provider over private LAN UDP. It had a separate identity, store and out-of-band sender pin.
+
+The [structured adapter](../tools/test-wallet/README.md#penumbra-messenger) recovered a 151-character pointer. A separate block check matched the wallet transaction ID to the SHA-256 digest of the 2,453-byte raw transaction. Neither the literal prefix nor the test plaintext appeared in those bytes. Alice's wallet returned zero incoming messages. Bob's repeat poll and cold restart produced zero duplicates. An independent wallet scanned through height 117 without finding the memo. These checks do not establish anonymity, deletion of cached bodies or safety for public funds.
+
+Next, validate public testnet availability and add durable scan progress and recovery for longer histories. Retain the lab-only chain restriction until those checks pass.
 
 ### B3. Zano wallet comments
 
@@ -264,5 +270,5 @@ These do not add privacy; they add reach. Only worth it when someone asks.
 | 5 | A3 Solana second-party receipt | S | Removes the last caveat |
 | 6 | Namada memo | M | Second private-pointer carrier |
 | 7 | Zano wallet comments | M | Reuses DERO wallet-RPC pattern |
-| 8 | Penumbra / Aleo / Aztec | L+ | Watch; needs sidecar decision |
+| 8 | Penumbra / Aleo / Aztec | L+ | Penumbra lab verified. Aleo and Aztec remain watch-only. |
 | 9 | Cosmos/TON/Tron polish | S | Reach only, no privacy |

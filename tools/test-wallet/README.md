@@ -86,3 +86,28 @@ The Go memo tests run offline by default. The optional bridge runs one shielded 
 4. Export both variables and wait for the first commit. From the Spore checkout set `SPORE_PENUMBRA_LAB_BRIDGE="$PWD/tools/test-wallet/penumbra_lab.py"` for `go test -count=1 -run '^TestEncryptedDelivery$' ./internal/penumbra`. The bridge requires Python 3.11+. It records an exclusive attempt marker before sending. A failure after that point requires checking wallet history. To verify an existing memo without payment, supply it on stdin without a newline to `penumbra_lab.py --verify`.
 
 Stop the lab processes after the run. The lab uses one in-memory encrypted body store with independent Spore endpoints. Only the pointer crosses the chain.
+
+## Penumbra Messenger
+
+Use `penumbra_view.py` for Messenger and E2 CLI work on the isolated network above. It reads [pclientd](https://guide.penumbra.zone/network/node/pclientd) gRPC responses with grpcurl and uses pcli only for the local signing wallet. The older single-use bridge remains an independent v1 smoke test.
+
+1. Start the local validator and two disposable pcli wallets using the lab instructions above. Use v2.0.6 of pd, pcli and pclientd. The lab used grpcurl v1.9.3.
+2. Initialize a separate view-only pclientd for each wallet. Run `pclientd --home "$view_dir" init --view --grpc-url http://127.0.0.1:28680 --bind-addr "127.0.0.1:$port"` and supply that wallet's full viewing key privately. Then run `pclientd --home "$view_dir" start`. Use separate loopback ports (Alice 28683, Bob 28682). Never expose these unauthenticated services to the network. For a remote receiver use an authenticated SSH tunnel restricted to the receiver's loopback interface.
+3. Export the following settings for each Spore daemon. Keep secrets, address mappings and store tickets outside the checkout.
+
+| Setting | Value |
+| --- | --- |
+| `SPORE_PENUMBRA_CHAIN` | Exact generated ID starting with `spore-penumbra-lab-` |
+| `SPORE_GRPCURL` | Absolute path to grpcurl |
+| `SPORE_PENUMBRA_VIEW_PORT` | Local loopback port for this wallet's view service |
+| `SPORE_PENUMBRA_VIEW_ADDRESS` | Base64 address from `pcli --home "$wallet" view address --base64 0`, not the viewing key |
+| `SPORE_TEST_ADDRESS` | Wallet's default Bech32 address from `pcli --home "$wallet" view address 0` |
+| `SPORE_LAB_START` | Earliest required height (1 on a fresh lab). At most 1,024 blocks and 4 MiB of structured history per call |
+| `SPORE_PENUMBRA_LAB` | Sender only. Absolute lab directory containing pcli and Alice's wallet |
+| `SPORE_TEST_RECIPIENT` | Sender only. Exact allowed destination from Bob's wallet |
+
+Create independent kits with `spore init -chain penumbra`. Exchange pins and single-use bundles out of band. Use the regular authenticated web command with `-e2-chain penumbra -test-wallet "$adapter" -store iroh://` and the absolute path of the executable adapter. Add `-allow-browser-spend` only on Alice's side. For CLI use `-chain penumbra -test-wallet "$adapter"` and disable automatic acknowledgements. Exchange the [Iroh provider ticket](../iroh-carrier/README.md) privately. Use separate stores and indices. The provider must be reachable over UDP.
+
+**One attempt per lab.** The adapter creates `spore-post.attempt` before asking pcli to spend 1 lab penumbra plus fees. It checks the configured chain through both services and matches Alice's wallet to the view address. It obtains the receipt from structured outgoing history. After any timeout inspect the wallet before considering another trial. Do not delete the guard to trigger a retry.
+
+Incoming records must contain opaque spends and exactly one visible output addressed to the configured wallet. The adapter allows one additional opaque output, which could be change or another recipient. It cannot prove exclusive memo visibility. Use a single recipient. Spore validates the pointer and contact pin independently. The Go adapter accepts `memo_text` on inbound notes and sends the encrypted-memo pointer through the request's `comment` field.

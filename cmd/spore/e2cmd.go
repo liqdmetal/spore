@@ -199,7 +199,7 @@ func e2Carrier(fs *flag.FlagSet) (ratchetwire.ChainCarrier, error) {
 		return ratchetwire.ChainCarrier{}, errors.New("-zano-config requires -chain zano")
 	}
 	switch name := strings.ToLower(value("chain")); name {
-	case "namada", "zano":
+	case "namada", "zano", "penumbra":
 		if value("auto-ack") == "true" || value("allow-unpinned-e2") == "true" {
 			return ratchetwire.ChainCarrier{}, errors.New("test wallets require pinned receive and no automatic replies")
 		}
@@ -421,9 +421,9 @@ func trimTrailingNewline(b []byte) []byte {
 
 func e2Common(fs *flag.FlagSet) {
 	fs.String("config", "", "config file path (default ~/.spore/config.json or $SPORE_CONFIG)")
-	fs.String("chain", "dero", "pointer carrier: dero|evm|solana|nostr|bitcoin|cosmos|ton|tron|lora|zec|namada|zano (xmr unsupported)")
+	fs.String("chain", "dero", "pointer carrier: dero|evm|solana|nostr|bitcoin|cosmos|ton|tron|lora|zec|namada|zano|penumbra (xmr unsupported)")
 	fs.String("zano-config", "", "absolute path to native Zano testnet wallet JSON config")
-	fs.String("test-wallet", "", "absolute path to trusted local Namada lab or Zano testnet wallet adapter")
+	fs.String("test-wallet", "", "absolute path to trusted local Namada/Penumbra lab or Zano testnet wallet adapter")
 	fs.Bool("zec-unverified", false, "enable experimental testnet Zallet carrier (each post sends 1 zatoshi plus fees)")
 	fs.String("zec-account", "", "Zallet account UUID for shielded history")
 	fs.String("ringsize", "16", "DERO Spore ring size: 8 or 16 (default 16; DERO only)")
@@ -1023,7 +1023,7 @@ func msgRecvE2(args []string) {
 	// from the same flag surface every E2 command builds its carrier from.
 	c, cerr := e2Carrier(fs)
 	check(cerr)
-	ing.shielded = c.Chain.Name() == "zec" || c.Chain.Name() == "namada" || c.Chain.Name() == "zano"
+	ing.shielded = c.Chain.Name() == "zec" || c.Chain.Name() == "namada" || c.Chain.Name() == "zano" || c.Chain.Name() == "penumbra"
 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()

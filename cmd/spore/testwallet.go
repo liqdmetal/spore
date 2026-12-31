@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/liqdmetal/spore/internal/chain"
+	"github.com/liqdmetal/spore/internal/penumbra"
 	"github.com/liqdmetal/spore/internal/ratchetwire"
 	"github.com/liqdmetal/spore/internal/zano"
 )
@@ -35,6 +36,7 @@ type walletNote struct {
 	ID     string `json:"txid"`
 	Height uint64 `json:"height"`
 	Memo   []byte `json:"shielded_memo"`
+	Text   string `json:"memo_text,omitempty"`
 }
 type walletReply struct {
 	Network string          `json:"network"`
@@ -46,8 +48,8 @@ type walletReply struct {
 }
 
 func newTestWallet(network, path string) (*testWallet, error) {
-	if (network != "namada" && network != "zano") || !filepath.IsAbs(path) {
-		return nil, errors.New("choose namada or zano and an absolute -test-wallet path")
+	if (network != "namada" && network != "zano" && network != "penumbra") || !filepath.IsAbs(path) {
+		return nil, errors.New("choose namada, penumbra or zano and an absolute -test-wallet path")
 	}
 	info, err := os.Stat(path)
 	if err != nil || !info.Mode().IsRegular() {
@@ -120,7 +122,12 @@ func (w *testWallet) PostPayload(ctx context.Context, to string, p chain.Payload
 	}
 	q := walletRequest{Action: "post", To: to}
 	var err error
-	if w.network == "namada" {
+	if w.network == "penumbra" {
+		if len(to) != 143 || !strings.HasPrefix(to, "penumbra1") {
+			return zero, errors.New("standard Penumbra lab address required")
+		}
+		q.Comment, err = penumbra.EncodeMemo(p)
+	} else if w.network == "namada" {
 		if !strings.HasPrefix(to, "znam1") {
 			return zero, errors.New("shielded payment address required")
 		}
@@ -160,7 +167,14 @@ func (w *testWallet) ListIncoming(ctx context.Context, min uint64) ([]chain.Inco
 	var rows []chain.Incoming
 	seen := map[string]bool{}
 	for _, note := range r.Notes {
-		p, ok := ratchetwire.DecodeNoteMemo(note.Memo)
+		var p chain.Payload
+		var ok bool
+		if w.network == "penumbra" {
+			decoded, err := penumbra.DecodeMemo(note.Text)
+			p, ok = decoded, err == nil && len(note.Memo) == 0
+		} else {
+			p, ok = ratchetwire.DecodeNoteMemo(note.Memo)
+		}
 		if !ok || !validWalletID(note.ID) || note.Height == 0 || note.Height < min || seen[string(p)] {
 			continue
 		}

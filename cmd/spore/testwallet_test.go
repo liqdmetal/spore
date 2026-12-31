@@ -18,7 +18,7 @@ func TestLabWalletRoutes(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("shell wallet fixture")
 	}
-	for _, name := range []string{"zano", "namada"} {
+	for _, name := range []string{"zano", "namada", "penumbra"} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
 			path := filepath.Join(dir, "wallet")
@@ -66,6 +66,9 @@ func TestLabWalletRoutes(t *testing.T) {
 				}
 				raw := p.MarshalBinary()
 				to := "Zx" + strings.Repeat("a", 95)
+				if name == "penumbra" {
+					to = "penumbra1" + strings.Repeat("a", 134)
+				}
 				if name == "namada" {
 					to = "znam1" + strings.Repeat("a", 75)
 				}
@@ -91,6 +94,11 @@ func TestLabWalletRoutes(t *testing.T) {
 					copy(padded, memo)
 					note := walletNote{ID: id, Height: 8, Memo: padded}
 					r.Notes = []walletNote{note, note}
+				} else if name == "penumbra" {
+					if req.Comment == "" || len(req.Memo) > 0 {
+						t.Fatal("missing text memo")
+					}
+					r.Notes = []walletNote{{ID: id, Height: 8, Text: req.Comment}, {ID: id, Height: 8, Text: req.Comment + "="}}
 				} else {
 					comment, _ := zano.EncodeComment(raw)
 					if req.Comment != comment || len(req.Memo) > 0 {

@@ -26,7 +26,7 @@ func TestBrowserTestWalletPeerDelivery(t *testing.T) {
 		t.Skip("shell wallet fixture")
 	}
 	bin := buildSporeBinary(t)
-	for _, name := range []string{"namada", "zano"} {
+	for _, name := range []string{"namada", "zano", "penumbra"} {
 		t.Run(name, func(t *testing.T) {
 			check := func(err error) {
 				t.Helper()
@@ -56,6 +56,9 @@ func TestBrowserTestWalletPeerDelivery(t *testing.T) {
 				return dir, maildb.Contact{Nickname: nick, Address: addr, Pinned: card.Pin, Bundle: &batch.Bundles[0]}
 			}
 			to := "Zx" + strings.Repeat("a", 95)
+			if name == "penumbra" {
+				to = "penumbra1" + strings.Repeat("a", 134)
+			}
 			if name == "namada" {
 				to = "znam1" + strings.Repeat("a", 75)
 			}
@@ -102,6 +105,8 @@ func TestBrowserTestWalletPeerDelivery(t *testing.T) {
 				memo := make([]byte, 512)
 				copy(memo, req.Memo)
 				reply.Notes = []walletNote{{ID: id, Height: 7, Memo: memo}}
+			} else if name == "penumbra" {
+				reply.Notes = []walletNote{{ID: id, Height: 7, Text: req.Comment}}
 			} else {
 				reply.History = json.RawMessage(`{"transfers":[{"tx_hash":"` + id + `","height":7,"comment":"` + req.Comment + `","subtransfers_by_pid":[{"subtransfers":[{"is_income":true,"amount":1}]}]}]}`)
 			}
