@@ -47,7 +47,8 @@ export function linkifyMsg(m) {
 
 function incomingKey(m) {
   const txid = String(m?.txid || "");
-  return txid ? "tx:" + txid : "t:" + String(m?.text || "");
+  const slot = m.base_slot ? ":" + m.base_slot.sequence : "";
+  return txid ? "tx:" + txid + slot : "t:" + String(m?.text || "");
 }
 
 /** Append entries, newest last, capped at `cap` (oldest dropped). */
@@ -62,6 +63,7 @@ export function appendHistory(history, entries, { cap = HISTORY_CAP } = {}) {
       peer: String(e.peer || ""),
       text: e.text,
       txid: String(e.txid || ""),
+      ...(e.base_slot && { base_slot: e.base_slot }),
       via: e.via === "evm" ? "evm" : "",
       session: String(e.session || ""),
       card: e.card && e.card.kind ? e.card : null,
@@ -86,6 +88,7 @@ export function mergeIncoming(history, incoming, { now = Date.now(), cap = HISTO
   for (const m of Array.isArray(incoming) ? incoming : []) {
     const entry = linkifyMsg(m);
     if (!entry) continue;
+    if (m.base_slot) entry.base_slot = m.base_slot;
     const key = incomingKey(entry);
     if (seen.has(key)) continue;
     seen.add(key);
@@ -95,6 +98,7 @@ export function mergeIncoming(history, incoming, { now = Date.now(), cap = HISTO
       peer: "",
       text: entry.text,
       txid: entry.txid,
+      ...(entry.base_slot && { base_slot: entry.base_slot, via: "evm" }),
       session: "",
       card: entry.card,
       ts: now,

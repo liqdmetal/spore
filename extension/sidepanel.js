@@ -2,6 +2,7 @@
 // there is exactly one consumer of /e2/recv (the daemon advances its cursor).
 
 import { describeStatus, startCommand } from "./lib/spore-api.js";
+import { slotKey } from "./lib/base-burn.js";
 import {
   contactNick,
   fmtTime,
@@ -14,6 +15,7 @@ const $ = (id) => document.getElementById(id);
 
 /** @type {Array<object>} */
 let history = [];
+const burns = new Map();
 /** @type {Array<{addr: string, nick: string}>} */
 let contacts = [];
 let sending = false;
@@ -199,6 +201,28 @@ function renderMessage(m) {
     tx.textContent = (m.via === "evm" ? "evm tx " : "tx ") + shortAddr(m.txid);
     tx.title = m.txid;
     wrap.appendChild(tx);
+  }
+  const key = slotKey(m);
+  if (key) {
+    const state = burns.get(key);
+    const label = document.createElement("div");
+    label.className = "tx burn-status";
+    label.textContent = state?.status || "Base slot " + m.base_slot.sequence;
+    if (state?.txid) {
+      const receipt = document.createElement("a");
+      receipt.href = "https://basescan.org/tx/" + state.txid;
+      receipt.target = "_blank";
+      receipt.rel = "noreferrer";
+      receipt.textContent = " · " + shortAddr(state.txid);
+      label.appendChild(receipt);
+    }
+    wrap.appendChild(label);
+    if (!state?.verified && state?.status !== "Slot empty") {
+      const action = document.createElement("button");
+      action.textContent = state?.locked ? "Check burn" : "Burn slot · Base gas";
+      action.onclick = () => chrome.runtime.sendMessage({ type: "spore:burn", id: m.id });
+      wrap.appendChild(action);
+    }
   }
   return wrap;
 }
@@ -420,6 +444,12 @@ function bind() {
 
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== "local") return;
+  for (const [key, change] of Object.entries(changes)) {
+    if (key.startsWith("baseBurn:")) {
+      burns.set(key, change.newValue);
+      renderThread();
+    }
+  }
   if (changes.history) {
     history = Array.isArray(changes.history.newValue) ? changes.history.newValue : [];
     renderThread();
@@ -443,6 +473,9 @@ chrome.runtime.onMessage.addListener((msg) => {
 async function init() {
   const s = await chrome.storage.local.get({ history: [], contacts: [], unread: 0 });
   history = Array.isArray(s.history) ? s.history : [];
+  for (const [key, value] of Object.entries(await chrome.storage.local.get(history.map(slotKey).filter(Boolean)))) {
+    burns.set(key, value);
+  }
   contacts = sanitizeContacts(s.contacts);
   $("cmdStart").textContent = startCommand();
   renderThread();

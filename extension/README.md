@@ -6,8 +6,23 @@ messaging. The extension is a UI: every message goes to the user's own local
 the ratchet state, the identity kit and the DERO wallet RPC connection. **The
 extension never holds a spore key or a wallet key.**
 
-> Status: v0.4.0, single-reviewer and unaudited — see
+> Status: v0.5.0, single-reviewer and unaudited — see
 > [docs/SECURITY_STATUS.md](../docs/SECURITY_STATUS.md).
+
+## Base inbox burns
+
+Use a matching build of `spore web` from this revision. The v0.19.0 binary
+doesn't supply slot metadata. Reload the unpacked extension, open the daemon
+tab, and connect the recipient wallet on Base mainnet in Options.
+
+Choose **Burn slot · Base gas** on a received message, or enable **Request
+Base burns automatically** for new messages saved while the panel is open.
+Review each wallet prompt. Each call sends zero ETH and costs gas. After a
+timeout use **Check burn** to recheck without sending again.
+
+**Burn verified** means the wallet RPC returned a successful matching burn
+transaction and the slot read back empty. Transaction history, encrypted
+copies and the local inbox remain. Clearing local history is separate.
 
 ## What it does
 
@@ -187,14 +202,13 @@ when present because branded Chrome 137+ ignores `--load-extension`; set
   `-e2-chain evm` reports `chain: "dero"`. With `-e2-chain evm` it reports
   `chain: "evm"`, answers `/e2/send` with an unsigned `deliver()` tx and reads
   Inbox logs in `/e2/recv`.
-- **EVM chain is mock-/stub-tested, not Base-live.** The daemon EVM mode is
-  verified against a stub JSON-RPC node and the panel flow against a mock
-  EIP-6963 provider. No `MyceliumMailbox` is deployed on Base mainnet yet, so
-  a real wallet has not signed a real message transaction.
+- **Base mainnet** has a deployed mailbox. The automated panel tests use
+  a simulated wallet. A live Phantom delivery and separate manual burn
+  do not establish live approval of an extension-initiated burn.
 - **No self-contained wallet mode yet.** A future self-contained mode would
   compile the pure-Go crypto core to WASM in an offscreen document with keys
   encrypted at rest in IndexedDB.
 - **Wallet strip is DERO-only and daemon-custodied today.** It reads the
-  daemon's `-wallet-rpc`. EVM signing is only the message `deliver()` tx — not
+  daemon's `-wallet-rpc`. EVM signing covers `deliver()` and Base `burn()`, not
   a balance/send strip (that contract is a mailbox, not a token). No Solana
   wallet signing exists yet. See `docs/NETWORK_EXPANSION.md`.

@@ -28,7 +28,7 @@
       if (!p) return;
       pending.delete(d.id);
       if (d.ok) p.resolve(d.result);
-      else p.reject(new Error(d.error || "wallet error"));
+      else p.reject(Object.assign(new Error(d.error || "wallet error"), { code: d.code }));
     }
   });
 
@@ -51,7 +51,7 @@
       },
       reject: (e) => {
         clearTimeout(timer);
-        sendResponse({ ok: false, error: e.message || String(e), kind: "wallet" });
+        sendResponse({ ok: false, error: e.message || String(e), kind: "wallet", code: e.code });
       },
     });
     window.postMessage({ source: CMD, id, method: msg.method, params: msg.params, rdns: msg.rdns }, "*");

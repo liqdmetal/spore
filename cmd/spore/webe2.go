@@ -251,9 +251,10 @@ func classifyWebPlain(plain []byte) webCard {
 
 // webMsg is one delivered message returned to the browser inbox.
 type webMsg struct {
-	Txid string   `json:"txid"`
-	Text string   `json:"text"`
-	Card *webCard `json:"card,omitempty"` // set when the plaintext is a typed envelope
+	BaseSlot *baseSlot `json:"base_slot,omitempty"`
+	Txid     string    `json:"txid"`
+	Text     string    `json:"text"`
+	Card     *webCard  `json:"card,omitempty"` // set when the plaintext is a typed envelope
 }
 
 // recvOnce performs one inbox scan: fetch incoming entries at/after the cursor,

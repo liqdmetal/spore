@@ -26,15 +26,35 @@ const BRIDGE_HTML = `<!doctype html>
   const CHAIN = qs.get("chain") || "0x2105";
   const REJECT = qs.get("reject") === "1";
   const calls = [];
+  const mailbox = "0x02df32b811760f84f7d85acd359bb2eb0a570fd7";
+  const word = s => s.padStart(64, "0");
+  const addr = word(ADDR.slice(2));
+  let burned = false;
   const provider = {
     request(args) {
       calls.push(args);
       const m = args && args.method;
       if (m === "eth_requestAccounts" || m === "eth_accounts") return Promise.resolve([ADDR]);
       if (m === "eth_chainId") return Promise.resolve(CHAIN);
+      if (m === "eth_getTransactionByHash") return Promise.resolve({
+        hash: args.params[0], input: "0x9dc29fac" + addr + word("0"), value: "0x0",
+      });
+      if (m === "eth_getTransactionReceipt") return Promise.resolve({
+        status: "0x1", blockNumber: "0x10", transactionHash: args.params[0], from: ADDR, to: mailbox,
+        logs: [{ address: mailbox, topics: [
+          "0x51a7f6a82d8059682354c3625e8a1c02beff14587acfc4a9ed4538d0d687d22e",
+          "0x" + addr, "0x" + word("2"), "0x" + word("0"),
+        ] }],
+      });
+      if (m === "eth_call") return Promise.resolve("0x" + word("2") + word("10") + word("60") +
+        (burned ? word("0") : word("1") + "ab".padEnd(64,"0")));
       if (m === "eth_sendTransaction") {
         if (REJECT) return Promise.reject(new Error("User rejected the request."));
         const data = ((args.params && args.params[0] && args.params[0].data) || "0x").replace(/^0x/, "");
+        if (data === "9dc29fac" + addr + word("0")) {
+          burned = true;
+          return Promise.resolve("0x" + "b".repeat(64));
+        }
         return Promise.resolve("0x" + data.padEnd(64, "0"));
       }
       if (m === "__calls") return Promise.resolve(calls);

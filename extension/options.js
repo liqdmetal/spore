@@ -25,9 +25,12 @@ async function load() {
     baseUrl: DEFAULT_BASE_URL,
     token: "",
     contacts: [],
+    autoBurn: false,
   });
   $("baseUrl").value = s.baseUrl || DEFAULT_BASE_URL;
   $("token").value = s.token || "";
+  $("autoBurn").checked = s.autoBurn === true;
+  $("autoBurn").onchange = () => chrome.storage.local.set({ autoBurn: $("autoBurn").checked });
   $("cmdPreview").textContent = startCommand({
     listen: new URL(normalizeBaseUrl(s.baseUrl || DEFAULT_BASE_URL)).host,
   });

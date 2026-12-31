@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Spore Messaging",
   "short_name": "Spore",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Side panel for forward-private Spore messaging through your own local `spore web` daemon.",
   "minimum_chrome_version": "116",
   "icons": {

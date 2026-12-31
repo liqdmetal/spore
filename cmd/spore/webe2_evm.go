@@ -119,6 +119,12 @@ func (e *webE2) sendEVM(ctx context.Context, to, msg string) (*webEVMUnsigned, s
 	}, session, nil
 }
 
+// Sequence numbers stay decimal strings across the JavaScript boundary.
+type baseSlot struct {
+	Recipient string `json:"recipient"`
+	Sequence  string `json:"sequence"`
+}
+
 // recvOnceEVM performs one EVM inbox scan: read Inbox logs addressed to
 // e.evmAddress at/after the block cursor, fetch bodies, decrypt, and advance
 // the persisted cursor to one past the highest block seen.
@@ -130,6 +136,16 @@ func (e *webE2) recvOnceEVM(ctx context.Context) ([]webMsg, error) {
 	}
 	eb := evm.NewBackend(e.evmRPC, "evm", e.evmAddress)
 	eb.SetMailbox(e.evmMailbox)
+	base := strings.EqualFold(e.evmMailbox, evm.DefaultMailboxContract(8453)) && e.evmMailbox != ""
+	if base {
+		id, err := eb.ChainID(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if !id.IsUint64() || id.Uint64() != 8453 {
+			return nil, fmt.Errorf("Base inbox requires chain 8453, RPC reports %s", id)
+		}
+	}
 	entries, err := eb.ListIncoming(ctx, e.cursor)
 	if err != nil {
 		return nil, err
@@ -171,6 +187,9 @@ func (e *webE2) recvOnceEVM(ctx context.Context) ([]webMsg, error) {
 			continue
 		}
 		m.Txid = in.TxID
+		if base && in.BurnKey != "" {
+			m.BaseSlot = &baseSlot{Recipient: e.evmAddress, Sequence: in.BurnKey}
+		}
 		out = append(out, m)
 	}
 	e.cursor = maxHeight

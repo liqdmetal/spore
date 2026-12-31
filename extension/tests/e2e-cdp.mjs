@@ -571,6 +571,28 @@ async function main() {
     );
     check("EVM outgoing bubble is labelled evm tx", /^evm tx 0xdeadbe/.test(evmTxLabel), evmTxLabel);
 
+    const delivery = { txid: "0x" + "a".repeat(64), text: "Base inbox proof",
+      base_slot: { recipient: "0x" + "1".repeat(40), sequence: "0" } };
+    check("automatic burn defaults off", await evalIn(cdp, optAttach.sessionId,
+      '!document.getElementById("autoBurn").checked'));
+    await evalIn(cdp, optAttach.sessionId, 'document.getElementById("autoBurn").click();true');
+    await waitFor(() => evalIn(cdp, sessionId, 'chrome.storage.local.get("autoBurn").then(v=>v.autoBurn)'),
+      { timeout: 3000, label: "auto burn preference saved" });
+    mock.enqueue(delivery, delivery);
+    await evalIn(cdp, sessionId, 'chrome.runtime.sendMessage({type:"spore:recv"})');
+    const status = await waitFor(() => evalIn(cdp, sessionId,
+      'document.querySelector(".msg.in .burn-status")?.textContent || ""').then(s => s.includes("Burn verified") && s),
+      { timeout: 12000, label: "Base slot verified empty after wallet confirmation" });
+    check("Base inbox records verified burn receipt", status.includes("0xbbbbbb"));
+    const inboxCount = await evalIn(cdp, sessionId,
+      '[...document.querySelectorAll(".msg.in .bubble")].filter(el=>el.textContent==="Base inbox proof").length');
+    check("Base inbox displays duplicate delivery once", inboxCount === 1);
+    const burns = await evalIn(cdp, bridgeSession,
+      'window.__mockWalletCalls.filter(c=>c.method==="eth_sendTransaction" && c.params[0].data.startsWith("0x9dc29fac"))');
+    check("one zero-value burn targets recipient slot zero", burns.length === 1 &&
+      burns[0].params[0].value === "0x0" && burns[0].params[0].to === "0x02df32b811760f84f7d85acd359bb2eb0a570fd7" &&
+      burns[0].params[0].data === "0x9dc29fac" + "0".repeat(24) + "1".repeat(40) + "0".repeat(64));
+
     // Wrong chain: the wallet reports Ethereum (0x1) while the daemon expects
     // chain 8453. The panel must refuse before asking the wallet to sign.
     await cdp.send("Page.enable", {}, bridgeSession);

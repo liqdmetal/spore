@@ -9,6 +9,7 @@
 // The worker never holds spore keys. It forwards to the user's own daemon.
 
 import { DEFAULT_BASE_URL, SporeClient } from "./lib/spore-api.js";
+import { burnSlot, slotKey } from "./lib/base-burn.js";
 import { appendHistory, mergeIncoming, newId, sanitizeContacts } from "./lib/state.js";
 
 const POLL_ALARM = "spore-poll";
@@ -197,6 +198,60 @@ async function probe() {
   }
 }
 
+// Keep burns separate from polling: a wallet prompt must never stall the inbox.
+const burning = new Set();
+let burnQueue = Promise.resolve();
+let historyGeneration = 0;
+function requestBurn(m, automatic) {
+  const key = slotKey(m);
+  const generation = historyGeneration;
+  if (!key || burning.has(key)) return;
+  burning.add(key);
+  burnQueue = burnQueue.then(async () => {
+    const cur = await chrome.storage.local.get([key, "evmWallet", "autoBurn", "baseUrl"]);
+    let state = cur[key];
+    if (generation !== historyGeneration || state?.verified ||
+        (automatic && (!panelOpen() || cur.autoBurn !== true || state))) return;
+    const save = async next => {
+      if (generation !== historyGeneration) return;
+      state = next;
+      await chrome.storage.local.set({ [key]: next });
+    };
+    try {
+      const wallet = cur.evmWallet;
+      if (!wallet?.address) throw Error("Connect the recipient wallet");
+      const origin = new URL(cur.baseUrl || DEFAULT_BASE_URL).origin;
+      const tabs = await Promise.all([...bridgeTabs].map(id => chrome.tabs.get(id).catch(() => null)));
+      const tab = tabs.find(t => t?.url && new URL(t.url).origin === origin);
+      if (!tab) throw Error("Open the daemon tab");
+      const rpc = async (method, params) => {
+        if (generation !== historyGeneration) throw Error("History cleared");
+        const currentTab = await chrome.tabs.get(tab.id);
+        if (!currentTab.url || new URL(currentTab.url).origin !== origin) throw Error("Open the daemon tab");
+        if (method === "eth_sendTransaction" && automatic &&
+            (!panelOpen() || !(await chrome.storage.local.get("autoBurn")).autoBurn)) {
+          throw Object.assign(Error("Auto-burn paused"), { code: 4001 });
+        }
+        if (generation !== historyGeneration) throw Error("History cleared");
+        const r = await chrome.tabs.sendMessage(tab.id, {
+          type: "spore:wallet-bridge-call", method, params, rdns: wallet.rdns,
+        });
+        if (!r?.ok) throw Object.assign(Error(r?.error || "Wallet unavailable"), { code: r?.code });
+        return r.result;
+      };
+      await burnSlot(m, wallet, rpc, save, state, true);
+      for (let i = 0; state?.status === "Burn submitted" && i < 12; i++) {
+        await new Promise(resolve => setTimeout(resolve, 2000));
+        await burnSlot(m, wallet, rpc, save, state, false);
+      }
+    } catch (err) {
+      const rejected = err.code === 4001 && !state?.txid;
+      await save({ ...state, locked: !rejected && !!state?.locked,
+        status: rejected ? "Burn declined" : String(err.message).slice(0, 110) });
+    }
+  }).catch(console.error).finally(() => burning.delete(key));
+}
+
 async function pollOnce() {
   if (inFlightPoll) return inFlightPoll;
   inFlightPoll = (async () => {
@@ -213,6 +268,10 @@ async function pollOnce() {
           unread += added.length;
         }
         await chrome.storage.local.set({ history, unread });
+        if (panelOpen()) {
+          const saved = new Set(history.map(m => m.id));
+          for (const m of added) if (saved.has(m.id)) requestBurn(m, true);
+        }
         await setBadge(unread);
         await broadcast({ type: "spore:update", reason: "incoming", count: added.length });
       } else if (panelOpen() && unread !== 0) {
@@ -282,6 +341,17 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (!msg || msg.__sw) return; // ignore our own broadcasts
   (async () => {
     switch (msg.type) {
+      case "spore:burn": {
+        if (_sender.url?.split(/[?#]/)[0] !== chrome.runtime.getURL("sidepanel.html")) {
+          sendResponse({ ok: false });
+          break;
+        }
+        const { history } = await chrome.storage.local.get({ history: [] });
+        const entry = history.find(m => m.id === msg.id);
+        requestBurn(entry, false);
+        sendResponse({ ok: !!entry });
+        break;
+      }
       case "spore:status":
         sendResponse(await probe());
         break;
@@ -353,12 +423,16 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         await setBadge(0);
         sendResponse({ ok: true });
         break;
-      case "spore:clear-history":
+      case "spore:clear-history": {
+        historyGeneration++;
         await chrome.storage.local.set({ history: [], unread: 0 });
+        const keys = Object.keys(await chrome.storage.local.get(null));
+        await chrome.storage.local.remove(keys.filter(key => key.startsWith("baseBurn:")));
         await setBadge(0);
         await broadcast({ type: "spore:update", reason: "cleared" });
         sendResponse({ ok: true });
         break;
+      }
       case "spore:save-contact": {
         const cur = await chrome.storage.local.get({ contacts: [] });
         const contacts = sanitizeContacts(cur.contacts);
