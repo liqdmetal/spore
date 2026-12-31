@@ -157,6 +157,11 @@ func (e *webE2) prepareSend(ctx context.Context, to, msg string) (addr string, r
 		if err != nil {
 			return "", nil, "", err
 		}
+	} else if e.testWallet == nil {
+		addr, err = e.deroDestination(addr)
+		if err != nil {
+			return "", nil, "", err
+		}
 	}
 	sig, err := hex.DecodeString(pinned)
 	if err != nil || len(sig) != 32 {

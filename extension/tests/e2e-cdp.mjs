@@ -588,7 +588,12 @@ async function main() {
       { label: "manual burn diagnostic" });
     check("saved recipient is distinct from daemon connection", await evalIn(cdp, sessionId,
       'document.querySelector(".burn-detail").textContent.includes("Saved wallet")'));
-    await evalIn(cdp, optAttach.sessionId, 'document.getElementById("autoBurn").click();true');
+    check("Base wallet controls are visible in the inbox", await evalIn(cdp, sessionId,
+      'document.getElementById("connectPhantom").offsetWidth > 0 && !document.getElementById("panelAutoBurn").checked'));
+    await evalIn(cdp, sessionId, 'document.getElementById("connectPhantom").click();true');
+    await waitFor(() => evalIn(cdp, sessionId, 'document.getElementById("baseState").textContent.includes("Saved")'),
+      { timeout: 5000, label: "connect Phantom from inbox" });
+    await evalIn(cdp, sessionId, 'document.getElementById("panelAutoBurn").click();true');
     await waitFor(() => evalIn(cdp, sessionId, 'chrome.storage.local.get("autoBurn").then(v=>v.autoBurn)'),
       { timeout: 3000, label: "auto burn preference saved" });
     mock.enqueue(delivery, delivery);
@@ -664,6 +669,19 @@ async function main() {
     );
     check("refused EVM send adds no outgoing message", outAfter === outBefore + 1, `out=${outAfter} before=${outBefore}`);
 
+    await cdp.send("Target.closeTarget", { targetId: bridgeTarget });
+    mock.enqueue({ ...delivery, text: "Closed bridge", txid: "0x" + "d".repeat(64),
+      base_slot: { ...delivery.base_slot, sequence: "9" } });
+    await evalIn(cdp, sessionId, 'chrome.runtime.sendMessage({type:"spore:recv"})');
+    await waitFor(() => evalIn(cdp, sessionId, 'document.body.innerText.includes("Wallet bridge closed")'),
+      { label: "closed bridge recovery hint" });
+    await evalIn(cdp, sessionId, 'document.getElementById("connectPhantom").click();true');
+    await waitFor(() => evalIn(cdp, sessionId,
+      'chrome.runtime.sendMessage({type:"spore:evm-wallet-state"}).then(r=>r.bridgeTabs && !document.getElementById("connectPhantom").disabled && document.getElementById("baseState").textContent.includes("Saved"))'),
+      { label: "reopened bridge" });
+    const calls = await evalIn(cdp, sessionId, 'chrome.runtime.sendMessage({type:"spore:evm-wallet-call",method:"__calls"})');
+    check("reconnecting after missed delivery does not sign old burns", calls.result.some(c => c.method === "eth_requestAccounts") &&
+      !calls.result.some(c => c.method === "eth_sendTransaction"));
     const failed = checks.filter((c) => !c.ok);
     console.log(`\n${checks.length - failed.length}/${checks.length} checks passed`);
     if (failed.length) throw new Error("E2E checks failed: " + failed.map((f) => f.name).join("; "));

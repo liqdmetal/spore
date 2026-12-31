@@ -53,7 +53,25 @@ function hideBanner() {
   $("banner").hidden = true;
 }
 
+async function renderBase() {
+  $("baseTools").hidden = lastStatus?.chain !== "evm";
+  $("panelAutoBurn").checked = autoBurn;
+  if ($("baseTools").hidden || $("connectPhantom").disabled) return;
+  const state = $("baseState");
+  if (!evmWallet?.address) {
+    state.textContent = "Wallet disconnected";
+    return;
+  }
+  const r = await chrome.runtime.sendMessage({type: "spore:evm-wallet-state"}).catch(() => null);
+  if (!$("connectPhantom").disabled && evmWallet?.address) {
+    state.textContent = !r?.bridgeTabs ? "Bridge closed" :
+      evmWallet.chainId !== 8453 ? "Switch to Base and reconnect" :
+      "Saved " + shortAddr(evmWallet.address);
+  }
+}
+
 function applyConn() {
+  renderBase();
   renderWallet();
   if (lastError) {
     setChip("off", "offline", lastError);
@@ -381,6 +399,23 @@ function connectPort() {
 }
 
 function bind() {
+  $("panelAutoBurn").onchange = e => chrome.storage.local.set({ autoBurn: e.target.checked });
+  $("connectPhantom").onclick = async () => {
+    const button = $("connectPhantom");
+    button.disabled = true;
+    $("baseState").textContent = "Connecting…";
+    try {
+      const r = await chrome.runtime.sendMessage({type: "spore:evm-wallet-connect", open: true, rdns: "app.phantom"});
+      if (!r?.ok) throw Error(r?.error || "Check Phantom and retry");
+      evmWallet = r.wallet;
+      button.disabled = false;
+      await renderBase();
+    } catch (err) {
+      $("baseState").textContent = err.message;
+    } finally {
+      button.disabled = false;
+    }
+  };
   $("composer").addEventListener("submit", (ev) => {
     ev.preventDefault();
     doSend();
@@ -462,7 +497,10 @@ chrome.storage.onChanged.addListener((changes, area) => {
   }
   if (changes.autoBurn) autoBurn = changes.autoBurn.newValue === true;
   if (changes.evmWallet) evmWallet = changes.evmWallet.newValue;
-  if (changes.autoBurn || changes.evmWallet) renderThread();
+  if (changes.autoBurn || changes.evmWallet) {
+    renderBase();
+    renderThread();
+  }
   if (changes.history) {
     history = Array.isArray(changes.history.newValue) ? changes.history.newValue : [];
     renderThread();

@@ -36,6 +36,9 @@ body{
 .icon-btn:hover{color:var(--accent);border-color:var(--line);background:var(--panel2)}
 
 /* wallet strip */
+.wallet[hidden]{display:none}
+#baseTools small{color:var(--muted)}
+#connectPhantom{flex:none}
 .wallet{padding:6px 10px 8px;background:var(--panel);border-bottom:1px solid var(--line);display:flex;flex-direction:column;gap:6px}
 .wallet-row{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .wallet-main{display:inline-flex;align-items:baseline;gap:6px;background:none;border:none;color:var(--fg);cursor:pointer;padding:0}

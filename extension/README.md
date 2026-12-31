@@ -12,14 +12,18 @@ extension never holds a spore key or a wallet key.**
 ## Base inbox burns
 
 Use a matching build of `spore web` from this revision. The v0.19.0 binary
-doesn't supply slot metadata. Reload the unpacked extension, choose **Open
-wallet bridge** in Options, and connect the recipient wallet on Base mainnet.
+doesn't supply slot metadata. Reload the unpacked extension. With the daemon in
+EVM mode, choose **Connect Phantom** at the top of the side panel. This opens
+the configured daemon's `/bridge` tab if needed. Select the recipient account
+on Base. For other providers use **Open wallet bridge** in Options.
 Keep the bridge open and close the daemon's chat page, which can consume
 incoming messages before the extension. The panel's connection indicator
 reports daemon connectivity only.
 
-Choose **Burn slot · Base gas** on a received message, or enable **Request
-Base burns automatically** for new messages saved while the panel is open.
+Choose **Burn slot · Base gas** on a received message, or enable **Auto-burn
+new Base messages** for new messages saved while the panel is open.
+If the bridge closed, reconnect and use the message's manual button.
+Reconnecting does not trigger requests for old messages.
 Review each wallet prompt. Each call sends zero ETH and costs gas. After a
 timeout use **Check burn** to recheck without sending again.
 

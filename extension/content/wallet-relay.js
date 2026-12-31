@@ -34,6 +34,10 @@
 
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (!msg || msg.type !== "spore:wallet-bridge-call") return;
+    if (location.origin !== msg.bridgeOrigin || location.pathname !== "/bridge") {
+      sendResponse({ ok: false, error: "Wallet bridge changed" });
+      return;
+    }
     if (msg.method === "__announce") {
       // Fire-and-forget: ask the page to re-announce its EIP-6963 providers.
       window.postMessage({ source: CMD, id: -1, method: "__announce", params: [] }, "*");

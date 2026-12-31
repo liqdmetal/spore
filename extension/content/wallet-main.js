@@ -42,6 +42,8 @@
       for (const a of announced.values()) {
         if (a.info?.rdns === rdns) return a.provider;
       }
+      if (rdns === "app.phantom") return window.phantom?.ethereum || null;
+      return null;
     }
     for (const a of announced.values()) return a.provider;
     // Legacy fallback: an injected provider that does not speak EIP-6963.

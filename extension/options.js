@@ -31,6 +31,9 @@ async function load() {
   $("token").value = s.token || "";
   $("autoBurn").checked = s.autoBurn === true;
   $("autoBurn").onchange = () => chrome.storage.local.set({ autoBurn: $("autoBurn").checked });
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === "local" && changes.autoBurn) $("autoBurn").checked = changes.autoBurn.newValue === true;
+  });
   $("cmdPreview").textContent = startCommand({
     listen: new URL(normalizeBaseUrl(s.baseUrl || DEFAULT_BASE_URL)).host,
   });

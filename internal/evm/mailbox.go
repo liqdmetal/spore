@@ -228,6 +228,13 @@ func mailboxListIncoming(ctx context.Context, b *Backend, minHeight uint64) ([]c
 	}
 	var logs ethLogsResult
 	if err := b.call(ctx, "eth_getLogs", []interface{}{filter}, &logs); err != nil {
+		// A successful receive advances to block+1. Some RPCs reject that
+		// range until the next block exists. Do not hide other RPC failures.
+		if minHeight > 0 && strings.Contains(strings.ToLower(err.Error()), "invalid block range") {
+			if tip, heightErr := b.Height(ctx); heightErr == nil && tip == minHeight-1 {
+				return nil, nil
+			}
+		}
 		return nil, err
 	}
 	var out []chain.Incoming

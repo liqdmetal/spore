@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -112,5 +113,100 @@ func TestRouteBrowserToDeroSim(t *testing.T) {
 	}
 	if len(read()) != 0 {
 		t.Fatal("duplicate delivery")
+	}
+
+	// Use the same contacts in reverse. Only the relay spends Base gas.
+	if _, err := receiver.deroDestination(alice.Address); err == nil {
+		t.Fatal("unmapped peer accepted")
+	}
+	check(receiver.configureDeroRoute(alice.Address + "=" + sim.Address("relay")))
+	replyID, _, err := receiver.send(ctx, "alice", "return via DERO", wallet.URL+"/w/bob/json_rpc", "")
+	check(err)
+	var requests atomic.Int32
+	signed := make(chan string, 2)
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Method string
+			Params json.RawMessage
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Error(err)
+			return
+		}
+		result := "0x2105"
+		switch req.Method {
+		case "eth_chainId":
+			if r.URL.Path == "/wrong" {
+				result = "0x1"
+			}
+		case "eth_getCode":
+			result = "0x6000"
+			if r.URL.Path == "/empty" {
+				result = "0x"
+			}
+		case "eth_sendTransaction":
+			requests.Add(1)
+			var params []struct{ From, To, Value, Data string }
+			if json.Unmarshal(req.Params, &params) != nil || len(params) != 1 {
+				t.Error("invalid send")
+				return
+			}
+			call := params[0]
+			if call.From != relay || call.To != evm.DefaultMailboxContract(8453) || call.Value != "" || !strings.HasPrefix(call.Data, "0x69783d77"+strings.Repeat("0", 24)+alice.Address[2:]) {
+				t.Error("wrong mailbox call")
+			}
+			signed <- call.Data
+			result = "0x" + strings.Repeat("a", 64)
+		default:
+			t.Error("unexpected RPC", req.Method)
+		}
+		json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": 1, "result": result})
+	}))
+	defer proxy.Close()
+	args := []string{"-dero-inbox", sim.Address("relay"), "-dero-sender", bob.Address, "-base-from", relay, "-base-to", alice.Address, "-tx", replyID, "-wallet-rpc", wallet.URL + "/w/relay/json_rpc", "-base-rpc", proxy.URL, "-journal", t.TempDir()}
+	submit := append(args, "-submit")
+	refuse := func(a []string) {
+		t.Helper()
+		if err := routeCommand(ctx, a, io.Discard); err == nil {
+			t.Fatal("unsafe route accepted")
+		}
+	}
+	refuse(submit)
+	sim.Bump(6)
+	for i, v := range map[int]string{1: bob.Address, 3: sim.Address("relay"), 7: "0x" + strings.Repeat("0", 40), 9: "missing", 13: proxy.URL + "/wrong"} {
+		bad := append([]string{}, submit...)
+		bad[i] = v
+		refuse(bad)
+	}
+	bad := append([]string{}, submit...)
+	bad[13] += "/empty"
+	refuse(bad)
+	check(routeCommand(ctx, args, io.Discard))
+	if requests.Load() != 0 {
+		t.Fatal("preview or invalid route spent gas")
+	}
+	check(routeCommand(ctx, submit, io.Discard))
+	refuse(submit)
+	if requests.Load() != 1 {
+		t.Fatal("expected one submission")
+	}
+	encoded, err := hex.DecodeString((<-signed)[10:])
+	check(err)
+	end := 96 + binary.BigEndian.Uint64(encoded[88:96])
+	reverse, ok := (ratchetwire.JSONCodec{}).DecodePointer(encoded[96:end])
+	if !ok {
+		t.Fatal("bad Base pointer")
+	}
+	ep, err := ratchetwire.NewDurableEndpoint(sender.store, sender.states, time.Now())
+	check(err)
+	frame, err := ratchetwire.FetchFrame(sender.store, reverse.Pointer(), time.Now())
+	check(err)
+	if !sender.walletAllowed(ep, frame) {
+		t.Fatal("reply did not match pinned DERO contact")
+	}
+	reply, show, err := sender.ingestFrame(ep, frame, reverse.Pointer())
+	check(err)
+	if !show || reply.Text != "return via DERO" {
+		t.Fatal("wrong return message")
 	}
 }

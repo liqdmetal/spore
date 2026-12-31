@@ -9,9 +9,9 @@ central server. No VC. No token.
 Two commands: `spore init` then `spore msg send-e2 …`. (`spore demo` runs with
 no chain and no wallet if you just want to see it work.)
 
-**Using different networks?** The [any-to-any roadmap and Base → DERO pilot](docs/NETWORK_EXPANSION.md#any-network-to-any-network)
-cover the first one-way route. It works in a local simulation with an operator
-paying DERO postage. Two-party mainnet verification and replies are pending.
+**Using different networks?** The [Base ↔ DERO pilot](docs/NETWORK_EXPANSION.md#any-network-to-any-network)
+works in both directions locally. A relay operator pays destination postage.
+Two-person mainnet verification is pending.
 
 **Install (checksum-verified `spore`; optional `spore-peer` when the selected
 release provides a matching asset):**

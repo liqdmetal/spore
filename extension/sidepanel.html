@@ -26,6 +26,14 @@
     </div>
   </header>
 
+  <section id="baseTools" class="wallet" hidden aria-label="Base wallet">
+    <div class="wallet-row">
+      <span id="baseState" role="status"></span>
+      <button id="connectPhantom" type="button" class="mini-btn">Connect Phantom</button>
+    </div>
+    <label><input id="panelAutoBurn" type="checkbox"> Auto-burn new Base messages</label>
+    <small>Keep this panel and the bridge tab open. Approve each burn in your wallet. Base gas applies.</small>
+  </section>
   <section id="walletStrip" class="wallet" hidden aria-label="DERO wallet">
     <div class="wallet-row">
       <button id="walletToggle" class="wallet-main" type="button" title="Show DERO address">
