@@ -20,7 +20,7 @@
 > | B2 | Namada shielded memo carrier | `[~]` Shielded local v1 and v2 delivery, extension UI, history sync and expiry verified. Public testnet pending. |
 > | B3 | Zano wallet comment carrier | `[x]` Testnet scope complete. Native Go v2 send and receive, extension UI, history sync, blocking, expiry and pagination verified. Mainnet disabled. |
 > | B4a | Penumbra shielded transaction memo | `[x]` Lab milestone verified. Structured pclientd history, cross-host v2 retrieval and Chromium Messenger delivery. Public network support remains open. |
-> | B4b | Aleo / Aztec | `[~]` Offline Leo record and Noir payload tests pass. Wallet delivery remains open. |
+> | B4b | Aleo / Aztec | `[~]` Testnet wallets prepared. Leo proof tests and Aztec sponsored account simulation passed. Delivery remains open. |
 > | C1 | EVM chains beyond Base (same contract, one deploy per chain id) | `[ ]` after A1 |
 > | D1 | `derohe-rs` `wasm-light-client` address/key check in the extension | `[ ]` optional |
 > | D2 | Multi-device E2 over the EVM backend | `[ ]` after A2b |
@@ -161,14 +161,16 @@ The [structured adapter](../tools/test-wallet/README.md#penumbra-messenger) reco
 
 The optional [SQLite inbox](../tools/test-wallet/README.md#penumbra-scan-recovery) checkpoints complete pages. A simulated interruption during a 1,500-block scan verified rollback, replay and wallet isolation. On the original isolated chain, Bob's first cached list requested height 100 onward and returned only the v2 receipt at 112. Fresh adapter processes then requested height 1 onward and recovered both original transaction IDs at 34 and 112. The checkpoint advanced from 126 to 129 with exactly two stored rows throughout. This read-only replay did not fetch bodies or submit another transfer. Public testnet availability remains open. Keep the lab-only chain restriction.
 
-### B4b. Aleo and Aztec offline prototypes
+### B4b. Aleo and Aztec testnet preparation
 
 Both use the [Go carrier codec](../internal/ratchetwire/private_carrier.go) and the same 106-byte input. A v1 pointer occupies the first 74 bytes with a zero tail. A v2 pointer fills the buffer. The version, reserved byte, nonzero deadline and padding are checked. Only the receiving Spore client can enforce clock expiry, contact pins and body integrity.
 
-- **Aleo.** The [Leo program](../tools/test-wallet/spore_mailbox/src/main.leo) takes private recipient and pointer inputs and returns a recipient-owned [record](https://docs.aleo.org/learn/core-concepts/public-and-private-state/index.html). Six local tests passed. Next, prove a transfer with two disposable wallets, scan and decrypt as Bob, check an unrelated wallet and inspect public transaction data.
-- **Aztec.** The [Noir library](../tools/test-wallet/aztec_wire/src/lib.nr) packs four big-endian fields of 27, 27, 27 and 25 bytes. Six tests passed, including the Go boundary vector. Packing provides no confidentiality. Next, integrate [encrypted private event delivery](https://docs.aztec.network/developers/testnet/docs/aztec-nr/framework-description/events_and_logs) in a version-matched sandbox, verify PXE discovery and check that public logs contain no pointer.
+- **Aleo.** The [Leo program](../tools/test-wallet/spore_mailbox/src/main.leo) takes private recipient and pointer inputs and returns a recipient-owned [record](https://docs.aleo.org/learn/core-concepts/public-and-private-state/index.html). All six Leo 4.5.0 tests passed with proof generation. The public testnet returned no existing program and no public credits for Alice. The full non-broadcast certificate estimate was 4.379571 credits plus 0.002874 for one execution. Allow 5 public test credits and recheck fees and name availability before deployment. Next, fund Alice on testnet, deliver once, scan and decrypt as Bob, check an unrelated wallet and inspect public transaction data.
+- **Aztec.** The [Noir library](../tools/test-wallet/aztec_wire/src/lib.nr) packs four big-endian fields of 27, 27, 27 and 25 bytes. Six tests passed, including the Go boundary vector. Packing provides no confidentiality. The [private event contract](../tools/test-wallet/aztec_mailbox/src/main.nr) uses [constrained on-chain delivery](https://docs.aztec.network/developers/testnet/docs/aztec-nr/framework-description/events_and_logs). Aztec 6.2.0 generated a verification key for the private function. The compiler also printed six Brillig constraint diagnostics in upstream Aztec library code. Keep deployment on hold until the diagnostics are resolved. Verify PXE discovery and check public logs in a sandbox before a testnet send.
 
-Neither prototype registers a wallet route. Before enabling one, verify pinned receive, unknown and blocked sender rejection, replay after restart, off-chain expiry and the metadata visible to observers. [Offline commands](../tools/test-wallet/README.md#aleo-and-aztec-offline-tests).
+**Testnet setup (2026-12-31 UTC).** Both public endpoints returned advancing heights. Each network has separate disposable Alice, Bob and observer profiles. On Aztec the three accounts are registered locally only. Bob registered Alice for discovery. A sponsored account deployment simulation estimated 916 DA gas and 549,670 L2 gas for Alice. This does not guarantee fee sponsorship at submission. No faucet request, account deployment, program deployment or message broadcast was made.
+
+Neither prototype registers a wallet route. Before enabling one, verify pinned receive, unknown and blocked sender rejection, replay after restart, off-chain expiry and the metadata visible to observers. [Testnet preparation](../tools/test-wallet/README.md#aleo-and-aztec-testnet-preparation).
 
 ### B3. Zano wallet comments
 
@@ -279,5 +281,5 @@ These do not add privacy; they add reach. Only worth it when someone asks.
 | 5 | A3 Solana second-party receipt | S | Removes the last caveat |
 | 6 | Namada memo | M | Second private-pointer carrier |
 | 7 | Zano wallet comments | M | Reuses DERO wallet-RPC pattern |
-| 8 | Penumbra / Aleo / Aztec | L+ | Penumbra lab verified. Aleo and Aztec have offline prototypes. |
+| 8 | Penumbra / Aleo / Aztec | L+ | Penumbra lab verified. Aleo and Aztec testnet wallets prepared. |
 | 9 | Cosmos/TON/Tron polish | S | Reach only, no privacy |

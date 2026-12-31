@@ -130,3 +130,35 @@ go test ./internal/ratchetwire -run TestPrivateCarrier
 ```
 
 The Leo tests run without proof generation. The Noir library tests payload encoding only. Never publish the raw fields in a public log.
+
+### Aleo and Aztec testnet preparation
+
+Use disposable testnet profiles in separate owner-only directories outside the checkout. Keep the wallet CLI output private. Account creation can print private keys. Never reuse a local devnode key on a public network.
+
+From this directory, run the checks below. The preflight reads public state only. It rejects an unexpected network, a changed Aztec rollup or an existing Aleo program. A program name can be taken between checks. After deployment switch to verifying the deployed program instead of retrying. The optional `--aleo-address` query discloses that address to the RPC operator and reports only public credits.
+
+```sh
+python3 -B test_carrier_preflight.py
+python3 carrier_preflight.py
+(cd spore_mailbox && leo test --prove)
+(cd aztec_wire && aztec-nargo test)
+(cd aztec_mailbox && aztec compile)
+python3 check_carrier_builds.py \
+  spore_mailbox/build/spore_mailbox/spore_mailbox.aleo \
+  aztec_mailbox/target/spore_mailbox-SporeMailbox.json
+```
+
+**Aleo.** Use Leo 4.5.0. Create Alice, Bob and an unrelated observer once with `leo account new --network testnet --write` from three separate private directories. Load Alice's environment only for the sender. Use a private copy of the program for the estimate. Run `leo deploy --network testnet --endpoint https://api.explorer.provable.com/v1 --skip-deploy-certificate` without a broadcast flag. This estimate skips certificate generation. Repeat without `--skip-deploy-certificate` to include certificate generation. Leave `--broadcast` off. The build check verifies interface declarations only. It cannot establish end-to-end privacy. Only Alice needs fee credits for the first trial. The [official faucet](https://docs.aleo.org/participate/funding/faucet/index.html) supplies test credits. Check the existing balance and request history first.
+
+**Aztec.** Use the [testnet toolchain](https://docs.aztec.network/developers/getting_started_on_testnet) at 6.2.0, including its own Nargo 1.0.0. The standalone library also passes on Nargo 1.1.0. Use a fresh wallet directory for each role. Pass the testnet URL explicitly. These commands prepare Alice once and simulate her deployment. They do not send a transaction.
+
+```sh
+NODE_URL=https://aztec-testnet.drpc.org
+aztec-wallet -n "$NODE_URL" -d "${ALICE_DIR:?}" create-account --register-only -a alice
+aztec-wallet -n "$NODE_URL" -d "$ALICE_DIR" register-contract --alias sponsoredfpc contracts:SponsoredFPC SponsoredFPC --salt 0
+aztec-wallet -n "$NODE_URL" -d "$ALICE_DIR" deploy-account accounts:alice --payment method=fpc-sponsored,fpc=contracts:SponsoredFPC --estimate-gas-only
+```
+
+Register Bob and the observer with distinct aliases using only the first command and their own directories. In Bob's profile run `aztec-wallet -n "$NODE_URL" -d "${BOB_DIR:?}" register-sender "${ALICE_ADDRESS:?}" -a alice` for discovery. Configure Spore contact pins separately. Keep the observer independent. Do not deploy this prototype while the compiler diagnostics recorded in the [roadmap](../../docs/NETWORK_EXPANSION.md#b4b-aleo-and-aztec-testnet-preparation) remain unresolved.
+
+Before a live send, use a fresh test-only pointer, record a single attempt and inspect history after ambiguous timeouts. Check recipient discovery, observer exclusion, public transaction data, sender pin enforcement and body expiry. Never put message text into either carrier.

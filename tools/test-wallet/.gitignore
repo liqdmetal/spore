@@ -1,6 +1,8 @@
 spore_mailbox/.env*
 spore_mailbox/build/
 spore_mailbox/outputs/
+aztec_mailbox/target/
+aztec_mailbox/Prover.toml
 aztec_wire/target/
 aztec_wire/Prover.toml
 inbox.sqlite*
