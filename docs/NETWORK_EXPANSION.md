@@ -20,7 +20,7 @@
 > | B2 | Namada shielded memo carrier | `[~]` Shielded local v1 and v2 delivery, extension UI, history sync and expiry verified. Public testnet pending. |
 > | B3 | Zano wallet comment carrier | `[x]` Testnet scope complete. Native Go v2 send and receive, extension UI, history sync, blocking, expiry and pagination verified. Mainnet disabled. |
 > | B4a | Penumbra shielded transaction memo | `[x]` Lab milestone verified. Structured pclientd history, cross-host v2 retrieval and Chromium Messenger delivery. Public network support remains open. |
-> | B4b | Aleo / Aztec | `[ ]` Watch for stable sidecar interfaces. |
+> | B4b | Aleo / Aztec | `[~]` Offline Leo record and Noir payload tests pass. Wallet delivery remains open. |
 > | C1 | EVM chains beyond Base (same contract, one deploy per chain id) | `[ ]` after A1 |
 > | D1 | `derohe-rs` `wasm-light-client` address/key check in the extension | `[ ]` optional |
 > | D2 | Multi-device E2 over the EVM backend | `[ ]` after A2b |
@@ -78,7 +78,7 @@ spore, hides who paid whom.
 | **Namada** | 512-byte `memo` field on a shielded transfer | MASP shielded transfers | **M** | Tendermint/CometBFT JSON-RPC + a transparent/shielded tx builder — Namada tx building is not JSON-only; needs a Rust SDK or a shielded sidecar | Requires a custom shielded output. The regular memo is public. |
 | **Penumbra** | encrypted transaction memo | Shielded notes (authority + nullifiers) | **L** | pclientd view service and local pcli signing verified | Good privacy; heavy operational footprint. |
 | **Aleo** | encrypted record payload | Encrypted records (snarkVM) | **L** | snarkVM is Rust; records are decrypted client-side | Record-oriented, not a memo; a very different integration. |
-| **Aztec** | private logs / private events | Private state in the Aztec network | **L+** | Noir + PXE (TypeScript) sidecar; testnet-era | The strongest "private logs" story, the furthest from a static Go binary. Watch, do not build yet. |
+| **Aztec** | private logs / private events | Private state in the Aztec network | **L+** | Noir + PXE (TypeScript) sidecar; testnet-era | Noir payload tested. Private event delivery still needs a PXE integration. |
 | **Zano** | wallet comment | Encrypted transaction extra | **M** | Small C++ wallet RPC; an HTTP daemon like DERO's wallet RPC | Easiest to reuse the DERO wallet-RPC pattern; small ecosystem. |
 
 Recommended order inside Phase B: **Zcash → Namada → Zano**, then re-evaluate
@@ -159,7 +159,16 @@ Bob recovered a v1 pointer from the wallet, checked the sender identity and decr
 
 The [structured adapter](../tools/test-wallet/README.md#penumbra-messenger) recovered a 151-character pointer. A separate block check matched the wallet transaction ID to the SHA-256 digest of the 2,453-byte raw transaction. Neither the literal prefix nor the test plaintext appeared in those bytes. Alice's wallet returned zero incoming messages. Bob's repeat poll and cold restart produced zero duplicates. An independent wallet scanned through height 117 without finding the memo. These checks do not establish anonymity, deletion of cached bodies or safety for public funds.
 
-Next, validate public testnet availability and add durable scan progress and recovery for longer histories. Retain the lab-only chain restriction until those checks pass.
+The optional [SQLite inbox](../tools/test-wallet/README.md#penumbra-scan-recovery) checkpoints complete pages. A simulated interruption during a 1,500-block scan verified rollback, replay and wallet isolation. Next, replay both existing receipts through the cache on the original node and check for a reachable public testnet. Retain the lab-only chain restriction.
+
+### B4b. Aleo and Aztec offline prototypes
+
+Both use the [Go carrier codec](../internal/ratchetwire/private_carrier.go) and the same 106-byte input. A v1 pointer occupies the first 74 bytes with a zero tail. A v2 pointer fills the buffer. The version, reserved byte, nonzero deadline and padding are checked. Only the receiving Spore client can enforce clock expiry, contact pins and body integrity.
+
+- **Aleo.** The [Leo program](../tools/test-wallet/spore_mailbox/src/main.leo) takes private recipient and pointer inputs and returns a recipient-owned [record](https://docs.aleo.org/learn/core-concepts/public-and-private-state/index.html). Six local tests passed. Next, prove a transfer with two disposable wallets, scan and decrypt as Bob, check an unrelated wallet and inspect public transaction data.
+- **Aztec.** The [Noir library](../tools/test-wallet/aztec_wire/src/lib.nr) packs four big-endian fields of 27, 27, 27 and 25 bytes. Six tests passed, including the Go boundary vector. Packing provides no confidentiality. Next, integrate [encrypted private event delivery](https://docs.aztec.network/developers/testnet/docs/aztec-nr/framework-description/events_and_logs) in a version-matched sandbox, verify PXE discovery and check that public logs contain no pointer.
+
+Neither prototype registers a wallet route. Before enabling one, verify pinned receive, unknown and blocked sender rejection, replay after restart, off-chain expiry and the metadata visible to observers. [Offline commands](../tools/test-wallet/README.md#aleo-and-aztec-offline-tests).
 
 ### B3. Zano wallet comments
 
@@ -270,5 +279,5 @@ These do not add privacy; they add reach. Only worth it when someone asks.
 | 5 | A3 Solana second-party receipt | S | Removes the last caveat |
 | 6 | Namada memo | M | Second private-pointer carrier |
 | 7 | Zano wallet comments | M | Reuses DERO wallet-RPC pattern |
-| 8 | Penumbra / Aleo / Aztec | L+ | Penumbra lab verified. Aleo and Aztec remain watch-only. |
+| 8 | Penumbra / Aleo / Aztec | L+ | Penumbra lab verified. Aleo and Aztec have offline prototypes. |
 | 9 | Cosmos/TON/Tron polish | S | Reach only, no privacy |

@@ -25,6 +25,63 @@ def transaction(actions, height=7, text=MEMO):
 
 
 class ViewTests(unittest.TestCase):
+    def test_resume_and_replay(self):
+        calls = []
+
+        def fetch(first, last):
+            calls.append((first, last))
+            yield dict(txid=f"{first:064x}", height=first, memo_text=MEMO)
+            if len(calls) == 2:
+                raise TimeoutError
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "cache"
+
+            def scan(minimum=1, tip=1500, chain=CHAIN, own="own", start=1):
+                return view.indexed(root, chain, own, start, minimum, tip, fetch)
+
+            with self.assertRaises(TimeoutError):
+                scan(1000)
+            with self.assertRaisesRegex(ValueError, "catching up"):
+                scan(1000)
+            self.assertEqual([x["height"] for x in scan(1000)], [1025, 1281])
+            self.assertEqual([x["height"] for x in scan()], list(range(1, 1501, 256)))
+            self.assertEqual(calls, [(1, 256), (257, 512), (257, 512), (513, 768),
+                                     (769, 1024), (1025, 1280), (1281, 1500)])
+            self.assertEqual((root / "inbox.sqlite").stat().st_mode & 0o777, 0o600)
+            for changes in (dict(chain="other"), dict(own="other"), dict(start=2), dict(tip=1499)):
+                with self.assertRaises(ValueError):
+                    scan(**changes)
+            root.chmod(0o755)
+            with self.assertRaises(ValueError):
+                scan()
+
+    def test_cached_list_rpc(self):
+        calls = []
+
+        def rpc(port, method, **args):
+            if method == view.APP:
+                return json.dumps({"appParameters": {"chainId": CHAIN}})
+            if method == view.VIEW + "AddressByIndex":
+                return '{"address":{"inner":"own"}}'
+            if method == view.VIEW + "Status":
+                return '{"fullSyncHeight":"300"}'
+            self.assertEqual(method, view.VIEW + "TransactionInfo")
+            calls.append(args)
+            return transaction([SPEND, VISIBLE], 257)
+
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {
+            "SPORE_PENUMBRA_CACHE": tmp, "SPORE_LAB_START": "1",
+            "SPORE_PENUMBRA_CHAIN": CHAIN, "SPORE_PENUMBRA_VIEW_ADDRESS": "own",
+            "SPORE_PENUMBRA_VIEW_PORT": "28682",
+        }), patch.object(view, "rpc", rpc):
+            for minimum, count in [(258, 0), (257, 1), (1, 1)]:
+                request = dict(network="penumbra", action="list", min_height=minimum)
+                with patch("sys.stdin", io.StringIO(json.dumps(request))):
+                    self.assertEqual(len(view.main()["notes"]), count)
+            self.assertEqual(calls, [dict(startHeight="0", endHeight="257"),
+                                     dict(startHeight="256", endHeight="301")])
+
     def test_stream_and_window(self):
         actions = [SPEND, VISIBLE, HIDDEN]
         stream = "\n".join(transaction(actions, h) for h in (6, 7, 8))

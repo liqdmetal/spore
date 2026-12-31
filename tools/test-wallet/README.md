@@ -103,6 +103,7 @@ Use `penumbra_view.py` for Messenger and E2 CLI work on the isolated network abo
 | `SPORE_PENUMBRA_VIEW_ADDRESS` | Base64 address from `pcli --home "$wallet" view address --base64 0`, not the viewing key |
 | `SPORE_TEST_ADDRESS` | Wallet's default Bech32 address from `pcli --home "$wallet" view address 0` |
 | `SPORE_LAB_START` | Earliest required height (1 on a fresh lab). At most 1,024 blocks and 4 MiB of structured history per call |
+| `SPORE_PENUMBRA_CACHE` | Optional absolute path to a private Linux directory for one receiving wallet. Keep outside the checkout. |
 | `SPORE_PENUMBRA_LAB` | Sender only. Absolute lab directory containing pcli and Alice's wallet |
 | `SPORE_TEST_RECIPIENT` | Sender only. Exact allowed destination from Bob's wallet |
 
@@ -111,3 +112,21 @@ Create independent kits with `spore init -chain penumbra`. Exchange pins and sin
 **One attempt per lab.** The adapter creates `spore-post.attempt` before asking pcli to spend 1 lab penumbra plus fees. It checks the configured chain through both services and matches Alice's wallet to the view address. It obtains the receipt from structured outgoing history. After any timeout inspect the wallet before considering another trial. Do not delete the guard to trigger a retry.
 
 Incoming records must contain opaque spends and exactly one visible output addressed to the configured wallet. The adapter allows one additional opaque output, which could be change or another recipient. It cannot prove exclusive memo visibility. Use a single recipient. Spore validates the pointer and contact pin independently. The Go adapter accepts `memo_text` on inbound notes and sends the encrypted-memo pointer through the request's `comment` field.
+
+### Penumbra scan recovery
+
+With `SPORE_PENUMBRA_CACHE` set, list requests scan up to four 256-block pages. Each page commits the filtered incoming rows and the next height together. A timeout or invalid page leaves that range pending. While more pages remain the adapter fails the list request instead of returning a partial inbox. Repeat **list only** to continue. A higher requested minimum filters the reply without discarding earlier messages. Without caching the entire requested range must fit in one call.
+
+The directory must be owner-only (0700). Treat `inbox.sqlite` (0600) as sensitive. It stores readable pointers, transaction IDs, heights, the chain ID, a wallet address digest and scan progress. Body expiry does not erase these records. Use a new directory for a different wallet, chain or start height. A rollback below the checkpoint fails closed. After a chain reset or wallet restore, rebuild from a fresh directory because same-height replacements cannot be detected. Each history RPC has a 4 MiB limit. Replies must fit below 1 MiB. For a large inbox, request a narrower height range after processing older messages.
+
+### Aleo and Aztec offline tests
+
+Run from the repository root with Leo 4.5.0 and Nargo 1.1.0. Use disposable local profiles. These tests require no funded accounts, deployment or broadcast.
+
+```sh
+go test ./internal/ratchetwire -run TestPrivateCarrier
+(cd tools/test-wallet/spore_mailbox && leo test --offline)
+(cd tools/test-wallet/aztec_wire && nargo test)
+```
+
+The Leo tests run without proof generation. The Noir library tests payload encoding only. Never publish the raw fields in a public log.

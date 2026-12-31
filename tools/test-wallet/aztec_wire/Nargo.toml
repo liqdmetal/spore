@@ -1,0 +1,6 @@
+[package]
+name = "aztec_wire"
+type = "lib"
+authors = []
+
+[dependencies]
