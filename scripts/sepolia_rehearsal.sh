@@ -284,7 +284,17 @@ self_check() {
     h=$(rpc_call eth_sendTransaction \
       "[{\"from\":\"$1\",\"to\":\"$2\",\"value\":\"0x0\",\"data\":\"$3\"}]" | rpc_result || true)
     [[ "$h" =~ ^0x[0-9a-fA-F]{64}$ ]] || fail "anvil returned no tx hash for a self-check transaction"
-    printf '%s' "$h"
+    # Anvil may return a hash before mining. Poll the same hash, never resend.
+    local block attempt
+    for attempt in {1..50}; do
+      block=$(deliver_block_of "$h") || fail "self-check block lookup failed for $h"
+      if [[ -n "$block" ]]; then
+        printf '%s' "$h"
+        return 0
+      fi
+      sleep 0.1
+    done
+    fail "self-check transaction still pending: $h"
   }
   refused() { # refused LABEL CMD... — the command must fail
     local label=$1
@@ -496,6 +506,15 @@ PIN_B=$(jq -r '.pinned_sig' "$ROOT/bob/home/identity-card.json")
 [[ -n "$PIN_B" && "$PIN_B" != "null" ]] || fail "bob's identity card missing pinned_sig"
 ok "bob's single-use bundle + pinned sig handed to alice"
 
+# Pin Alice's signed contact before starting either receive. The isolated
+# workspace stands in for exchanging the invite out of band.
+ALICE_INVITE=$("$SPORE" invite issue -identity "$ROOT/alice/home/identity.key" \
+  -spk "$ROOT/alice/home/spk.key" -chain evm -address "$ADDR_A" -name alice | sed -n '1p')
+[[ "$ALICE_INVITE" == spore-invite-v1:* ]] || fail "alice invite malformed"
+BOB_DB="$ROOT/bob/home/mail.json"
+"$SPORE" msg mail -db "$BOB_DB" add -invite "$ALICE_INVITE" >/dev/null
+ok "bob pinned alice's signed contact"
+
 # ---------------- the two-party proof ----------------
 step "proof: B receives in the background (auto-burn is the default)"
 # -min-height pins the scan to the current head: the deliver tx lands in a
@@ -505,7 +524,7 @@ HEAD=$(hex_to_dec "${HEAD_HEX:-}")
 [[ "$HEAD" -gt 0 ]] || fail "RPC never answered eth_blockNumber"
 mkdir -p "$ROOT/bob/home/state"
 env -u SPORE_HOME -u SPORE_CONFIG SPORE_HOME="$ROOT/bob/home" \
-  "$SPORE" msg recv-e2 \
+  "$SPORE" msg recv-e2 -maildb "$BOB_DB" \
     -chain evm -from "$ADDR_B" -rpc "$PROXY_B_RPC" -mailbox "$CONTRACT" \
     -min-height "$HEAD" \
     -state-dir "$ROOT/bob/home/state" -state-key "$ROOT/bob/home/state.key" \
@@ -556,12 +575,14 @@ kill "$RECV_PID" 2>/dev/null || true; wait "$RECV_PID" 2>/dev/null || true
 # Mandatory assertion: a FRESH-state production read (new state dir, same
 # proxy + read path a real recipient uses) returns nothing for the burned
 # slot — existing ratchet state could theoretically mask a re-delivery.
+rescan_status=0
 env -u SPORE_HOME -u SPORE_CONFIG SPORE_HOME="$ROOT/bob/home" \
-  timeout "$RESCAN_TIMEOUT" "$SPORE" msg recv-e2 \
+  timeout "$RESCAN_TIMEOUT" "$SPORE" msg recv-e2 -maildb "$BOB_DB" \
     -chain evm -from "$ADDR_B" -rpc "$PROXY_B_RPC" -mailbox "$CONTRACT" \
     -min-height "$HEAD" \
     -state-dir "$ROOT/bob/rescan-state" -state-key "$ROOT/bob/home/state.key" \
-    >"$ROOT/recv-again.log" 2>&1 || true
+    >"$ROOT/recv-again.log" 2>&1 || rescan_status=$?
+[[ "$rescan_status" == 0 || "$rescan_status" == 124 ]] || fail "fresh receive scan failed (exit $rescan_status)"
 if grep -qF "$MSG" "$ROOT/recv-again.log"; then
   fail "message still readable on-chain after AutoBurn — compost did not happen"
 fi

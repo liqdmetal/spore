@@ -218,10 +218,19 @@ step "prekey publish: bob's batch -> the mailbox (GET /prekey pop for alice)"
   || { cat "$ROOT/prekeypush.log"; fail "prekeybatch push failed"; }
 ok "bob's single-use bundles published"
 
+# Pin Alice's signed contact before starting either receive. The isolated
+# workspace stands in for exchanging the invite out of band.
+ALICE_INVITE=$("$SPORE" invite issue -identity "$ROOT/alice/identity.key" \
+  -spk "$ROOT/alice/spk.key" -chain evm -address "$ADDR_A" -name alice | sed -n '1p')
+[[ "$ALICE_INVITE" == spore-invite-v1:* ]] || fail "alice invite malformed"
+BOB_DB="$ROOT/bob/mail.json"
+"$SPORE" msg mail -db "$BOB_DB" add -invite "$ALICE_INVITE" >/dev/null
+ok "bob pinned alice's signed contact"
+
 step "receiver: B runs recv-e2 against the deployed mailbox"
 mkdir -p "$ROOT/bob/state"
 env -u SPORE_HOME -u SPORE_CONFIG SPORE_HOME="$ROOT/bob" \
-  "$SPORE" msg recv-e2 \
+  "$SPORE" msg recv-e2 -maildb "$BOB_DB" \
     -chain evm -from "$ADDR_B" -rpc "$RPC" -mailbox "$CONTRACT" \
     -identity "$ROOT/bob/identity.key" \
     -store "$MAIL" -min-height "$HEAD" \
@@ -262,13 +271,15 @@ step "compost: the slot must be provably empty after the burn"
 # with a FRESH state dir (existing ratchet state must not mask a re-delivery).
 sleep 5
 kill "$RECV_PID" 2>/dev/null || true; wait "$RECV_PID" 2>/dev/null || true; RECV_PID=""
+rescan_status=0
 env -u SPORE_HOME -u SPORE_CONFIG SPORE_HOME="$ROOT/bob" \
-  timeout 30 "$SPORE" msg recv-e2 \
+  timeout 30 "$SPORE" msg recv-e2 -maildb "$BOB_DB" \
     -chain evm -from "$ADDR_B" -rpc "$RPC" -mailbox "$CONTRACT" \
     -identity "$ROOT/bob/identity.key" \
     -store "$MAIL" -min-height "$HEAD" \
     -state-dir "$ROOT/bob/rescan-state" -state-key "$ROOT/bob/state.key" \
-    >"$ROOT/rescan.log" 2>&1 || true
+    >"$ROOT/rescan.log" 2>&1 || rescan_status=$?
+[[ "$rescan_status" == 0 || "$rescan_status" == 124 ]] || fail "fresh receive scan failed (exit $rescan_status)"
 if grep -qF "$MSG" "$ROOT/rescan.log"; then
   fail "message still readable on-chain after AutoBurn — compost did not happen"
 fi

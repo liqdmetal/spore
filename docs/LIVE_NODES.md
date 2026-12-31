@@ -312,6 +312,16 @@ you intend to publish.
 
 #### Gate 2 — measure the funding number (read-only, live gas)
 
+For a Base mainnet deployment quote before choosing a wallet, run
+`python3 scripts/base_quote.py` with Foundry's `cast` on PATH. It checks
+chain 8453 and the pinned creation bytecode, estimates execution gas without
+a sender, and asks the Base GasPriceOracle for the L1 data and operator fees.
+It assumes a fresh account. Use `--nonce N` for a different creation nonce.
+No key is needed. This estimate excludes bridging, exchange withdrawals,
+subsequent delivery and burn. Refresh it before funding and leave headroom
+for fee changes. The CLI deploy row and preflight balance check below price
+execution gas only. Also check that the balance covers the full quote.
+
 ```bash
 spore contract estimate -rpc $RPC -from <deployer>
 ```
