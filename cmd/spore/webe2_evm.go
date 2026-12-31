@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/liqdmetal/spore/internal/chain"
 	"github.com/liqdmetal/spore/internal/evm"
 	"github.com/liqdmetal/spore/internal/ratchetwire"
 )
@@ -173,7 +174,14 @@ func (e *webE2) recvOnceEVM(ctx context.Context) ([]webMsg, error) {
 			return nil, fmt.Errorf("Base inbox requires chain 8453, RPC reports %s", id)
 		}
 	}
-	entries, err := eb.ListIncoming(ctx, e.cursor)
+	var entries []chain.Incoming
+	var err error
+	maxHeight := e.cursor
+	if base {
+		entries, maxHeight, err = eb.BaseInboxPage(ctx, e.cursor)
+	} else {
+		entries, err = eb.ListIncoming(ctx, e.cursor)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -183,7 +191,6 @@ func (e *webE2) recvOnceEVM(ctx context.Context) ([]webMsg, error) {
 		return nil, err
 	}
 	out := []webMsg{} // encode as [], never null
-	maxHeight := e.cursor
 	for _, in := range entries {
 		if in.TxID == "" {
 			continue

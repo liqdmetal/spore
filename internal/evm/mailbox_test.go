@@ -2,10 +2,60 @@ package evm
 
 import (
 	"bytes"
+	"context"
 	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
+
+func TestBaseInboxPage(t *testing.T) {
+	const first = 77489939
+	for _, tc := range []struct {
+		name                        string
+		cursor, tip, from, to, next uint64
+		result                      string
+	}{
+		{"fresh", 0, first + 90000, first, first + 39999, first + 40000, "[]"},
+		{"resume", first + 40000, first + 90000, first + 40000, first + 79999, first + 80000, "[]"},
+		{"near tip", first, first + 40000, first, first + 39999, first + 30000, "[]"},
+		{"open page", first + 80000, first + 90000, first + 80000, first + 90000, first + 80000, "[]"},
+		{"missing logs", 0, first + 90000, first, first + 39999, 0, "null"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var req struct {
+					Method string
+					Params []map[string]any
+				}
+				if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+					t.Error(err)
+					return
+				}
+				if req.Method == "eth_blockNumber" {
+					fmt.Fprintf(w, `{"result":"0x%x"}`, tc.tip)
+					return
+				}
+				if req.Method != "eth_getLogs" || len(req.Params) != 1 ||
+					req.Params[0]["fromBlock"] != fmt.Sprintf("0x%x", tc.from) ||
+					req.Params[0]["toBlock"] != fmt.Sprintf("0x%x", tc.to) {
+					t.Errorf("unexpected request %+v", req)
+				}
+				fmt.Fprintf(w, `{"result":%s}`, tc.result)
+			}))
+			defer s.Close()
+			b := NewBackend(s.URL, "evm", "0x"+strings.Repeat("1", 40))
+			b.SetMailbox(DefaultMailboxContract(8453))
+			_, next, err := b.BaseInboxPage(context.Background(), tc.cursor)
+			if next != tc.next || (err != nil) != (tc.result == "null") {
+				t.Fatalf("next %d, error %v", next, err)
+			}
+		})
+	}
+}
 
 // TestMailboxDeliverEncode checks the hand-rolled ABI encoding of
 // deliver(address,bytes) produces the calldata cast/foundry would.

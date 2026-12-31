@@ -720,7 +720,13 @@ func webchat(args []string) {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			_, _ = w.Write([]byte(`<!doctype html><meta charset="utf-8"><title>Spore wallet bridge</title>
 <h1>Spore wallet bridge</h1>
-<p>Leave this tab open for wallet prompts. Open Spore Messaging in Chrome's side panel to receive messages.</p>
+<p>Leave this tab open for wallet prompts. The wallet controls are in the Spore side panel.</p>
+<ol>
+<li>In Chrome or Brave, click the Extensions puzzle icon and choose <strong>Spore Messaging</strong>.</li>
+<li>In the side panel, click <strong>Find</strong>, choose your wallet, then click <strong>Connect wallet</strong>. Approve the connection in your wallet.</li>
+<li>If the controls are missing, open Spore settings and check that the daemon URL matches this tab's address up to the port number, without /bridge. Wallet controls appear for EVM profiles.</li>
+<li>If no wallet appears, unlock it in this browser profile, allow access to this site, reload this tab and click Find again.</li>
+</ol>
 <p>Close any other Spore chat tabs for this daemon. They can receive messages before the extension does.</p>
 <p>This page does not need your daemon token or wallet recovery phrase.</p>`))
 			return

@@ -213,13 +213,49 @@ func decodeReadResult(raw []byte) (data []byte, err error) {
 // mailboxListIncoming uses eth_getLogs(Inbox to=us) + read() to recover payloads
 // addressed to us, instead of block scanning. minHeight becomes the fromBlock.
 func mailboxListIncoming(ctx context.Context, b *Backend, minHeight uint64) ([]chain.Incoming, error) {
+	return mailboxLogs(ctx, b, minHeight, "latest")
+}
+
+// BaseInboxPage scans one bounded range of the registered Base mailbox. The
+// caller checks chain ID 8453 before scanning. Return a checkpoint only for
+// complete historical pages, leaving the newest page open for the next poll.
+func (b *Backend) BaseInboxPage(ctx context.Context, cursor uint64) ([]chain.Incoming, uint64, error) {
+	if !strings.EqualFold(b.mailbox, DefaultMailboxContract(8453)) || b.mailbox == "" {
+		return nil, cursor, fmt.Errorf("Base inbox requires the registered mailbox")
+	}
+	tip, err := b.Height(ctx)
+	if err != nil || tip < cursor {
+		return nil, cursor, err
+	}
+	// Creation receipt 0xc908c18b…d4dc96, block 0x49e6713. Local
+	// chain-ID 8453 rehearsals can have a much lower tip.
+	const deployment = 77489939
+	const page = 40000
+	start := cursor
+	if tip >= deployment && start < deployment {
+		start = deployment
+	}
+	end, next := tip, start
+	if tip-start >= page {
+		end = start + page - 1
+		// Keep a recent overlap when an empty page ends near the tip.
+		next = min(end+1, tip-10000)
+	}
+	rows, err := mailboxLogs(ctx, b, start, fmt.Sprintf("0x%x", end))
+	if err != nil {
+		return nil, cursor, err
+	}
+	return rows, next, nil
+}
+
+func mailboxLogs(ctx context.Context, b *Backend, minHeight uint64, toBlock string) ([]chain.Incoming, error) {
 	toTopic, err := padAddr20(b.from)
 	if err != nil {
 		return nil, err
 	}
 	filter := map[string]interface{}{
 		"fromBlock": "0x" + new(big.Int).SetUint64(minHeight).Text(16),
-		"toBlock":   "latest",
+		"toBlock":   toBlock,
 		"address":   strings.ToLower(b.mailbox),
 		"topics": []string{
 			bytes32ToHex(inboxTopic),
@@ -230,12 +266,15 @@ func mailboxListIncoming(ctx context.Context, b *Backend, minHeight uint64) ([]c
 	if err := b.call(ctx, "eth_getLogs", []interface{}{filter}, &logs); err != nil {
 		// A successful receive advances to block+1. Some RPCs reject that
 		// range until the next block exists. Do not hide other RPC failures.
-		if minHeight > 0 && strings.Contains(strings.ToLower(err.Error()), "invalid block range") {
+		if toBlock == "latest" && minHeight > 0 && strings.Contains(strings.ToLower(err.Error()), "invalid block range") {
 			if tip, heightErr := b.Height(ctx); heightErr == nil && tip == minHeight-1 {
 				return nil, nil
 			}
 		}
 		return nil, err
+	}
+	if logs == nil && toBlock != "latest" {
+		return nil, fmt.Errorf("evm: missing inbox log result")
 	}
 	var out []chain.Incoming
 	for i := range logs {
@@ -257,13 +296,22 @@ func mailboxListIncoming(ctx context.Context, b *Backend, minHeight uint64) ([]c
 		}
 		var resHex string
 		if err := b.call(ctx, "eth_call", []interface{}{callObj, "latest"}, &resHex); err != nil {
+			if toBlock != "latest" {
+				return nil, err
+			}
 			continue
 		}
 		raw, err := hex.DecodeString(strings.TrimPrefix(resHex, "0x"))
 		if err != nil {
+			if toBlock != "latest" {
+				return nil, err
+			}
 			continue
 		}
 		data, err := decodeReadResult(raw)
+		if err != nil && toBlock != "latest" {
+			return nil, err
+		}
 		if err != nil || len(data) == 0 {
 			continue
 		}
