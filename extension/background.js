@@ -65,7 +65,7 @@ async function bridgeCall(msg, tab) {
   if (!tab) {
     return {
       ok: false,
-      error: "No wallet bridge tab. Click Connect Phantom in the side panel.",
+      error: "No wallet bridge tab. Click Connect wallet in the side panel.",
       kind: "nobridge",
     };
   }
@@ -76,18 +76,24 @@ async function bridgeCall(msg, tab) {
   return { ok: false, error: "wallet bridge tab is not responding — reload the page", kind: "nobridge" };
 }
 
-async function evmWalletConnect(rdns, open = false) {
+async function evmWalletConnect(rdns, open = false, discover = false) {
   const tab = await walletBridge(open);
   const ann = await bridgeCall({ method: "__announce" }, tab);
   if (!ann.ok) return ann;
   await new Promise((r) => setTimeout(r, 300));
-  const providers = (await bridgeCall({ method: "__providers" }, tab)).result || [];
+  const list = await bridgeCall({ method: "__providers" }, tab);
+  if (!list.ok || !Array.isArray(list.result)) return { ok: false, error: "Wallet discovery failed" };
+  const providers = list.result;
+  if (discover || (!rdns && providers.length > 1)) {
+    return { ok: false, providers, error: providers.length ? "Choose a wallet and click Connect wallet." : "No wallet detected. Unlock your wallet and try again." };
+  }
   rdns ||= providers[0]?.rdns || "";
   const acc = await bridgeCall({ method: "eth_requestAccounts", params: [], rdns }, tab);
   if (!acc.ok) return acc;
   const accounts = Array.isArray(acc.result) ? acc.result : [];
-  if (!accounts.length) return { ok: false, error: "wallet returned no accounts", kind: "wallet" };
+  if (!/^0x[0-9a-f]{40}$/i.test(accounts[0])) return { ok: false, error: "wallet returned no valid account", kind: "wallet" };
   const chain = await bridgeCall({ method: "eth_chainId", params: [], rdns }, tab);
+  if (!chain.ok || !/^0x[0-9a-f]+$/i.test(chain.result)) return { ok: false, error: "Cannot confirm wallet network" };
   let chainId = 0;
   if (chain.ok && typeof chain.result === "string") {
     chainId = parseInt(chain.result, 16) || 0;
@@ -124,7 +130,11 @@ async function signEVMUnsigned(unsigned) {
   let haveName = wallet.chainName || evmChainName(have);
   // Ask the wallet for its live chain: the user may have switched networks
   // after connecting.
-  const ch = await bridgeCall({ method: "eth_chainId", params: [], rdns: wallet.rdns });
+  const tab = await walletBridge();
+  if (!tab) return { ok: false, error: "Open the wallet bridge and reconnect" };
+  const ch = await bridgeCall({ method: "eth_chainId", params: [], rdns: wallet.rdns }, tab);
+  if (!want || !ch.ok || !/^0x[0-9a-f]+$/i.test(ch.result))
+    return { ok: false, error: "Cannot verify wallet network", kind: "evm-chain" };
   if (ch.ok && typeof ch.result === "string") {
     const live = parseInt(ch.result, 16) || 0;
     if (live !== have) {
@@ -147,7 +157,11 @@ async function signEVMUnsigned(unsigned) {
     data: unsigned.data,
     value: unsigned.value || "0x0",
   };
-  const sent = await bridgeCall({ method: "eth_sendTransaction", params: [tx], rdns: wallet.rdns });
+  const accounts = await bridgeCall({ method: "eth_accounts", params: [], rdns: wallet.rdns }, tab);
+  if (!accounts.ok || accounts.result?.[0]?.toLowerCase() !== wallet.address.toLowerCase())
+    return { ok: false, error: "Wallet account changed. Reconnect the sender.", kind: "evm-account" };
+  tx.chainId = "0x" + want.toString(16);
+  const sent = await bridgeCall({ method: "eth_sendTransaction", params: [tx], rdns: wallet.rdns }, tab);
   if (!sent.ok) {
     return { ok: false, error: "wallet did not send the transaction: " + (sent.error || "rejected"), kind: "evm-sign" };
   }
@@ -228,7 +242,7 @@ function requestBurn(m, automatic) {
       if (!wallet?.address) throw Error("Connect the recipient wallet");
       const origin = new URL(cur.baseUrl || DEFAULT_BASE_URL).origin;
       const tab = await walletBridge();
-      if (!tab) throw Error("Wallet bridge closed. Click Connect Phantom.");
+      if (!tab) throw Error("Wallet bridge closed. Click Connect wallet.");
       const rpc = async (method, params) => {
         if (generation !== historyGeneration) throw Error("History cleared");
         const currentTab = await chrome.tabs.get(tab.id);
@@ -409,7 +423,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         break;
       }
       case "spore:evm-wallet-connect":
-        sendResponse(await evmWalletConnect(msg.rdns, msg.open === true));
+        sendResponse(await evmWalletConnect(msg.rdns, msg.open === true, msg.discover === true));
         break;
       case "spore:evm-wallet-call": {
         if (!msg.method || typeof msg.method !== "string") {
@@ -512,10 +526,16 @@ chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === POLL_ALARM) pollOnce();
 });
 
-chrome.runtime.onInstalled.addListener(() => {
+async function configureInbox() {
   try {
-    chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
-  } catch {}
+    await chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
+  } catch {
+    // Chromium builds without a side panel can still run the same inbox.
+    await chrome.action.setPopup({ popup: "sidepanel.html" });
+  }
+}
+chrome.runtime.onInstalled.addListener(() => {
+  configureInbox();
   ensureAlarm();
   restoreBadge();
 });
@@ -527,8 +547,6 @@ chrome.runtime.onStartup?.addListener(() => {
 
 // Side panel opens on toolbar-icon click; alarms re-check. Never drains mail
 // unless the daemon is reachable and a user configured it.
-try {
-  chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
-} catch {}
+configureInbox();
 ensureAlarm();
 restoreBadge();

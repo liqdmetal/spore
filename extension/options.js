@@ -197,7 +197,15 @@ function bind() {
     box.textContent = "Waiting for wallet approval…";
     let r;
     try {
-      r = await chrome.runtime.sendMessage({ type: "spore:evm-wallet-connect", rdns: "" });
+      const select = $("evmProvider");
+      r = await chrome.runtime.sendMessage({ type: "spore:evm-wallet-connect", rdns: select.value, open: true });
+      if (r?.providers?.length) {
+        select.replaceChildren(new Option("Choose wallet", ""));
+        for (const p of r.providers) select.add(new Option(p.name || p.rdns, p.rdns));
+        select.hidden = false;
+        box.textContent = r.error;
+        return;
+      }
     } catch (e) {
       r = { ok: false, error: String(e) };
     }

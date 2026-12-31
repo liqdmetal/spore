@@ -14,11 +14,17 @@
   const announced = new Map();
 
   function providerList() {
-    return [...announced.values()].map((p) => ({
-      rdns: p.info?.rdns || "",
+    const list = [...announced.entries()].map(([id, p]) => ({
+      rdns: id,
       name: p.info?.name || "",
       uuid: p.info?.uuid || "",
     }));
+    if (!list.length && window.ethereum?.request) {
+      list.push({rdns: "legacy.injected", name: window.ethereum.isBraveWallet ? "Brave Wallet" : "Browser wallet"});
+    }
+    if (window.phantom?.ethereum?.request && !announced.has("app.phantom") &&
+        window.phantom.ethereum !== window.ethereum) list.push({rdns:"app.phantom", name:"Phantom"});
+    return list;
   }
 
   function announceHello() {
@@ -31,11 +37,14 @@
     const detail = ev && ev.detail;
     if (!detail || !detail.provider || typeof detail.provider.request !== "function") return;
     const key = detail.info?.rdns || detail.info?.uuid || "wallet";
+    if (typeof key !== "string" || key === "legacy.injected" || key.length > 180) return;
+    if (announced.has(key) && announced.get(key).provider !== detail.provider) return;
     announced.set(key, { info: detail.info || {}, provider: detail.provider });
     announceHello();
   });
 
   function pick(rdns) {
+    if (rdns === "legacy.injected") return window.ethereum || null;
     if (rdns) {
       const hit = announced.get(rdns);
       if (hit) return hit.provider;

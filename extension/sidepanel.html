@@ -26,14 +26,19 @@
     </div>
   </header>
 
-  <section id="baseTools" class="wallet" hidden aria-label="Base wallet">
+  <section id="baseTools" class="wallet" hidden aria-label="EVM wallet">
+    <span id="baseState" role="status"></span>
     <div class="wallet-row">
-      <span id="baseState" role="status"></span>
-      <button id="connectPhantom" type="button" class="mini-btn">Connect Phantom</button>
+      <select id="providers" aria-label="Browser wallet"><option value="">Detect wallets</option></select>
+      <button id="findWallets" type="button" class="mini-btn">Find</button>
+      <button id="connectWallet" type="button" class="mini-btn">Connect wallet</button>
     </div>
-    <label><input id="panelAutoBurn" type="checkbox"> Auto-burn new Base messages</label>
-    <small>Keep this panel and the bridge tab open. Approve each burn in your wallet. Base gas applies.</small>
+    <div id="burnControls">
+      <label><input id="panelAutoBurn" type="checkbox"> Auto-burn new Base messages</label>
+      <small>Keep this inbox and the bridge tab open. Approve each burn in your wallet. Base gas applies.</small>
+    </div>
   </section>
+  <div id="deroHint" hidden>DERO uses the wallet RPC configured in spore web. Connect it there to see your balance.</div>
   <section id="walletStrip" class="wallet" hidden aria-label="DERO wallet">
     <div class="wallet-row">
       <button id="walletToggle" class="wallet-main" type="button" title="Show DERO address">

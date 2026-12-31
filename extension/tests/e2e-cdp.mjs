@@ -589,8 +589,8 @@ async function main() {
     check("saved recipient is distinct from daemon connection", await evalIn(cdp, sessionId,
       'document.querySelector(".burn-detail").textContent.includes("Saved wallet")'));
     check("Base wallet controls are visible in the inbox", await evalIn(cdp, sessionId,
-      'document.getElementById("connectPhantom").offsetWidth > 0 && !document.getElementById("panelAutoBurn").checked'));
-    await evalIn(cdp, sessionId, 'document.getElementById("connectPhantom").click();true');
+      'document.getElementById("connectWallet").offsetWidth > 0 && !document.getElementById("panelAutoBurn").checked'));
+    await evalIn(cdp, sessionId, 'document.getElementById("connectWallet").click();true');
     await waitFor(() => evalIn(cdp, sessionId, 'document.getElementById("baseState").textContent.includes("Saved")'),
       { timeout: 5000, label: "connect Phantom from inbox" });
     await evalIn(cdp, sessionId, 'document.getElementById("panelAutoBurn").click();true');
@@ -675,13 +675,39 @@ async function main() {
     await evalIn(cdp, sessionId, 'chrome.runtime.sendMessage({type:"spore:recv"})');
     await waitFor(() => evalIn(cdp, sessionId, 'document.body.innerText.includes("Wallet bridge closed")'),
       { label: "closed bridge recovery hint" });
-    await evalIn(cdp, sessionId, 'document.getElementById("connectPhantom").click();true');
+    await evalIn(cdp, sessionId, 'document.getElementById("connectWallet").click();true');
     await waitFor(() => evalIn(cdp, sessionId,
-      'chrome.runtime.sendMessage({type:"spore:evm-wallet-state"}).then(r=>r.bridgeTabs && !document.getElementById("connectPhantom").disabled && document.getElementById("baseState").textContent.includes("Saved"))'),
+      'chrome.runtime.sendMessage({type:"spore:evm-wallet-state"}).then(r=>r.bridgeTabs && !document.getElementById("connectWallet").disabled && document.getElementById("baseState").textContent.includes("Saved"))'),
       { label: "reopened bridge" });
     const calls = await evalIn(cdp, sessionId, 'chrome.runtime.sendMessage({type:"spore:evm-wallet-call",method:"__calls"})');
     check("reconnecting after missed delivery does not sign old burns", calls.result.some(c => c.method === "eth_requestAccounts") &&
       !calls.result.some(c => c.method === "eth_sendTransaction"));
+    const activeBridge = (await cdp.send("Target.getTargets")).targetInfos.find(t => t.url === mock.url + "/bridge");
+    const multi = (await cdp.send("Target.attachToTarget", {targetId:activeBridge.targetId, flatten:true})).sessionId;
+    await evalIn(cdp, multi, `(() => {
+      window.braveCalls = [];
+      const provider = {request: async ({method}) => {
+        window.braveCalls.push(method);
+        if(method === "eth_chainId") return "0x1";
+        if(method === "eth_requestAccounts") return ["0x" + "2".repeat(40)];
+        throw Error("Unexpected request");
+      }};
+      window.dispatchEvent(new CustomEvent("eip6963:announceProvider",
+        {detail:{info:{name:"Brave Wallet",rdns:"com.brave.wallet"},provider}}));
+      return true;
+    })()`);
+    const pick = await evalIn(cdp, sessionId, 'chrome.runtime.sendMessage({type:"spore:evm-wallet-connect",rdns:""})');
+    check("multiple wallets require an explicit choice", !pick.ok && pick.providers?.length === 2);
+    await evalIn(cdp, sessionId, 'document.getElementById("findWallets").click();true');
+    await waitFor(() => evalIn(cdp, sessionId, 'document.getElementById("providers").options.length === 3 && !document.getElementById("connectWallet").disabled'), {label:"two wallets listed"});
+    check("discovery requests no Brave account access", await evalIn(cdp, multi, "window.braveCalls.length === 0"));
+    await evalIn(cdp, sessionId, 'document.getElementById("providers").value="com.brave.wallet";document.getElementById("connectWallet").click();true');
+    await waitFor(() => evalIn(cdp, sessionId, 'document.getElementById("baseState").textContent.includes("Ethereum")'), {label:"selected wallet network"});
+    check("selected provider only, Base controls hidden on Ethereum", await evalIn(cdp, sessionId,
+      'document.getElementById("burnControls").hidden && document.getElementById("providers").value === "com.brave.wallet"') &&
+      await evalIn(cdp, multi, 'window.braveCalls.join(",")==="eth_requestAccounts,eth_chainId"'));
+    const missing = await evalIn(cdp, sessionId, 'chrome.runtime.sendMessage({type:"spore:evm-wallet-connect",rdns:"missing.test"})');
+    check("absent provider never falls back to another wallet", !missing.ok);
     const failed = checks.filter((c) => !c.ok);
     console.log(`\n${checks.length - failed.length}/${checks.length} checks passed`);
     if (failed.length) throw new Error("E2E checks failed: " + failed.map((f) => f.name).join("; "));

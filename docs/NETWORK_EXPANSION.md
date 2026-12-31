@@ -129,6 +129,20 @@ This clears the reply slot only. The initial Base relay slot, DERO history,
 Base transaction data and any retained copies remain separate. Live Phantom
 approval and sender visibility on a real DERO wallet still need verification.
 
+### Browser wallet coverage
+
+Track browser support separately from chain delivery. The same Chrome and
+Brave extension uses local wallet RPC for DERO and a provider picker for EVM.
+Test discovery, account changes, network mismatch, rejected approvals and
+receipt checks for each wallet. A simulated provider exercises the connector.
+Record live wallet approvals separately.
+
+1. Confirm a live DERO wallet RPC round trip with Base and Phantom.
+2. Repeat the Base approval and burn with Brave Wallet, MetaMask and Rabby.
+3. Add Solana Wallet Standard discovery and signing with a devnet rehearsal.
+4. Add a network selector backed by the daemon's enabled routes and verified
+   deployments. Keep unsupported combinations disabled.
+
 ### Carrier selection
 
 Each candidate answers three questions:

@@ -9,13 +9,30 @@ extension never holds a spore key or a wallet key.**
 > Status: v0.5.0, single-reviewer and unaudited — see
 > [docs/SECURITY_STATUS.md](../docs/SECURITY_STATUS.md).
 
+## Pick a wallet in Chrome or Brave
+
+Both browsers use the same unpacked folder. Open `chrome://extensions` or
+`brave://extensions`, enable Developer mode, and load the folder containing
+`manifest.json`. Reload an existing installation to keep its settings.
+
+| Connection | What the inbox can do |
+| --- | --- |
+| DERO | The local Spore daemon connects to your wallet RPC for balance, address, postage and transfers. An Engram wallet file on disk alone does not start RPC. Point the wallet at a synced node and keep wallet RPC on loopback. |
+| EVM | Click **Find**, choose an announced wallet, then **Connect wallet**. Compatible providers can include Phantom, Brave Wallet, MetaMask and Rabby. The wallet signs delivery on the daemon's configured chain. |
+| Other carriers | A daemon can expose additional routes. The EVM picker cannot sign Solana or other non-EVM transactions. |
+
+Discovery uses EIP-6963 and falls back to the browser's injected EIP-1193
+provider if no wallet announces itself. A wallet name comes from the provider.
+Check the account, chain and transaction in the wallet's own confirmation.
+Wallet detection alone says nothing about mailbox deployment on a network.
+
 ## Base inbox burns
 
 Use a matching build of `spore web` from this revision. The v0.19.0 binary
 doesn't supply slot metadata. Reload the unpacked extension. With the daemon in
-EVM mode, choose **Connect Phantom** at the top of the side panel. This opens
+EVM mode, choose **Find** at the top of the side panel. This opens
 the configured daemon's `/bridge` tab if needed. Select the recipient account
-on Base. For other providers use **Open wallet bridge** in Options.
+on Base, choose the provider and click **Connect wallet**.
 Keep the bridge open and close the daemon's chat page, which can consume
 incoming messages before the extension. The panel's connection indicator
 reports daemon connectivity only.

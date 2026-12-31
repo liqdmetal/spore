@@ -53,20 +53,33 @@ function hideBanner() {
   $("banner").hidden = true;
 }
 
+function showProviders(providers) {
+  const select = $("providers");
+  const selected = select.value || evmWallet?.rdns;
+  select.replaceChildren(new Option("Choose wallet", ""));
+  for (const p of providers) {
+    if (p.rdns) select.add(new Option(String(p.name || p.rdns).slice(0, 50), p.rdns));
+  }
+  if (providers.some(p => p.rdns === selected)) select.value = selected;
+  else if (providers.length === 1) select.selectedIndex = 1;
+}
+
 async function renderBase() {
+  $("deroHint").hidden = lastStatus?.chain !== "dero" || !!lastStatus.wallet;
   $("baseTools").hidden = lastStatus?.chain !== "evm";
+  $("burnControls").hidden = !!evmWallet && evmWallet.chainId !== 8453;
   $("panelAutoBurn").checked = autoBurn;
-  if ($("baseTools").hidden || $("connectPhantom").disabled) return;
+  if ($("baseTools").hidden || $("connectWallet").disabled) return;
   const state = $("baseState");
   if (!evmWallet?.address) {
     state.textContent = "Wallet disconnected";
     return;
   }
   const r = await chrome.runtime.sendMessage({type: "spore:evm-wallet-state"}).catch(() => null);
-  if (!$("connectPhantom").disabled && evmWallet?.address) {
+  if (!$("connectWallet").disabled && evmWallet?.address) {
+    if (r?.providers?.length) showProviders(r.providers);
     state.textContent = !r?.bridgeTabs ? "Bridge closed" :
-      evmWallet.chainId !== 8453 ? "Switch to Base and reconnect" :
-      "Saved " + shortAddr(evmWallet.address);
+      "Saved " + shortAddr(evmWallet.address) + " · " + evmWallet.chainName;
   }
 }
 
@@ -400,13 +413,17 @@ function connectPort() {
 
 function bind() {
   $("panelAutoBurn").onchange = e => chrome.storage.local.set({ autoBurn: e.target.checked });
-  $("connectPhantom").onclick = async () => {
-    const button = $("connectPhantom");
+  $("findWallets").onclick = () => connectWallet(true);
+  $("connectWallet").onclick = () => connectWallet(false);
+  async function connectWallet(discover) {
+    const button = $("connectWallet");
+    $("findWallets").disabled = true;
     button.disabled = true;
     $("baseState").textContent = "Connecting…";
     try {
-      const r = await chrome.runtime.sendMessage({type: "spore:evm-wallet-connect", open: true, rdns: "app.phantom"});
-      if (!r?.ok) throw Error(r?.error || "Check Phantom and retry");
+      const r = await chrome.runtime.sendMessage({type: "spore:evm-wallet-connect", open: true, discover, rdns: $("providers").value});
+      if (r?.providers) showProviders(r.providers);
+      if (!r?.ok) throw Error(r?.error || "Check your wallet and retry");
       evmWallet = r.wallet;
       button.disabled = false;
       await renderBase();
@@ -414,8 +431,9 @@ function bind() {
       $("baseState").textContent = err.message;
     } finally {
       button.disabled = false;
+      $("findWallets").disabled = false;
     }
-  };
+  }
   $("composer").addEventListener("submit", (ev) => {
     ev.preventDefault();
     doSend();
