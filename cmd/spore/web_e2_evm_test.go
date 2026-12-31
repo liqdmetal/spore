@@ -168,6 +168,19 @@ func stubEVMNode(t *testing.T, chainCalls *int32) *httptest.Server {
 	}))
 }
 
+func TestWebBaseNostrKit(t *testing.T) {
+	cfg := initIntoTempHome(t, "-chain", "evm", "-store", "nostr://nos.lol")
+	if _, err := newWebE2(cfg.Dir, cfg.Store, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(cfg.StoreKey); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := newWebE2(cfg.Dir, cfg.Store, "", ""); err == nil {
+		t.Fatal("missing dedicated store key should fail")
+	}
+}
+
 func TestWebE2EVMCarrierServesUnsignedRequestsAndScansLogs(t *testing.T) {
 	bin := buildSporeBinary(t)
 	kit := filepath.Join(t.TempDir(), "kit")
