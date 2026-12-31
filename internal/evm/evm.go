@@ -127,6 +127,22 @@ func (b *Backend) Height(ctx context.Context) (uint64, error) {
 	return n.Uint64(), nil
 }
 
+// checkMailboxChain prevents signing against a shipped address on another network.
+func (b *Backend) checkMailboxChain(ctx context.Context) error {
+	d, known := MailboxDeploymentByAddress(b.mailbox)
+	if !known {
+		return nil
+	}
+	id, err := b.ChainID(ctx)
+	if err != nil {
+		return fmt.Errorf("verify mailbox chain: %w", err)
+	}
+	if !id.IsUint64() || id.Uint64() != d.ChainID {
+		return fmt.Errorf("mailbox requires chain %d, RPC reports %s", d.ChainID, id)
+	}
+	return nil
+}
+
 // PostPayload implements chain.Chain. amountHint is wei; for a pure message
 // post it should be 0 (the tx fee is the cost). With a mailbox contract set,
 // the payload is ABI-encoded into a deliver(recipient, data) call to the
@@ -136,6 +152,9 @@ func (b *Backend) PostPayload(ctx context.Context, recipientAddr string, p chain
 		"from": b.from,
 	}
 	if b.mailbox != "" {
+		if err := b.checkMailboxChain(ctx); err != nil {
+			return chain.PostResult{}, err
+		}
 		// Robust path: call deliver(recipient, payload) on the mailbox contract.
 		// deliver() is not payable: amountHint is deliberately DROPPED here and
 		// the CLI refuses -amount on this path (refuseValueOnMailboxPath), so a

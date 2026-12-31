@@ -15,7 +15,10 @@ package evm
 // constraints a dry-run rehearsal found — and deployment day applies it
 // verbatim.
 import (
+	"context"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
@@ -171,24 +174,24 @@ var releasePrepDrain = []releasePrepDocGate{
 			"EVM live on Base with the deployment receipt published",
 			"carrier-matrix EVM row now reads \"live; Base deployment receipt",
 			"At v0.8.0 release time, the real-chain deployment was still planned for",
-			"the Base address later shipped in v0.9.0",
+			"the Base address later shipped in v0.19.0",
 			"the shipped Base config default selects",
 			"**Shipped on Base (chain 8453):**",
-			"The Base deployment, two-party proof, and receipt-backed default shipped in v0.9.0; their canonical evidence is in",
-			"Fee and limit notes are documented separately in\n   the v0.9.0 fee-notes patch using deployment-day estimator output.",
+			"The Base deployment, two-party proof, and receipt-backed default shipped in v0.19.0; their canonical evidence is in",
+			"See docs/LIVE_NODES.md §3 for measured fees and limits.",
 			"Base deployment receipt and address:",
-			"**v0.9.0 deployment status:**",
+			"**v0.19.0 deployment status:**",
 			"1. **Deployed on Base (chain 8453).**",
 			"2. **Two-party E2E proven on Base.**",
 			"3. **Default mailbox address shipped.**",
-			"4. **Honest fee + limit notes:** a separate release-prep deliverable;",
-			"**Done in v0.9.0:**",
+			"4. **Fees and limits:** see docs/LIVE_NODES.md §3 for the measured round trip.",
+			"**Done in v0.19.0:**",
 			"- [x] `MyceliumMailbox` deployed on a real EVM chain;",
 			"- [x] Two-party `send-e2` → receive → auto-burn proven against that",
 			"- [x] Default `-mailbox` address wired into per-chain config defaults.",
 			"- [x] CARRIER_MATRIX + README EVM rows updated to \"live\"",
 			"Deployed on Base; receipt and two-party proof are in",
-			"**Shipped on Base (v0.9.0).**",
+			"**Shipped on Base (v0.19.0).**",
 		},
 	},
 	{
@@ -198,8 +201,8 @@ var releasePrepDrain = []releasePrepDocGate{
 			"and real-chain EVM deployment.",
 		},
 		requiredClaims: []string{
-			"At v0.8.0 release time, the Base deployment was planned for v0.9.0; the Base EVM deployment later shipped in v0.9.0 (receipt:",
-			"documentation cleanup following the v0.9.0 Base EVM deployment (receipt:",
+			"At v0.8.0 release time, the Base deployment was planned for v0.9.0; the Base EVM deployment later shipped in v0.19.0 (receipt:",
+			"documentation cleanup following the v0.19.0 Base EVM deployment (receipt:",
 		},
 	},
 	{
@@ -211,8 +214,8 @@ var releasePrepDrain = []releasePrepDocGate{
 			"For the current release, `vTAG` is `v0.8.0`.",
 		},
 		requiredClaims: []string{
-			"The Base EVM deployment shipped later in v0.9.0 (receipt: `LIVE_NODES.md` §3).",
-			"For the v0.8.0 example above, `vTAG` is `v0.8.0`; substitute the version you're verifying.",
+			"Base mainnet (chain 8453)",
+			"For the current release, `vTAG` is `v0.19.0`.",
 		},
 	},
 	{
@@ -223,7 +226,7 @@ var releasePrepDrain = []releasePrepDocGate{
 		},
 		requiredClaims: []string{
 			"**Gas-sponsored EVM mailbox delivery.** The Base MyceliumMailbox",
-			"deployment and recipient-paid burn proof shipped in v0.9.0",
+			"deployment and recipient-paid burn proof shipped in v0.19.0",
 		},
 	},
 	{
@@ -261,7 +264,7 @@ var releasePrepDrain = []releasePrepDocGate{
 		},
 		requiredClaims: []string{
 			"EVM MyceliumMailbox is live on Base",
-			"live-verified on mainnet for self-messaging",
+			"Solana's mailbox is live on mainnet again",
 			"EVM MyceliumMailbox is live on Base (receipt in",
 		},
 	},
@@ -269,7 +272,7 @@ var releasePrepDrain = []releasePrepDocGate{
 		rel:            "docs/FULL_PICTURE.md",
 		forbiddenLower: []string{"anvil + myceliummailbox contract", "live-verified against anvil"},
 		requiredClaims: []string{
-			"**EVM MyceliumMailbox is live on Base as of v0.9.0**",
+			"**EVM MyceliumMailbox is live on Base as of v0.19.0**",
 			"The Base EVM delivery → receive → burn →",
 			"`docs/LIVE_NODES.md` §3",
 		},
@@ -396,16 +399,17 @@ func TestReleasePrepDrainGatePolarity(t *testing.T) {
 func TestMailboxDeploymentByAddress(t *testing.T) {
 	const addr = "0xAbCdEf0123456789AbCdEf0123456789AbCdEf01"
 	if _, ok := MailboxDeploymentByAddress(addr); ok {
-		t.Fatal("the empty shipped registry must match nothing")
+		t.Fatal("unknown address matched the shipped registry")
 	}
 	if _, ok := MailboxDeploymentByAddress(""); ok {
 		t.Fatal("an empty address must never match")
 	}
 
+	previous := KnownMailboxDeployments["8453"]
 	KnownMailboxDeployments["8453"] = MailboxDeployment{
 		ChainID: 8453, Address: addr, Default: "vTEST", ReceiptRef: "test",
 	}
-	t.Cleanup(func() { delete(KnownMailboxDeployments, "8453") })
+	t.Cleanup(func() { KnownMailboxDeployments["8453"] = previous })
 
 	got, ok := MailboxDeploymentByAddress(addr)
 	if !ok || got.ChainID != 8453 || got.Default != "vTEST" {
@@ -460,5 +464,20 @@ func TestDefaultMailboxContractLookupGuards(t *testing.T) {
 	}
 	if DefaultMailboxContract(1) != "" {
 		t.Fatal("non-deployed chain must resolve empty")
+	}
+}
+
+func TestBaseMailboxRefusesWrongChain(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"jsonrpc":"2.0","id":1,"result":"0x14a34"}`)
+	}))
+	defer srv.Close()
+	b := NewBackend(srv.URL, "evm", "0x1111111111111111111111111111111111111111")
+	b.SetMailbox(DefaultMailboxContract(8453))
+	_, err := b.PostPayload(context.Background(), b.from, nil, 0)
+	for _, e := range []error{err, mailboxBurn(context.Background(), b, "0")} {
+		if e == nil || !strings.Contains(e.Error(), "requires chain 8453") {
+			t.Fatalf("wrong-chain transaction: %v", e)
+		}
 	}
 }

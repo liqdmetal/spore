@@ -7,14 +7,12 @@
 >
 > | ID | Item | Status |
 > |---|---|---|
-> | A1 | Base mainnet `MyceliumMailbox` deploy | `[ ]` blocked: funded deployer key + Base RPC, then `scripts/preflight-base.sh` → deploy → `KnownMailboxDeployments["8453"]` |
+> | A1 | Base mainnet mailbox | `[x]` Deployed, CLI delivery and auto-burn verified. [Receipts](LIVE_NODES.md) |
 > | A2a | `spore web` EVM mode: `/e2/send` returns unsigned `deliver()` tx, `/e2/recv` scans Inbox logs | `[x]` `-e2-chain evm -evm-rpc -evm-mailbox -evm-address`; verified against a stub JSON-RPC node (chain id 0x2105, ABI calldata decoded back to a JSON pointer, cursor advances past the scanned block, status reports `chain:"evm"`); NOT yet run against Base mainnet |
-> | A2b | Real Base RPC + deployed mailbox round trip | `[ ]` needs A1 |
+> | A2b | Browser wallet round trip through the Base mailbox | `[ ]` CLI verified, browser proof pending |
 > | A3 | Solana second-party confirmation receipt | `[ ]` blocked: a second person's wallet on their own machine |
-> | A4 | Extension panel EVM send flow | `[x]` panel takes `{unsigned}`, queries the wallet's live chain id, refuses on mismatch (banner names both chains, no bubble), submits `eth_sendTransaction` (from = wallet, to = mailbox, data = calldata, value 0x0) and records the wallet txid (`via: evm`, bubble labelled `evm tx`); no-wallet refusal; verified against the mock EIP-6963 provider page (28/28 mock E2E). Real Base wallet round trip still needs A1 |
-> | A2b | Real Base RPC + deployed mailbox round trip | `[ ]` needs A1 |
+> | A4 | Extension panel EVM send flow | `[x]` panel takes `{unsigned}`, queries the wallet's live chain id, refuses on mismatch (banner names both chains, no bubble), submits `eth_sendTransaction` (from = wallet, to = mailbox, data = calldata, value 0x0) and records the wallet txid (`via: evm`, bubble labelled `evm tx`); no-wallet refusal; verified against the mock EIP-6963 provider page (28/28 mock E2E). Real browser wallet round trip tracked in A2b |
 > | A5 | Extension panel EVM receive rendering against a real chain | `[ ]` needs A2b (the panel already renders EVM replies from `/e2/recv` via the shared compactor path; unverified end to end) |
-> | A3 | Solana second-party confirmation receipt | `[ ]` blocked: a second person's wallet on their own machine |
 > | B1 | Zcash shielded memo carrier — feasibility | `[x]` findings below: feasible as a **Zallet wallet-RPC carrier** (like DERO's wallet RPC), not as a pure-Go light client (building the shielded tx needs librustzcash; a light mode would be a Rust sidecar) |
 > | B1a | Zcash E2 carrier | `[x]` Verified Ironwood delivery and body expiry on testnet, blocked-contact handling in local E2 tests and wallet privacy policy with unsigned controls. Testnet only. |
 > | B2 | Namada shielded memo carrier | `[~]` Shielded local v1 and v2 delivery, extension UI, history sync and expiry verified. Public testnet pending. |
@@ -38,12 +36,12 @@ Each candidate answers three questions:
    static single binary (HTTP/JSON-RPC or a simple SDK) is cheap. A chain that
    needs a Rust/JS SDK or a light client sidecar is an architecture decision.
 
-## 1. What shipped (status at v0.18.0)
+## 1. What shipped (status at v0.19.0)
 
 | Carrier | How the pointer travels | Chain data | Status |
 |---|---|---|---|
 | DERO | wallet RPC transfer payload | public | live (mainnet), default |
-| EVM (Base) | `MyceliumMailbox.deliver(to, payload)` calldata | public | Anvil-verified; **Base deployment pending** |
+| EVM (Base) | `MyceliumMailbox.deliver(to, payload)` calldata | public | Live on Base, delivery and burn verified ([receipts](LIVE_NODES.md)) |
 | Solana | `MyceliumMailbox` program instruction data | public | live, mainnet (2026-12-29, SBPF v3) |
 | Nostr | `kind` event content | public | live |
 | Bitcoin | Esplora / tx calldata | public | live |

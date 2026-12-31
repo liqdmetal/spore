@@ -31,7 +31,7 @@ chain means one backend behind that interface — nothing above it changes.
 | Chain | Encrypted payload | Wallet/signer | Fit |
 |---|---|---|---|
 | **DERO** | ✅ native (point-to-point, ring sig) | ✅ `--rpc-server` | **live, mainnet-verified** |
-| **EVM-compatible** | ⚠️ calldata/events public → secure envelope | wallet/signer | **live-verified** (local anvil); `MyceliumMailbox.sol` for busy chains |
+| **EVM-compatible** | ⚠️ calldata/events public → secure envelope | wallet/signer | EVM (live on Base, receipt in docs/LIVE_NODES.md §3) |
 | **Solana** | ⚠️ inbox PDA public → secure envelope | signer keypair | **live, mainnet** (redeployed 2026-12-29) |
 | **Monero** | ⚠️ different model (see §3) | wallet RPC | built, **mock-verified** — pending node sync |
 | **other privacy chains** | varies | varies | same rule: needs the 2 primitives |
@@ -121,7 +121,7 @@ addresses" — the same cross-chain-proof problem as §4.
 
 1. ✅ **The chain seam** — `internal/chain` (Chain + Watch) + `internal/whisper`
    codec. Core has zero chain-specific dependency.
-2. ✅ **Second + third chain** — Go `internal/evm` (live-verified on anvil) and
+2. ✅ **Second + third chain** — Go `internal/evm` (live on Base) and
    Go `internal/solana` (mailbox live on mainnet since 2026-12-29). Proves the seam is real.
 3. ✅ **E2E secure envelope** — `internal/secure` seals EVM/Solana/XMR content
    against public chains.

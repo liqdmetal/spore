@@ -3,6 +3,19 @@
 Release notes per tag, newest first. Binaries are stamped with
 `git describe --tags --always` at build time (`spore version` prints it).
 
+## v0.19.0 — Base mainnet (2026-12-31)
+
+New EVM identities now use the verified MyceliumMailbox on Base (chain 8453). Run `spore init -chain evm -store nostr://relay.damus.io,nos.lol` for a new identity. Existing users can set `evm_mailbox` in config.json without replacing keys. Custom contracts and the explicit opt-out remain available.
+
+- The CLI and web daemon check the network before sending to the shipped mailbox. The web daemon can read the mailbox from the selected identity kit.
+- Nostr retrieval now uses the indexed x tag with a legacy lookup fallback.
+- The mainnet CLI walkthrough verified delivery, decryption, recipient burn and an empty slot. Both wallets need gas. Transaction history and relay copies may remain. Browser wallet validation is still at the simulated stage.
+- Includes experimental carrier work for Zcash, Namada, Zano, Penumbra, Aleo and Aztec. See the network roadmap for test coverage.
+
+[Base setup](https://github.com/liqdmetal/spore/blob/v0.19.0/docs/ONBOARDING.md#base-mainnet) · [Receipts](https://github.com/liqdmetal/spore/blob/v0.19.0/docs/LIVE_NODES.md) · [Network roadmap](https://github.com/liqdmetal/spore/blob/v0.19.0/docs/NETWORK_EXPANSION.md)
+
+Six CLI binaries for Windows, Linux and macOS, each with a SHA-256 checksum. The browser extension is distributed separately from these binaries.
+
 ## v0.18.0 — the browser release (2026-12-30)
 
 Thirteen commits, 45 files, +4,799/−40 vs `v0.17.0`. The extension

@@ -29,7 +29,7 @@ The script downloads from the
 each binary's checksum against the release's `.sha256` files, and only moves
 binaries into place after verification (a failed download never clobbers an
 existing install). Pin a version with `SPORE_RELEASE=vX.Y.Z` — e.g.
-`SPORE_RELEASE=v0.18.0`, the current release (2026-12-30) — the browser release (the MV3 side-panel extension over a local `spore web` daemon; DERO `/wallet/status` + `/wallet/send` routes and a wallet strip; an EIP-1193 / EIP-6963 EVM wallet bridge for Phantom / MetaMask / Rabby; `spore send` labelled LEGACY; `/e2/send` capped at 1 MiB) — built end to end by the GitHub Actions pipeline (see docs/RELEASES.md). (v0.7.0 was the first
+`SPORE_RELEASE=v0.19.0`, the Base mainnet release (2026-12-31). (v0.7.0 was the first
 release shipping the full stack: `spore` for all six platforms and the Rust
 `spore-peer` transport for five of them. Current releases ship `spore` only —
 the E2 direct-body server `cmd/spore-peer` is in-repo Go, built from source.)
@@ -63,7 +63,7 @@ slsa-verifier verify-artifact spore-linux-amd64 \
   --source-uri github.com/liqdmetal/spore --source-tag vTAG
 ```
 
-For the current release, `vTAG` is `v0.18.0`.
+For the current release, `vTAG` is `v0.19.0`.
 
 From a checkout, `bash scripts/release-provenance-verify.sh` runs exactly that against
 the release `docs/RELEASES.md` calls current — `--tag vTAG` pins one, `--all` covers all
@@ -71,10 +71,10 @@ six assets, `--artifacts DIR` verifies a directory you already downloaded. Witho
 `slsa-verifier` it prints why it skipped instead of reporting a check it could not run.
 
 Rebuild and compare instead of trusting: from a checkout,
-`bash scripts/release-reproduce.sh --tag v0.18.0 --artifacts DIR` rebuilds all six
+`bash scripts/release-reproduce.sh --tag v0.19.0 --artifacts DIR` rebuilds all six
 binaries from the tag into a scratch worktree with the Go version go.mod pins (via
 GOTOOLCHAIN) and the workflow's own flags (-trimpath, -ldflags "-s -w -X
-main.version=v0.18.0", CGO_ENABLED=0), then compares each digest with the assets in
+main.version=v0.19.0", CGO_ENABLED=0), then compares each digest with the assets in
 the directory you downloaded. (Measured 2026-12-27 for v0.16.0: six of six published binaries matched
 byte for byte from a Windows amd64 host, so that release is reproducible as well as attested.) Drop `--artifacts` to print the rebuilt digests
 instead; exit 1 names any binary that differs, exit 2 says why it could not check.
@@ -118,7 +118,7 @@ spore demo                           # no chain, no wallet, no network — prove
 Pin a release you have already verified (the variable must reach `sh`, not `curl`):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/liqdmetal/spore/main/scripts/install.sh | SPORE_RELEASE=v0.18.0 sh
+curl -fsSL https://raw.githubusercontent.com/liqdmetal/spore/main/scripts/install.sh | SPORE_RELEASE=v0.19.0 sh
 ```
 
 ### Where state lives (`SPORE_HOME`)
@@ -270,6 +270,31 @@ It prints your pinned-sig (your public signing key). Share `pinned-sig` + `ident
 The card is deliberately named differently: `-bundle` expects a single pre-signed `SPKBundle` (one entry of `batch.json`), so a card named `bundle.json` is an onboarding dead end — the flag rejects it. `readBundle` now names that mistake explicitly and says what to do instead.
 
 After `init`, every `*-e2` command reads `config.json` automatically — you stop retyping `-identity`, `-spk`, `-state-dir`, `-state-key`, `-store`, etc. Explicit flags always win.
+
+## Base mainnet
+
+For a **new** CLI identity on Base mainnet (chain 8453), run this once on each device.
+
+```sh
+spore init -chain evm -store nostr://relay.damus.io,nos.lol
+```
+
+Check that `evm_mailbox` in config.json is `0x02Df32b811760f84F7D85acd359BB2Eb0a570FD7`.
+Existing users can set that field and `chain` to `evm` without regenerating keys.
+Use `-mailbox-contract=` at init to opt out or supply your own contract
+for another network. Never use the Base address on a different chain.
+
+Fund both wallets with Base ETH for gas. The sender pays for delivery and
+the recipient pays to clear the slot. Use a separate low-balance wallet
+per device. Run `spore evm-proxy -rpc https://base-rpc.publicnode.com -listen 127.0.0.1:8555`
+with `SPORE_EVM_PRIVATE_KEY` supplied privately to the proxy process only.
+Keep it on a trusted machine and never expose the signing port.
+
+Exchange signed contacts and single-use bundles out of band before sending.
+Follow [the two-party walkthrough](LIVE_NODES.md) §3, gate 5, using each
+device's own wallet address and loopback RPC. Public relays see encrypted
+bodies. Base exposes addresses, timing and pointer history even after burn.
+The mailbox is nonpayable. With `spore web -e2-chain evm`, the daemon reads the mailbox from the kit selected by `-e2-dir` unless you pass `-evm-mailbox`. Supply `-evm-rpc` and `-evm-address` for your browser wallet. The live proof covers the CLI. The browser flow has only been tested with a simulated wallet.
 
 ## 2. Run your mailbox (your always-on node)
 
@@ -531,7 +556,7 @@ spore panic -confirm        # verifiably shred keys, state, maildb, spool, out-d
 |---|---|---|
 | DERO | ✅ live, mainnet | a funded DERO wallet running `--rpc-server`; native value + pay-with-message |
 | Solana | **live, mainnet** (redeployed 2026-12-29) | Delivery, decryption and burn recorded in the [walkthrough](LIVE_CHAIN_WALKTHROUGH.md). |
-| EVM | 🧪 dev (anvil-verified; mailbox contract deployment pending) | any public EVM RPC + `spore evm-proxy` (loopback local signing — no wallet node needed); pay-with-message on calldata path. Contract delivery + per-chain defaults: LIVE_NODES.md §3 |
+| EVM | ✅ live on Base (deployment receipt: LIVE_NODES.md §3) | any public EVM RPC + `spore evm-proxy` (loopback local signing — no wallet node needed); `spore init -chain evm` now writes the shipped default contract address (opt out with `-mailbox-contract=`); pay-with-message on calldata path |
 | Nostr | 🧪 carrier impl | relay URLs + a Nostr key |
 | Bitcoin | 🧪 carrier impl (signer-injected) | an Esplora-compatible indexer + a signer; `-amount` refused (value not wired) |
 | Cosmos / TON | 🧪 configurable seams | an explicit endpoint profile; `-amount` refused |

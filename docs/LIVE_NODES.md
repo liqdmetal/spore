@@ -1,17 +1,15 @@
-# Live-node spec — verify EVM + Solana + XMR for real
+# Live-chain receipt ledger — EVM, Solana, and XMR
 
-EVM was verified on Anvil. Solana's mailbox was redeployed and verified on mainnet
+EVM is live on Base. Solana's mailbox was redeployed and verified on mainnet
 on 2026-12-29 (§Solana below). XMR settles real payments
 through `bill watch` (§1 and MONERO_SETTLEMENT §8). The E2 carrier round-trip
 `spore msg send/recv -chain xmr` is still open: an 8-byte payment id cannot carry
 the pointer.
-This spec tracks the live nodes that prove each for real, on the Hetzner box
-(YOUR-NODE-HOST) where the DERO node already lives.
+This file holds the EVM deployment receipt and runbook, plus the local-node
+checks for reproducing the carrier tests.
 
 ## Goals / status at a glance
-1. **EVM** — ✅ **live-verified** on a local anvil node (below); **next:
-   `MyceliumMailbox` on Base**, still pending at v0.13.0 (comparison + runbook
-   in §3).
+1. **EVM** — live on Base (chain 8453); deployment receipt published in §3.
 2. **Solana** — ✅ **live on mainnet** since 2026-12-29: program
    `7Qnb44A6Uatp5H9ZbyykyCkFKtcFgqDbMYbhLNxTLqxf`, with one recorded E2
    delivery, decryption and burn receipt
@@ -140,15 +138,18 @@ honest capability. Long-body XMR is a rendezvous integration, separate.
 
 ---
 
-### STATUS: EVM backend LIVE-VERIFIED — 2026-09-05
+### Historical evidence: local EVM backend smoke on Anvil — 2026-09-05
+
+The following raw-calldata round-trip is dated local-node evidence, not the
+MyceliumMailbox deployment proof. The Base contract deployment, two-party
+proof, and receipt are recorded in §3.
 - anvil 1.8.1 (foundry) running on Hetzner `127.0.0.1:8545` (`/var/log/anvil.log`).
 - `spore msg send -chain evm` → txid `0x69f8...9fa` mined in anvil block 1,
   calldata `0x01001068692066726f...` (canonical kind 0x01 text "hi from evm live").
 - `spore msg recv -chain evm` on recipient account decoded it:
   `msg 0x69f8048e4b15be…: hi from evm live`.
-- **internal/evm is now LIVE-VERIFIED** (no longer mock-only). To prove it
-  against a real chain later, point at a funded account on a real EVM RPC —
-  backend logic is identical.
+- This confirms the local raw-calldata backend round-trip; mailbox deployment
+  and live Base verification are evidenced only by the §3 receipt + proof.
 
 ## 2. EVM node / RPC target
 
@@ -168,11 +169,14 @@ locally. Options:
 ### Recommended: anvil (foundry) dev node on Hetzner
 `anvil` is a 10-second local EVM node that pre-funds test accounts and accepts
 `eth_sendTransaction` for them — no faucet, no real chain, but it exercises the
-EXACT same JSON-RPC path the backend uses. This verifies the `internal/evm`
-backend + seam for real (round-trip send/recv) without needing Sepolia funds.
+EXACT same JSON-RPC path the backend uses. This exercises the `internal/evm`
+backend and seam against a local JSON-RPC node; it is not real-chain or
+mailbox deployment evidence.
 
-Then, to prove it against a **real** EVM chain, swap in a funded account later.
-The backend logic is identical; only the RPC endpoint + funded key change.
+This is a reproducible local dev smoke test, not a deployment prerequisite
+or mailbox receipt. The Base MyceliumMailbox deployment and two-party proof
+are published in §3. Keep the local instructions above for backend regression
+checks; any additional real-chain deployment needs its own receipt.
 
 ### Steps (anvil path)
 ```
@@ -728,12 +732,13 @@ landed in block 77489939. Use `-mailbox 0x02Df32b811760f84F7D85acd359BB2Eb0a570F
 on chain 8453. Foundry cast deployed the pinned creation bytes. Two RPCs
 returned the expected runtime Keccak-256
 `0x1e69534e596daeab145b80c3a490b03bf5587ddd0d7d6141ebfb63c9a41a1d83`.
-A release with a default mailbox remains open.
+Default `-mailbox` (config `evm_mailbox`) shipped in: v0.19.0
 
 Gate 5 passed on 2026-12-31 UTC. The recipient retrieved the encrypted
 body from public Nostr relays and decrypted the [first mainnet message](https://basescan.org/tx/0x4e92d33c5be541ac0fb234083190fa9fd6201edf2794e3bbcc0b37abf6af26a1).
 Two RPCs returned a 164-byte JSON pointer in slot 0 at block 77527940
 and empty bytes at block 77527957 after the [recipient's auto-burn](https://basescan.org/tx/0x1a76bace85bbfd9055b68d9e0217a4322a9ad39116e0c5fd29aaf2f5e9ecd9ca).
+The funding transfer, delivery and burn together cost 0.000001931654307687 ETH in fees. Gas varies.
 The inbox length remained 1 and a fresh-state rescan found no message.
 The burn clears current contract storage. Historical calldata, earlier
 state and copies of the encrypted body may remain available.
@@ -823,8 +828,9 @@ The [November 9 closure](https://explorer.solana.com/tx/2QsnFW2VDCQkMGNVQLCTUkUw
    (long text needs the rendezvous work)? Or do you want the rendezvous
    integration speced first?
 
-## Not live-verified: what that means
-EVM was verified locally. Solana's replacement mailbox has two mainnet E2 delivery, decryption and burn receipts (same-host 2026-12-29; two-machine Linux → Windows 2026-12-30 with the published v0.17.0 binaries, one operator). XMR has settled a
+## Remaining unverified backend
+EVM MyceliumMailbox is live on Base (chain 8453; deployment and two-party
+receipts in §3). Solana's replacement mailbox has two mainnet E2 delivery, decryption and burn receipts (same-host 2026-12-29; two-machine Linux → Windows 2026-12-30 with the published v0.17.0 binaries, one operator). XMR has settled a
 real payment through `bill watch` into a receipt whose `tx_proof` a live wallet
 answered `good` for (§1, MONERO_SETTLEMENT §8). What is still not live: `spore
 msg send/recv -chain xmr` as a pointer carrier — an 8-byte payment id cannot

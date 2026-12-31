@@ -1,11 +1,5 @@
 // Package evm: shipped per-chain MyceliumMailbox defaults.
 //
-// v0.9.0 pre-stage for roadmap must-do #3 ("Default -mailbox address wired
-// into per-chain config defaults"). The address itself cannot exist until
-// the Phase B mainnet deployment — so this registry ships EMPTY, with the
-// read path and every guard in place, and deployment day becomes a
-// one-entry commit plus a receipt: fill the entry, run go test, release.
-//
 // The receipt gate is the honest part: an entry without its LIVE_NODES §3
 // citation (and vice versa) fails `go test` — the shipped default and the
 // published receipt can never drift apart, which is the same honesty bar
@@ -32,23 +26,15 @@ type MailboxDeployment struct {
 	ReceiptRef string
 }
 
-// KnownMailboxDeployments holds every shipped default-mailbox address, keyed
-// by decimal chain id. EMPTY until the Phase B Base mainnet deployment
-// publishes its receipt in docs/LIVE_NODES.md §3 — that is the pre-agreed
-// gate, not an oversight.
-//
-// Deployment day fills exactly one entry, e.g.:
-//
-//	"8453": {
-//		ChainID: 8453,
-//		Address: "0x…",
-//		Default: "v0.9.0",
-//		ReceiptRef: "docs/LIVE_NODES.md §3 STATUS / Base mainnet",
-//	},
-//
-// …after pasting the receipt lines into the STATUS block, then flips
-// docs/LIVE_NODES.md's "shipped in" line from <release> to the real one.
-var KnownMailboxDeployments = map[string]MailboxDeployment{}
+// KnownMailboxDeployments is keyed by decimal chain ID.
+var KnownMailboxDeployments = map[string]MailboxDeployment{
+	"8453": {
+		ChainID:    8453,
+		Address:    "0x02Df32b811760f84F7D85acd359BB2Eb0a570FD7",
+		Default:    "v0.19.0",
+		ReceiptRef: "docs/LIVE_NODES.md §3 STATUS / Base mainnet",
+	},
+}
 
 // DefaultMailboxContract returns the shipped default MyceliumMailbox address
 // for an EVM chain id, or "" when none is shipped for that chain (the

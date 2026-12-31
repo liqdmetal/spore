@@ -298,6 +298,9 @@ func mailboxBurn(ctx context.Context, b *Backend, burnKey string) error {
 	if err != nil {
 		return fmt.Errorf("evm mailbox: bad burn key %q: %w", burnKey, err)
 	}
+	if err := b.checkMailboxChain(ctx); err != nil {
+		return err
+	}
 	calldata, err := encodeBurn(b.from, seq)
 	if err != nil {
 		return err

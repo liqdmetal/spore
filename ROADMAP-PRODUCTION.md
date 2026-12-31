@@ -93,7 +93,7 @@ P2 is what lets other people use this without the author in the loop. It is also
 These are meaningful only if P0–P2 are done. They are not part of the floor.
 
 - **DERO L1 mempool catch (1–2s receive).** Nice-to-have latency improvement. Only pursue once the E2 receive path is correct on every live chain; a fast wrong answer is worse than a slow right one.
-- **Mailbox deploy + gas-sponsored delivery.** Makes the EVM path cheaper and more usable for non-technical recipients. Dependent on the mailbox actually burning correctly (P0-3) and sender auth landing (P1-1).
+- **Gas-sponsored EVM mailbox delivery.** The Base MyceliumMailbox deployment and recipient-paid burn proof shipped in v0.19.0 (receipt: `docs/LIVE_NODES.md` §3). Sponsorship remains future work: it would make EVM delivery cheaper and more usable for non-technical recipients, and depends on sender authentication landing (P1-1).
 - **Cross-chain identity proof.** The honest version of this is hard and gated. Do not market "cross-chain messenger" until there is a real identity proof; the current honest story is "same-chain delivery, cross-chain is future work."
 
 ## 8. Sender authentication (T1) — complete

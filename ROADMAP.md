@@ -15,8 +15,7 @@ remaining; it does not re-state live status.*
 - **EVM / Solana** — mailbox delivery + auto-burn after receipt. Solana redeemed
   on mainnet on 2026-12-29 (program `7Qnb44A6Uatp5H9ZbyykyCkFKtcFgqDbMYbhLNxTLqxf`;
   delivery → decryption → burn receipt in `docs/LIVE_CHAIN_WALKTHROUGH.md`).
-  EVM verified on Anvil with the deploy path ready
-  (`spore contract deploy-mycelium`; needs a funded account + solc).
+  EVM live on Base with the deployment receipt published in docs/LIVE_NODES.md §3.
 - **E2 secure layer** (`internal/secure`, `0xE0` envelope) for public chains.
 - **X3DH + Double Ratchet** (`internal/ratchet`, `internal/ratchetwire`, `0xE2`):
   forward-private, post-compromise healing, AAD-bound to the session, ratchet
@@ -185,15 +184,15 @@ where it was.
 
 #### v0.8.0 — shipped: the EVM carrier readied for the wire
 
-The real-chain deployment below slipped to v0.9.0; v0.8.0 ships everything
-that turns the deployment into a funded-key exercise instead of an
-engineering project, plus the settlement and relay hardening that landed
-alongside it:
+At v0.8.0 release time, the real-chain deployment was still planned for
+v0.9.0; the Base deployment later shipped in v0.19.0 (receipt:
+`docs/LIVE_NODES.md` §3). v0.8.0 shipped the EVM signing/config groundwork
+plus the settlement and relay hardening that landed alongside it:
 
 - **EVM:** local EIP-155 tx signing, the `spore evm-proxy` loopback signing
   proxy in front of read-only public RPCs, and the per-chain default
-  MyceliumMailbox config seam (`evm_mailbox`) — addresses to fill in at
-  v0.9.0 deployment time.
+  MyceliumMailbox config seam (`evm_mailbox`) —
+  the Base address later shipped in v0.19.0 (receipt in docs/LIVE_NODES.md §3).
 - **Settlement:** the durable notice outbox — money-first settlement
   commands queue failed counterparty notices and re-announce them, pinned
   by kill -9 crash windows and nine derosim E2E tests.
@@ -205,13 +204,14 @@ alongside it:
 
 #### v0.9.0 — E2 pointer deployment on the EVM mailbox contract
 
-**Goal:** `spore msg send-e2 -to 0x…` works end-to-end on a real EVM chain
-through a deployed `MyceliumMailbox`, with compost-on-delivery proven on that
-chain — turning the EVM row in the carrier matrix from "live-verified (local
-Anvil); deployment pending" into "live, deployment receipt published".
+**Shipped on Base (chain 8453):** `spore msg send-e2 -to 0x…` works
+end-to-end through the deployed `MyceliumMailbox`, with compost-on-delivery
+proven on chain; the receipt and two-party proof are in `docs/LIVE_NODES.md`
+§3. The carrier-matrix EVM row now reads "live; Base deployment receipt
+published".
 
-Everything hard about this is already built and pinned; what remains is
-pointing it at a funded account on a real chain and publishing the evidence.
+The Base deployment, two-party proof, and receipt-backed default shipped in v0.19.0; their canonical evidence is in docs/LIVE_NODES.md §3.
+See docs/LIVE_NODES.md §3 for measured fees and limits.
 
 **Already in-repo (built, tested, pinned):**
 
@@ -223,13 +223,15 @@ pointing it at a funded account on a real chain and publishing the evidence.
   encoding, log decode, `read(to,seq)`, and `burn(to,seq)` wired through
   `chain.Watch`'s auto-burn (burn failure never fails a delivery). Verified
   on Anvil end-to-end, including the post-burn empty-slot compost proof.
-  The raw-calldata path stays the default and the payable one; `-mailbox`
-  selects the contract path.
+  The raw-calldata path remains payable when no mailbox is configured;
+  the shipped Base config default selects the non-payable mailbox-contract
+  path, where the CLI refuses `-amount` rather than underpaying.
 - **The deploy path:** `spore contract deploy-mycelium` signs and broadcasts
   the EIP-155 creation tx itself (hand-rolled over btcec, no go-ethereum
   dependency; signing + address derivation pinned byte-for-byte against
   go-ethereum vectors) and verifies code before printing the `-mailbox`
-  address. Only remaining dependency: a funded EVM account on a real chain.
+  address. Base deployment receipt and address:
+  docs/LIVE_NODES.md §3.
 - **Pinned creation bytecode:** `tools/mycelium.bin` is real solc v0.8.26
   output of the documented pipeline, held in place by
   `TestPinnedMyceliumBytecode`, `TestDeployTxCarriesPinnedMyceliumCode`, and
@@ -251,35 +253,26 @@ pointing it at a funded account on a real chain and publishing the evidence.
   delivered pointer in the mailbox slot while the legacy `msg recv` path
   burned correctly.
 
-**v0.9.0 must do:**
+**v0.19.0 deployment status:**
 
-1. **Deploy for real.** Choose the chain (a cheap L2 is the honest first
-   target — pointer txs are small and frequent), fund a key, run
-   `spore contract deploy-mycelium` against its RPC, and record the txid +
-   contract address in `docs/LIVE_NODES.md` as the deployment receipt.
-2. **Two-party E2E on the deployed mailbox.** A → B `send-e2` with
-   `-mailbox <deployed>` and a `-store` of the test's choosing; B receives,
-   acks, `chain.Watch` burns, and the on-chain slot is verified empty. The
-   Anvil proof, repeated where it counts.
-3. **Publish the addresses.** `-mailbox` is a flag today, not a default —
-   ship default contract addresses per supported chain (config defaults /
-   `spore init` output) so `send-e2` works without retyping it.
-4. **Honest fee + limit notes.** Document per-chain gas reality for
-   deliver/burn, and keep the value-carriage rule as-is: calldata is
-   payable, the contract path is not — refuse `-amount` there rather than
-   silently underpaying.
-5. **(Stretch, not the gate)** pay-with-message through the contract path —
-   needs a `payable deliver` variant or a value-forwarding pattern. Kept out
-   of the done-bar on purpose so the core deployment is not hostage to it.
+1. **Deployed on Base (chain 8453).** `MyceliumMailbox` creation receipt
+   is in `docs/LIVE_NODES.md` §3.
+2. **Two-party E2E proven on Base.** A → B `send-e2` → receive →
+   auto-burn → empty-slot proof is recorded in §3.
+3. **Default mailbox address shipped.** `spore init -chain evm` writes
+   the receipt-backed Base default; the explicit opt-out remains available.
+4. **Fees and limits:** see docs/LIVE_NODES.md §3 for the measured round trip.
+5. **(Stretch, not shipped)** pay-with-message through the contract path;
+   this remains outside the deployment done-bar.
 
-**Done when:**
+**Done in v0.19.0:**
 
-- [ ] `MyceliumMailbox` deployed on a real EVM chain; creation txid + address
+- [x] `MyceliumMailbox` deployed on a real EVM chain; creation txid + address
       published in `docs/LIVE_NODES.md` and reflected in the carrier matrix.
-- [ ] Two-party `send-e2` → receive → auto-burn proven against that
+- [x] Two-party `send-e2` → receive → auto-burn proven against that
       deployment, with the burned slot verified empty on-chain.
-- [ ] Default `-mailbox` address wired into per-chain config defaults.
-- [ ] CARRIER_MATRIX + README EVM rows updated to "live" with the same
+- [x] Default `-mailbox` address wired into per-chain config defaults.
+- [x] CARRIER_MATRIX + README EVM rows updated to "live" with the same
       honesty standard as the DERO/Solana rows.
 
 Deliberately **not** in v0.9.0: cross-chain identity proof (item #10 below).
@@ -291,7 +284,7 @@ the ratchet is X3DH as today; cross-chain rendezvous is its own later gate.
 | 1 | **Finish escrow + swap UX in chat** | **HTLC close and dex settlements are both in-thread.** Escrow: `msg escrow claim/refund` (see shipped notes). Swap: `msg dex swap|wrap|unwrap` invoke RelayDEX/RelayWrappedDero and announce via `spore/dex/v1` envelopes; `msg dex fees` publishes the in-contract rake (90/10 LP/treasury, atomic swaps free) per docs/BUSINESS.md. Contract IDs now have a real config seam (`SPORE_SAP_HTLC_SC/DEX_SC/WDERO_SC` env) with local refusals — previously `sap.HTLCContractID` was never seeded, so the HTLC fund path sent an empty SCID. **Two-party soak shipped:** `spore derosim serve` (wallet-RPC simulator with honest RelayHTLC/RelayDEX/RelayWrappedDero semantics — hash-verified claims, expiry refunds, constant-product min-out, 1:1 wrap mint/burn) + `scripts/escrow_dex_soak.sh` drive real CLI processes both sides through bootstrap → fund→claim → fund→refund → swap → wrap/unwrap → receipts-ledger + web-card checks (31 green). The soak forced the swap input leg into existence: `msg dex swap -amount <n><ta-token>` (was a zero-deposit invoke that moved nothing). |
 | 2 | **Tokenized search execution** — **shipped** | `maildb.Search` now prefilters through the inverted index (`PositionsContaining`: one vocabulary scan unions the positions of tokens containing any query term — a provable superset under substring semantics), the index is rebuilt on `Open` so search survives restart, `Purge` rebuilds it so compaction can never misalign positions, and `mail search` gained `-any`/`-not` OR/NOT flags. Exact `matchesQuery` semantics are unchanged and pinned by equivalence tests. |
 | 3 | **Bitcoin/TON value carriage** | Their `PostPayload` discards the amount hint today, so `-amount` is refused on them. Real support needs Bitcoin dust-output + fee/UTXO wiring and a TON value-bearing message. |
-| 4 | **Deploy `MyceliumMailbox.sol`** | The deploy path is now in-repo: `spore contract deploy-mycelium` signs and broadcasts the EIP-155 creation tx itself (hand-rolled over btcec, no go-ethereum dep; signing + address derivation pinned byte-for-byte against go-ethereum vectors, happy path stub-node-tested) and verifies code before printing the `-mailbox` address. Still gated on: a funded EVM account on a real chain. The solc creation bytecode is now **committed and pinned**: `tools/mycelium.bin` is the real solc v0.8.26 output of the documented pipeline, held in place by `TestPinnedMyceliumBytecode` (sha256 + solc-shape checks: constructor prologue, embedded-runtime size consistency, solc metadata marker), `TestDeployTxCarriesPinnedMyceliumCode` (the signed creation tx the deploy path broadcasts must embed the pinned bytes exactly), and `TestSolcRecompileMatchesPinned` (re-runs the pipeline from the repo root — solc metadata is path-sensitive — and byte-diffs; skips where solc 0.8.26 isn't installed). Regenerating artifact + pins is a deliberate paired act. **v0.9.0 target — detailed plan in the subsection above.** |
+| 4 | **Deploy `MyceliumMailbox.sol`** | The deploy path is now in-repo: `spore contract deploy-mycelium` signs and broadcasts the EIP-155 creation tx itself (hand-rolled over btcec, no go-ethereum dep; signing + address derivation pinned byte-for-byte against go-ethereum vectors, happy path stub-node-tested) and verifies code before printing the `-mailbox` address. Deployed on Base; receipt and two-party proof are in docs/LIVE_NODES.md §3. The solc creation bytecode is now **committed and pinned**: `tools/mycelium.bin` is the real solc v0.8.26 output of the documented pipeline, held in place by `TestPinnedMyceliumBytecode` (sha256 + solc-shape checks: constructor prologue, embedded-runtime size consistency, solc metadata marker), `TestDeployTxCarriesPinnedMyceliumCode` (the signed creation tx the deploy path broadcasts must embed the pinned bytes exactly), and `TestSolcRecompileMatchesPinned` (re-runs the pipeline from the repo root — solc metadata is path-sensitive — and byte-diffs; skips where solc 0.8.26 isn't installed). Regenerating artifact + pins is a deliberate paired act. **Shipped on Base (v0.19.0).** |
 | 5 | **Solana cross-wallet delivery** — **shipped** | Redeployed the fixed SBPF v3 program on mainnet 2026-12-29 (`7Qnb44A6Uatp5H9ZbyykyCkFKtcFgqDbMYbhLNxTLqxf`) and recorded delivery, decryption and burn in `docs/LIVE_CHAIN_WALKTHROUGH.md`. Same-host endpoints; no two-machine run yet. |
 | 6 | **XMR live-verify** | Pruned `monerod` syncing; needs a real `monero-wallet-rpc`. Scope stays short-signal + off-chain rendezvous (no native payload encryption, no E2 pointer). |
 | 7 | **L1 mempool catch (~1–2s)** | Rust scanner on derohe-rs watches the node txpool and decrypts before mining. |

@@ -1,10 +1,5 @@
 package main
 
-// Tests for the v0.9.0 pre-stage: `spore init` resolving the shipped
-// per-chain default mailbox address (must-do #3). The registry ships EMPTY
-// (no receipt yet), so the shipped-default branch is exercised by injecting
-// a fake entry — with t.Cleanup restoring emptiness so the receipt-gate test
-// in internal/evm stays vacuously true.
 import (
 	"flag"
 	"os"
@@ -16,16 +11,15 @@ import (
 )
 
 // withShippedBaseDefault injects a Base-mainnet entry into the shipped
-// registry for the duration of one test and restores emptiness after.
+// registry for the duration of one test and restores the original entry after.
 func withShippedBaseDefault(t *testing.T, addr string) {
 	t.Helper()
-	evm.KnownMailboxDeployments["8453"] = evm.MailboxDeployment{
+	shippedMailbox(t, "8453", evm.MailboxDeployment{
 		ChainID:    8453,
 		Address:    addr,
 		Default:    "vTEST",
 		ReceiptRef: "test-only (injected)",
-	}
-	t.Cleanup(func() { delete(evm.KnownMailboxDeployments, "8453") })
+	})
 }
 
 func initIntoTempHome(t *testing.T, args ...string) *Config {
@@ -73,12 +67,14 @@ func TestInitNeverShipsDefaultForNonEVMChains(t *testing.T) {
 	}
 }
 
-func TestInitShipsNothingWhileRegistryIsEmpty(t *testing.T) {
-	// Current reality: no receipt, empty registry, evm init behaves exactly
-	// as before this pre-stage (no silent claims).
+func TestInitBaseMainnetDefault(t *testing.T) {
 	cfg := initIntoTempHome(t, "-chain", "evm")
-	if cfg.EVMMailbox != "" {
-		t.Fatalf("empty registry must ship no default: got %q", cfg.EVMMailbox)
+	var web webE2
+	if err := web.setEVMFromKit(cfg.Dir, "http://127.0.0.1:8545", "", evmTestAddress); err != nil || !strings.EqualFold(web.evmMailbox, cfg.EVMMailbox) {
+		t.Fatalf("web kit mailbox %q: %v", web.evmMailbox, err)
+	}
+	if cfg.EVMMailbox != "0x02Df32b811760f84F7D85acd359BB2Eb0a570FD7" {
+		t.Fatalf("unexpected Base mailbox: %q", cfg.EVMMailbox)
 	}
 }
 

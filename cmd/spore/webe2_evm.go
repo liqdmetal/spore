@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -31,6 +32,19 @@ type webEVMUnsigned struct {
 	To      string `json:"to"`
 	Data    string `json:"data"`
 	Value   string `json:"value"`
+}
+
+func (e *webE2) setEVMFromKit(dir, rpc, mailbox, address string) error {
+	if mailbox == "" {
+		cfg, err := LoadConfig(filepath.Join(dir, "config.json"))
+		if err != nil {
+			return err
+		}
+		if cfg != nil {
+			mailbox = cfg.EVMMailbox
+		}
+	}
+	return e.setEVM(rpc, mailbox, address)
 }
 
 // setEVM turns on the EVM carrier for the browser E2 routes. All three values
@@ -93,6 +107,9 @@ func (e *webE2) sendEVM(ctx context.Context, to, msg string) (*webEVMUnsigned, s
 	}
 	if !cid.IsUint64() {
 		return nil, "", fmt.Errorf("evm: chain id %s does not fit uint64", cid)
+	}
+	if d, ok := evm.MailboxDeploymentByAddress(e.evmMailbox); ok && d.ChainID != cid.Uint64() {
+		return nil, "", fmt.Errorf("mailbox requires chain %d, RPC reports %s", d.ChainID, cid)
 	}
 	return &webEVMUnsigned{
 		ChainID: cid.Uint64(),

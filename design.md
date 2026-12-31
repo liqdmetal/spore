@@ -109,9 +109,9 @@ inboxes that store envelopes; the program/contract never holds a key.
   live, bodies survive restart (DiskStore). Whisper, rendezvous, and longmsg are
   unit-tested green (incl. wrong-key + tamper rejection). Channel box + web chat
   build.
-- **EVM** — `internal/evm` **live-verified** on a local anvil node (round-trip
-  send/recv; calldata carries the m³ envelope). `MyceliumMailbox.sol` written,
-  not yet deployed.
+- **EVM** — `internal/evm` **live on Base** (chain 8453): `MyceliumMailbox.sol`
+  deployed and two-party proven; deployment receipt + runbook in
+  `docs/LIVE_NODES.md` §3.
 - **Solana** — `internal/solana` + BPF mailbox program **deployed and
   live-verified on mainnet** (program `4a3DB9nd5q37nCJbgTSDaNML8Vn5nCJNAuJUHpMNmXpa`,
   v3, the backend default; cross-wallet delivery verified 2026-09-05).
@@ -120,7 +120,8 @@ inboxes that store envelopes; the program/contract never holds a key.
   syncing (~60%) on the Hetzner node; live-verify needs a real
   `monero-wallet-rpc`.
 
-See `README.md` (authoritative chain-status table) and `WHISPER.md` (the
+See `README.md` (authoritative chain-status table), `docs/LIVE_NODES.md` §3
+(the EVM deployment receipt + runbook), and `WHISPER.md` (the
 no-relay unicast architecture) for details.
 
 ## Live carrier evidence and current send policy

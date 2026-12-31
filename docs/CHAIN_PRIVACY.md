@@ -8,7 +8,7 @@ Spore E2 puts a pointer on the carrier and an encrypted message body in a separa
 |---|---|
 | DERO | Live on mainnet. The native payload encrypts the pointer. Transaction timing remains visible and observers may infer the participants. The transaction persists. |
 | Solana | Live on mainnet since December 29, 2026 (redeployed after the November 9 closure). Wallets, inbox activity and instruction data are public. A successful burn clears the current slot’s payload. Transaction history survives. |
-| EVM | The mailbox has been exercised locally on Anvil. Base deployment is pending. Addresses, fees and calldata are public. A mailbox burn clears current storage. Direct calldata persists. |
+| EVM | Base mainnet delivery and recipient auto-burn are [verified](LIVE_NODES.md). Addresses, fees and calldata are public. A mailbox burn clears current storage. Direct calldata persists. |
 | Bitcoin | The OP_RETURN pointer and the transaction’s inputs and outputs are public and permanent. Indexers can see lookup patterns. |
 | Cosmos | Treat configured memo and message fields as public. Retention depends on the chain and its indexers. |
 | TON | Addresses and comment or payload fields can be indexed. Spore offers no general deletion mechanism. |

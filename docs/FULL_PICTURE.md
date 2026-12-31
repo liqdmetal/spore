@@ -49,10 +49,9 @@ KEYPING       phone holds keys, signs/decrypts locally; your node is a blind
 | **Relay fabric hop** | a community/anon relay | a relay, then to your node | relay sees ciphertext + dest, not you |
 | **Hosted service (Model B)** | a service | the service's node/mailbox | content E2E; service sees traffic + timing |
 
-## What's real and shipped (v0.3.0)
+## What's real and shipped (initially documented v0.3.0; status updated for v0.19.0)
 - **Multi-chain** `spore msg send/recv/send-long/keygen -chain dero|evm|xmr|solana`
-- **DERO** live mainnet · **Solana** live on mainnet (redeployed 2026-12-29) · **EVM**
-  anvil + MyceliumMailbox contract · **XMR** payment settlement only
+- **DERO** live mainnet · **Solana** live on mainnet (redeployed 2026-12-29) · **EVM MyceliumMailbox is live on Base as of v0.19.0** · **XMR** payment settlement only
 - **Multi-device sync**: encrypted `e2-device` export/import with a local
   collision guard; conflicted sessions fail closed until replaced.
 - **Home/hosted mailbox**: `spore mailbox host` — always-on shared ciphertext
@@ -63,8 +62,9 @@ KEYPING       phone holds keys, signs/decrypts locally; your node is a blind
   from the mailbox contract/account (`burn()`) the moment it's delivered —
   `-auto-burn=false` to keep it instead. DERO's native message field and
   off-chain long bodies were already ephemeral; this closes the same gap
-  for EVM/Solana mailbox storage. Live-verified against anvil: deliver →
-  receive → burn → re-query proves the on-chain slot is empty.
+  for EVM/Solana mailbox storage. The Base EVM delivery → receive → burn →
+  re-query proof confirms the on-chain mailbox slot is empty; two-party
+  evidence and receipt are in `docs/LIVE_NODES.md` §3.
 - **`spore status`** — connection-health HUD
 - **Hardened**: E2E envelope random-nonce fix, adversarial tests, 19 pkgs green
 

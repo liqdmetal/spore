@@ -5,7 +5,7 @@ point**: a whisper rides a real DERO transaction, encrypted end-to-end by
 DERO. There is no server, no box, no operator in the middle — but that means
 **each person runs their own endpoint**. This guide is the 5-minute friend path.
 
-> DERO is live. Solana's mailbox is live on mainnet again (redeployed 2026-12-29). EVM mailbox delivery was verified on Anvil.
+> DERO is live. Solana's mailbox is live on mainnet again (redeployed 2026-12-29). EVM MyceliumMailbox is live on Base.
 > See the [privacy guide](CHAIN_PRIVACY.md). XMR supports settlement
 > only.
 
@@ -25,8 +25,8 @@ DERO. There is no server, no box, no operator in the middle — but that means
 > <chain RPC> -listen 127.0.0.1:8555` is a loopback signing proxy in front of
 > any public RPC — it signs your txs locally and forwards everything else,
 > so your `spore` commands point at `http://127.0.0.1:8555` instead of the
-> chain. Contract delivery + per-chain defaults:
-> [`LIVE_NODES.md` §3](LIVE_NODES.md).
+> chain. Contract delivery + per-chain defaults are documented in LIVE_NODES §3;
+> EVM MyceliumMailbox is live on Base (receipt in §3).
 
 ## Step 1 — wallet setup (once)
 

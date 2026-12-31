@@ -607,7 +607,7 @@ func webchat(args []string) {
 	walletPath := fs.String("test-wallet", "", "trusted local Namada/Penumbra lab or Zano testnet wallet adapter")
 	e2chain := fs.String("e2-chain", "dero", "E2 carrier for the browser routes: dero (default; daemon signs via -wallet-rpc) or namada/zano/penumbra (-test-wallet, or -zano-config for native Zano testnet) or evm (browser wallet signs an unsigned deliver() tx)")
 	evmRPC := fs.String("evm-rpc", "", "evm: JSON-RPC endpoint (e.g. https://mainnet.base.org)")
-	evmMailbox := fs.String("evm-mailbox", "", "evm: deployed MyceliumMailbox contract address (0x…)")
+	evmMailbox := fs.String("evm-mailbox", "", "evm: mailbox override (defaults to evm_mailbox from the E2 directory)")
 	evmAddress := fs.String("evm-address", "", "evm: this identity's EVM address (0x…) — Inbox logs addressed to it are read")
 	_ = fs.Parse(args)
 
@@ -675,7 +675,7 @@ func webchat(args []string) {
 			}
 		case "dero":
 		case "evm":
-			if err := loaded.setEVM(*evmRPC, *evmMailbox, *evmAddress); err != nil {
+			if err := loaded.setEVMFromKit(*e2dir, *evmRPC, *evmMailbox, *evmAddress); err != nil {
 				log.Fatalf("web: e2: %v", err)
 			}
 			log.Printf("web: E2 carrier = evm (mailbox %s, address %s)", loaded.evmMailbox, loaded.evmAddress)
