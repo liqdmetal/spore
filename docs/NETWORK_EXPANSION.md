@@ -159,7 +159,7 @@ Bob recovered a v1 pointer from the wallet, checked the sender identity and decr
 
 The [structured adapter](../tools/test-wallet/README.md#penumbra-messenger) recovered a 151-character pointer. A separate block check matched the wallet transaction ID to the SHA-256 digest of the 2,453-byte raw transaction. Neither the literal prefix nor the test plaintext appeared in those bytes. Alice's wallet returned zero incoming messages. Bob's repeat poll and cold restart produced zero duplicates. An independent wallet scanned through height 117 without finding the memo. These checks do not establish anonymity, deletion of cached bodies or safety for public funds.
 
-The optional [SQLite inbox](../tools/test-wallet/README.md#penumbra-scan-recovery) checkpoints complete pages. A simulated interruption during a 1,500-block scan verified rollback, replay and wallet isolation. Next, replay both existing receipts through the cache on the original node and check for a reachable public testnet. Retain the lab-only chain restriction.
+The optional [SQLite inbox](../tools/test-wallet/README.md#penumbra-scan-recovery) checkpoints complete pages. A simulated interruption during a 1,500-block scan verified rollback, replay and wallet isolation. On the original isolated chain, Bob's first cached list requested height 100 onward and returned only the v2 receipt at 112. Fresh adapter processes then requested height 1 onward and recovered both original transaction IDs at 34 and 112. The checkpoint advanced from 126 to 129 with exactly two stored rows throughout. This read-only replay did not fetch bodies or submit another transfer. Public testnet availability remains open. Keep the lab-only chain restriction.
 
 ### B4b. Aleo and Aztec offline prototypes
 
