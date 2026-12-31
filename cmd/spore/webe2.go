@@ -137,6 +137,11 @@ func (e *webE2) prepareSend(ctx context.Context, to, msg string) (addr string, r
 	if err != nil {
 		return "", nil, "", err
 	}
+	if e.testWallet != nil && e.testWallet.native != nil {
+		if err := e.testWallet.native.CheckRecipient(addr); err != nil {
+			return "", nil, "", err
+		}
+	}
 	if pinned == "" {
 		return "", nil, "", fmt.Errorf("no pinned sig known for %s — the sender must save it once, e.g. `spore msg mail add -invite <token>`; Spore will not guess your trust anchor", to)
 	}

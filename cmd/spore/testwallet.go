@@ -19,7 +19,10 @@ import (
 
 // A trusted local wallet owns signing, node selection and the test payment.
 // Only the canonical encrypted-note memo or wallet comment crosses stdin.
-type testWallet struct{ network, path string }
+type testWallet struct {
+	network, path string
+	native        *zano.Testnet
+}
 type walletRequest struct {
 	Network string `json:"network"`
 	Action  string `json:"action"`
@@ -50,7 +53,7 @@ func newTestWallet(network, path string) (*testWallet, error) {
 	if err != nil || !info.Mode().IsRegular() {
 		return nil, errors.New("test wallet executable missing")
 	}
-	return &testWallet{network, path}, nil
+	return &testWallet{network: network, path: path}, nil
 }
 func (w *testWallet) Name() string { return w.network }
 func (w *testWallet) carrier() ratchetwire.ChainCarrier {
@@ -85,6 +88,10 @@ func (w *testWallet) call(ctx context.Context, q walletRequest) (walletReply, er
 	return r, nil
 }
 func (w *testWallet) Address(ctx context.Context) (string, error) {
+	if w.native != nil {
+		a, _, err := w.native.Status(ctx)
+		return a, err
+	}
 	r, err := w.call(ctx, walletRequest{Action: "status"})
 	if err == nil && r.Address == "" {
 		err = errors.New("test wallet address missing")
@@ -92,6 +99,10 @@ func (w *testWallet) Address(ctx context.Context) (string, error) {
 	return r.Address, err
 }
 func (w *testWallet) Height(ctx context.Context) (uint64, error) {
+	if w.native != nil {
+		_, h, err := w.native.Status(ctx)
+		return h, err
+	}
 	r, err := w.call(ctx, walletRequest{Action: "status"})
 	return r.Height, err
 }
@@ -103,6 +114,9 @@ func (w *testWallet) PostPayload(ctx context.Context, to string, p chain.Payload
 	var zero chain.PostResult
 	if hint > 1 || to == "" || strings.ContainsAny(to, " \t\r\n") {
 		return zero, errors.New("invalid test payment or address")
+	}
+	if w.native != nil {
+		return w.native.Post(ctx, to, p)
 	}
 	q := walletRequest{Action: "post", To: to}
 	var err error
@@ -130,6 +144,9 @@ func (w *testWallet) PostPayload(ctx context.Context, to string, p chain.Payload
 	return chain.PostResult{TxID: r.ID}, nil
 }
 func (w *testWallet) ListIncoming(ctx context.Context, min uint64) ([]chain.Incoming, error) {
+	if w.native != nil {
+		return w.native.ListIncoming(ctx, min)
+	}
 	r, err := w.call(ctx, walletRequest{Action: "list", Min: min})
 	if err != nil {
 		return nil, err

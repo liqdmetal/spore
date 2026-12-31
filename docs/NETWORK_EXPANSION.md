@@ -18,8 +18,9 @@
 > | B1 | Zcash shielded memo carrier — feasibility | `[x]` findings below: feasible as a **Zallet wallet-RPC carrier** (like DERO's wallet RPC), not as a pure-Go light client (building the shielded tx needs librustzcash; a light mode would be a Rust sidecar) |
 > | B1a | Zcash E2 carrier | `[x]` Verified Ironwood delivery and body expiry on testnet, blocked-contact handling in local E2 tests and wallet privacy policy with unsigned controls. Testnet only. |
 > | B2 | Namada shielded memo carrier | `[~]` Shielded local v1 and v2 delivery, extension UI, history sync and expiry verified. Public testnet pending. |
-> | B3 | Zano wallet comment carrier | `[~]` Public testnet v1 and v2 delivery, extension UI, history sync, blocking, expiry and pagination verified. |
-> | B4 | Penumbra / Aleo / Aztec | `[ ]` watch-only: needs the sidecar architecture decision first |
+> | B3 | Zano wallet comment carrier | `[x]` Testnet scope complete. Native Go v2 send and receive, extension UI, history sync, blocking, expiry and pagination verified. Mainnet disabled. |
+> | B4a | Penumbra shielded transaction memo | `[~]` Local shielded v1 delivery verified with two disposable wallets. Structured wallet integration and v2 live round trip pending. |
+> | B4b | Aleo / Aztec | `[ ]` Watch for stable sidecar interfaces. |
 > | C1 | EVM chains beyond Base (same contract, one deploy per chain id) | `[ ]` after A1 |
 > | D1 | `derohe-rs` `wasm-light-client` address/key check in the extension | `[ ]` optional |
 > | D2 | Multi-device E2 over the EVM backend | `[ ]` after A2b |
@@ -75,13 +76,13 @@ spore, hides who paid whom.
 |---|---|---|---|---|---|
 | **Zcash** (shielded memo) | 512 bytes | Orchard/Sapling shielded pool | **M** | Pure-Go possible (lightwalletd gRPC or a Go ZIP-302 lib; no CGO) | `zcashd`/lightwalletd JSON-RPC is gRPC (HTTP/2). A pure-Go client is feasible but adds a dependency tree. Most mature shielded memo in the set. |
 | **Namada** | 512-byte `memo` field on a shielded transfer | MASP shielded transfers | **M** | Tendermint/CometBFT JSON-RPC + a transparent/shielded tx builder — Namada tx building is not JSON-only; needs a Rust SDK or a shielded sidecar | Requires a custom shielded output. The regular memo is public. |
-| **Penumbra** | encrypted memo on a shielded note | Shielded notes (authority + nullifiers) | **L** | Needs the Penumbra view-service (Rust) as a sidecar; Go cannot do the proofs | Good privacy; heavy operational footprint. |
+| **Penumbra** | encrypted transaction memo | Shielded notes (authority + nullifiers) | **L** | Local pcli bridge verified. Keep proof construction in the Rust wallet | Good privacy; heavy operational footprint. |
 | **Aleo** | encrypted record payload | Encrypted records (snarkVM) | **L** | snarkVM is Rust; records are decrypted client-side | Record-oriented, not a memo; a very different integration. |
 | **Aztec** | private logs / private events | Private state in the Aztec network | **L+** | Noir + PXE (TypeScript) sidecar; testnet-era | The strongest "private logs" story, the furthest from a static Go binary. Watch, do not build yet. |
 | **Zano** | wallet comment | Encrypted transaction extra | **M** | Small C++ wallet RPC; an HTTP daemon like DERO's wallet RPC | Easiest to reuse the DERO wallet-RPC pattern; small ecosystem. |
 
 Recommended order inside Phase B: **Zcash → Namada → Zano**, then re-evaluate
-Penumbra/Aztec/Aleo once the sidecar architecture question is settled.
+Aleo and Aztec after validating the Penumbra wallet interface.
 
 ### B1 findings — Zcash shielded memo (desk pass, no live run)
 
@@ -146,13 +147,25 @@ The lab reader checked the batch against block results and scanned the MASP outp
 
 The first harness used a shared store and a visible transparent source. A follow-up on the same lab chain at height 392 used a shielded source and MASP fee payment. Batch `01468D2828727BEB709137E54128F98A602445331518A6048B8F507703274E21` moved 0.2 NAM to Bob with a 1 NAM fee. Alice's shielded balance fell from 3 to 1.8 and Bob's rose from 2 to 2.2. Both transparent balances stayed at 50. Bob recovered one pointer from two outputs. No Housefire or mainnet claim is implied.
 
+### B4a. Penumbra local shielded memo
+
+The [official testnet guide](https://guide.penumbra.zone/dev/testnet) lists two public endpoints. Neither hostname resolved on the lab rig. The [isolated walkthrough](../tools/test-wallet/README.md#penumbra-isolated-lab) used digest-checked [v2.0.6 binaries](https://github.com/penumbra-zone/penumbra/releases/tag/v2.0.6), CometBFT 0.37.16 and fresh disposable wallets. The Go codec supports v1 and v2 canonical text pointers. Use a dedicated transfer to a single recipient. The wallet memo is transaction-wide and the return address is not a Spore identity pin.
+
+Each of two independent one-validator networks confirmed one 1-penumbra transfer of genesis-allocated lab funds. The first receipt at height 34 was `f38e0298f6a216698fa73257cbbce122dd28ca60182a1583b1c2d9fbeea7180d`. An unrelated wallet scanned through height 62 without receiving the memo. The repeat using the checked-in bridge confirmed at height 2 with `1c49c96e84db47f9ad41040d531a3dfeef4c0dc303131e90e2ac107f667c25f9`. Both wallet hashes matched the raw block transactions and neither transaction contained the literal Spore prefix. This limited check cannot establish metadata privacy.
+
+Bob recovered a v1 pointer from the wallet, checked the sender identity and decrypted the matching random message. The two Go endpoints shared a memory store. Expiry was checked by supplying the deadline to the reader. These were lab tests only. Next, replace CLI table parsing with a structured view service, test multi-output filtering and use independent Iroh stores for v2 before exposing a Messenger route.
+
 ### B3. Zano wallet comments
 
 The [wallet transfer handler](https://github.com/hyle-team/zano/blob/63dc5b2915f8783911735ce0be66d70d91068a7d/src/wallet/wallet_rpc_server.cpp#L749-L754) adds a comment to transaction extra. The [payload visitor](https://github.com/hyle-team/zano/blob/63dc5b2915f8783911735ce0be66d70d91068a7d/src/currency_core/currency_format_utils.cpp#L1950-L1955) encrypts that field. Use a single recipient and no payment ID. The [wallet RPC map](https://github.com/hyle-team/zano/blob/63dc5b2915f8783911735ce0be66d70d91068a7d/src/wallet/wallet_rpc_server.h#L133-L135) flags older history methods as legacy or incompatible with some post-HF6 transactions.
 
-The offline decoder consumes one `get_recent_txs_and_info3` result. The proposed comment is `spore:e2:` plus unpadded base64url of the canonical pointer (108 or 151 ASCII bytes). It requires a mined, non-service, non-mining transfer with one positive incoming subtransfer. It ignores wallet-provided remote addresses for authentication. The built-in Go history reader is read-only. Test sends require the explicit external wallet adapter below.
+The offline decoder consumes one `get_recent_txs_and_info3` result. The comment is `spore:e2:` plus unpadded base64url of the canonical pointer (108 or 151 ASCII bytes). It requires a mined, non-service, non-mining transfer with one positive incoming subtransfer. It ignores wallet-provided remote addresses for authentication. The [native Zano testnet client](../tools/test-wallet/README.md#native-zano-testnet) reads directly from simplewallet and enables fixed test payments only with an explicit recipient. The external wallet adapter remains available.
 
-The read-only Go client requires a literal loopback address and a JWT secret. It signs each request using the [wallet authentication format](https://docs.zano.org/docs/build/exchange-guidelines/jwt-guide/), refuses redirects and scans up to 10,000 history entries in pages of 50. A stub verifies the signature and body hash, fresh salts, pagination past irrelevant transfers and refusal of incomplete history. Run `go test -race ./internal/zano`.
+The Go client requires a literal loopback address and a JWT secret. It signs each request using the [wallet authentication format](https://docs.zano.org/docs/build/exchange-guidelines/jwt-guide/), refuses redirects and scans up to 10,000 history entries in pages of 50. A stub verifies the signature and body hash, fresh salts, pagination past irrelevant transfers and refusal of incomplete history. Run `go test -race ./internal/zano`.
+
+**Native testnet receipt (2026-12-31 UTC).** The authenticated web endpoints used Go directly with two independent simplewallet accounts, separate identity kits and a shared local Iroh store. The sender paid 0.1 tZANO plus 0.01 in fees. Block 5794 included `e6a020f4ededa1c238491a292c5c40f86ce38b280a578b2d44d47a84ee6f6d82`. The receiver matched the plaintext and transaction ID once. Immediate re-poll and a cold restart returned no duplicates. Recipient history showed a 151-character comment, no remote addresses and `show_sender=false`. The 3,462-byte transaction contained neither the literal prefix nor the test plaintext. These checks do not rule out traffic or payment metadata.
+
+The native reader also fetched the earlier v2 frame from block 5684 and rejected it at its supplied deadline. In a separate six-second wall-clock check with a new body, both Spore and the local Iroh index refused retrieval after expiry. Neither test demonstrates physical deletion of ciphertext. The earlier extension and cross-host tests used the external adapter. Mainnet and a native cross-host UI run remain outside this testnet milestone.
 
 Testnet rehearsal (2026-12-30). Zano v2.2.3.614 testnet reached the peer tip at height 5449. Spore authenticated to two fresh wallets over loopback and read zero messages from each. The v3 response omitted the transfers array with zero total and last index. The client accepts this case and still rejects incomplete nonempty pages. The temporary wallet servers used JWT with browser extension ID checking disabled for CLI access and were stopped after the probe. Keep this exception confined to isolated test wallets.
 

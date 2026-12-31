@@ -1,5 +1,4 @@
-// Package zano handles wallet-decrypted Zano comments. It never submits a
-// transfer or treats a remote address or comment as a sender credential.
+// Package zano handles wallet-decrypted Zano comments. It never treats a remote address or comment as a sender credential.
 package zano
 
 import (

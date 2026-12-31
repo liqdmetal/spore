@@ -603,8 +603,9 @@ func webchat(args []string) {
 	// EVM carrier for the browser E2 routes (Phase A of docs/NETWORK_EXPANSION.md).
 	// The daemon holds no EVM key: /e2/send answers with an UNSIGNED
 	// MyceliumMailbox.deliver() transaction for the browser wallet to sign.
+	zanoConfig := fs.String("zano-config", "", "absolute path to native Zano testnet wallet JSON config")
 	walletPath := fs.String("test-wallet", "", "trusted local Namada lab or Zano testnet wallet adapter")
-	e2chain := fs.String("e2-chain", "dero", "E2 carrier for the browser routes: dero (default; daemon signs via -wallet-rpc) or namada/zano (-test-wallet) or evm (browser wallet signs an unsigned deliver() tx)")
+	e2chain := fs.String("e2-chain", "dero", "E2 carrier for the browser routes: dero (default; daemon signs via -wallet-rpc) or namada/zano (-test-wallet, or -zano-config for native Zano testnet) or evm (browser wallet signs an unsigned deliver() tx)")
 	evmRPC := fs.String("evm-rpc", "", "evm: JSON-RPC endpoint (e.g. https://mainnet.base.org)")
 	evmMailbox := fs.String("evm-mailbox", "", "evm: deployed MyceliumMailbox contract address (0x…)")
 	evmAddress := fs.String("evm-address", "", "evm: this identity's EVM address (0x…) — Inbox logs addressed to it are read")
@@ -651,6 +652,9 @@ func webchat(args []string) {
 	// once at startup so a broken -e2-dir fails loudly instead of half-serving
 	// a UI whose send button then errors on every click.
 	var e2 *webE2
+	if *zanoConfig != "" && (*e2dir == "" || !strings.EqualFold(*e2chain, "zano")) {
+		log.Fatal("-zano-config requires -e2-dir and -e2-chain zano")
+	}
 	if *e2dir != "" {
 		if err := dero.ValidateSporeRingSize(*ringSize); err != nil {
 			log.Fatalf("web: %v", err)
@@ -665,7 +669,7 @@ func webchat(args []string) {
 			if *webToken == "" || !safehttp.HostIsLoopback(*listen) || *wrc != "" {
 				log.Fatal("test wallets require a loopback bind, -token and no DERO -wallet-rpc")
 			}
-			loaded.testWallet, err = newTestWallet(strings.ToLower(strings.TrimSpace(*e2chain)), *walletPath)
+			loaded.testWallet, err = configuredWallet(strings.ToLower(strings.TrimSpace(*e2chain)), *walletPath, *zanoConfig)
 			if err != nil {
 				log.Fatal(err)
 			}
@@ -722,7 +726,7 @@ func webchat(args []string) {
 			st := map[string]any{
 				"ok":       true,
 				"e2":       e2 != nil,
-				"can_send": e2 != nil && (isEVM || deroGate || (e2.testWallet != nil && *allowSpend)),
+				"can_send": e2 != nil && (isEVM || deroGate || (e2.testWallet.canSend() && *allowSpend)),
 				"can_recv": e2 != nil && (isEVM || deroGate || e2.testWallet != nil),
 				"wallet":   deroGate,
 				"evm":      isEVM,
@@ -730,6 +734,18 @@ func webchat(args []string) {
 			}
 			if e2 != nil {
 				st["chain"] = e2.chainName()
+				if e2.testWallet != nil && e2.testWallet.native != nil {
+					ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+					_, height, err := e2.testWallet.native.Status(ctx)
+					cancel()
+					st["network"] = "testnet"
+					st["zano_height"] = height
+					st["zano_ready"] = err == nil
+					if err != nil {
+						st["can_recv"] = false
+						st["can_send"] = false
+					}
+				}
 			}
 			writeJSON(w, st)
 			return
@@ -739,7 +755,7 @@ func webchat(args []string) {
 		// proxy gate (-wallet-rpc + -allow-browser-spend), because the daemon
 		// signs there; with the EVM carrier the browser's own wallet signs the
 		// unsigned mailbox transaction, so the loaded E2 kit is enough.
-		e2Gate := e2 != nil && (deroGate || e2.chainName() == "evm" || (e2.testWallet != nil && (*allowSpend || r.URL.Path == "/e2/recv")))
+		e2Gate := e2 != nil && (deroGate || e2.chainName() == "evm" || (e2.testWallet != nil && ((*allowSpend && e2.testWallet.canSend()) || r.URL.Path == "/e2/recv")))
 		if !e2Gate && deroGate {
 			if (r.URL.Path == "/e2/send" && r.Method == http.MethodPost) ||
 				(r.URL.Path == "/e2/recv" && r.Method == "GET") ||

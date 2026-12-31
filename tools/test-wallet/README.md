@@ -15,7 +15,24 @@ For automatic body retrieval, run the sender with `-store "disk://$hold"` and se
 
 This pairing is one-way. Use separate send and receive instances for the reverse direction. Each receiver still needs its own wallet history. The browser test used a confirmed wallet snapshot when that wallet ran on another host. The body store never supplies wallet history.
 
-## Zano
+## Native Zano testnet
+
+On Linux, use `-chain zano -zano-config "$config"` on the E2 CLI or `-e2-chain zano -zano-config "$config"` on `spore web`. This replaces `-test-wallet` for Zano. No Python process or SSH snapshot is required when the recipient wallet runs locally. Keep the E2 kit, body store and out-of-band contact pins. Use an absolute path for the JSON config. Replace the placeholders with your test wallet address and the absolute path of its private JWT file.
+
+```json
+{
+  "wallet_rpc": "127.0.0.1:12119",
+  "node_rpc": "127.0.0.1:12111",
+  "address": "<own Zx address>",
+  "jwt_file": "<private file path>"
+}
+```
+
+The file containing the wallet RPC secret must be owner-only (mode 0600), with at least 32 bytes of high-entropy secret material. Use a dedicated testnet simplewallet connected to the specified testnet daemon. The client checks the daemon version, synchronized peer count, tip and exact wallet address. It cannot independently attest which daemon the wallet uses. Keep both endpoints on loopback.
+
+Omit `recipient` for receive only. To allow sends, add a single `recipient` field containing the exact destination Zx address. Each send costs **0.1 tZANO plus 0.01 tZANO fee**. Disable automatic acknowledgements. Browser sends also require `-allow-browser-spend`. Bind the web server to loopback and use a separate web token. Check authenticated `/e2/status` for `zano_ready`, `zano_height`, `can_send` and `can_recv`. Readiness checks connectivity and identity. Balance is checked at send time. Never automatically retry an uncertain transfer.
+
+## Zano external adapter
 
 Use the testnet daemon on loopback port 12111 and a dedicated testnet simplewallet on 12119 with JWT enabled. Set `SPORE_ZANO_JWT_FILE` to a private file containing the matching high-entropy JWT secret. Keep wallet RPC isolated from browsers. The adapter checks the daemon testnet version and wallet address. It cannot attest that a separately started wallet connects to that daemon. Only configure test accounts.
 
@@ -58,3 +75,14 @@ Use `namada` for the isolated lab. The optional count defaults to one and is cap
 ## Local protocol
 
 Spore starts the adapter once per request with JSON on stdin and expects a single JSON reply of at most 1 MiB. Every reply echoes `network`. Actions are `status` (address and height), `post` (recipient and either a base64 shielded memo or comment, returning a txid), and `list` (optional min_height, returning decrypted notes or a v3 history object). No shell command is interpolated. Keep stdout free of logs.
+
+## Penumbra isolated lab
+
+The Go memo tests run offline by default. The optional bridge runs one shielded transfer of **1 locally generated penumbra**. Use a fresh private lab directory, two disposable wallets and a dedicated loopback-only node. Never point this harness at public infrastructure. The bridge parses the v2.0.6 CLI table for this experiment. A maintained adapter should use structured wallet data.
+
+1. Put the verified v2.0.6 `pd` and `pcli` binaries in the lab directory. Set `SPORE_PENUMBRA_LAB` to its absolute path. From that directory, initialize each of `alice` and `bob` with `./pcli --home "$PWD/$wallet" init --grpc-url http://127.0.0.1:28680 soft-kms generate`. Protect the generated recovery material.
+2. Generate the validator with `./pd network --network-dir "$PWD/local" generate --chain-id spore-penumbra-lab --allocation-address "$(./pcli --home "$PWD/alice" view address 0)"`. Set `SPORE_PENUMBRA_CHAIN` to the full generated ID from `local/node0/cometbft/config/genesis.json`.
+3. In the generated CometBFT config set RPC, P2P and proxy_app to loopback ports 28657, 28656 and 28658 respectively. Disable Prometheus and leave seeds and persistent peers empty. Run `./pd start --home "$PWD/local/node0/pd" -g 127.0.0.1:28680 -m 127.0.0.1:28681 -a 127.0.0.1:28658 -c http://127.0.0.1:28657` alongside `cometbft start --home "$PWD/local/node0/cometbft"` (tested with CometBFT 0.37.16).
+4. Export both variables and wait for the first commit. From the Spore checkout set `SPORE_PENUMBRA_LAB_BRIDGE="$PWD/tools/test-wallet/penumbra_lab.py"` for `go test -count=1 -run '^TestEncryptedDelivery$' ./internal/penumbra`. The bridge requires Python 3.11+. It records an exclusive attempt marker before sending. A failure after that point requires checking wallet history. To verify an existing memo without payment, supply it on stdin without a newline to `penumbra_lab.py --verify`.
+
+Stop the lab processes after the run. The lab uses one in-memory encrypted body store with independent Spore endpoints. Only the pointer crosses the chain.

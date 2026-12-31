@@ -195,12 +195,15 @@ func e2Carrier(fs *flag.FlagSet) (ratchetwire.ChainCarrier, error) {
 		}
 		return ""
 	}
+	if value("zano-config") != "" && !strings.EqualFold(value("chain"), "zano") {
+		return ratchetwire.ChainCarrier{}, errors.New("-zano-config requires -chain zano")
+	}
 	switch name := strings.ToLower(value("chain")); name {
 	case "namada", "zano":
 		if value("auto-ack") == "true" || value("allow-unpinned-e2") == "true" {
 			return ratchetwire.ChainCarrier{}, errors.New("test wallets require pinned receive and no automatic replies")
 		}
-		wallet, err := newTestWallet(name, value("test-wallet"))
+		wallet, err := configuredWallet(name, value("test-wallet"), value("zano-config"))
 		if err != nil {
 			return ratchetwire.ChainCarrier{}, err
 		}
@@ -419,6 +422,7 @@ func trimTrailingNewline(b []byte) []byte {
 func e2Common(fs *flag.FlagSet) {
 	fs.String("config", "", "config file path (default ~/.spore/config.json or $SPORE_CONFIG)")
 	fs.String("chain", "dero", "pointer carrier: dero|evm|solana|nostr|bitcoin|cosmos|ton|tron|lora|zec|namada|zano (xmr unsupported)")
+	fs.String("zano-config", "", "absolute path to native Zano testnet wallet JSON config")
 	fs.String("test-wallet", "", "absolute path to trusted local Namada lab or Zano testnet wallet adapter")
 	fs.Bool("zec-unverified", false, "enable experimental testnet Zallet carrier (each post sends 1 zatoshi plus fees)")
 	fs.String("zec-account", "", "Zallet account UUID for shielded history")
@@ -616,6 +620,15 @@ func sendE2Core(fs *flag.FlagSet, to, identity, bundle, bundleURL, bundleToken, 
 		return err
 	}
 	to = resolvedAddr
+	if flagValueOr(fs, "zano-config", "") != "" {
+		c, err := e2Carrier(fs)
+		if err != nil {
+			return err
+		}
+		if err := c.Chain.(*testWallet).native.CheckRecipient(to); err != nil {
+			return err
+		}
+	}
 	if pinned == "" {
 		pinned = resolvedPinned
 	}
@@ -1221,6 +1234,9 @@ func msgReplyE2(args []string) {
 	}
 	c, err := e2Carrier(fs)
 	check(err)
+	if wallet, ok := c.Chain.(*testWallet); ok && wallet.native != nil {
+		check(wallet.native.CheckRecipient(resolvedTo))
+	}
 	check(publishReplyPad(ep, sessionID, *ttl, func(raw []byte) error {
 		if _, err := c.PostPointer(context.Background(), resolvedTo, raw, 1); err != nil {
 			return err

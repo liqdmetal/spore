@@ -19,7 +19,7 @@ import (
 	"github.com/liqdmetal/spore/internal/chain"
 )
 
-// Wallet only reads a local wallet. No remote URLs, proxies or redirects.
+// Wallet accesses an authenticated local wallet. No remote URLs, proxies or redirects.
 type Wallet struct {
 	endpoint string
 	secret   []byte
@@ -51,9 +51,15 @@ func (w *Wallet) token(body []byte) string {
 const pageSize = 50
 
 func (w *Wallet) page(ctx context.Context, offset int) (json.RawMessage, error) {
-	body, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": "spore", "method": "get_recent_txs_and_info3", "params": map[string]any{
+	return w.call(ctx, "get_recent_txs_and_info3", map[string]any{
 		"order": "FROM_BEGIN_TO_END", "offset": offset, "count": pageSize, "exclude_unconfirmed": true, "exclude_mining_txs": false,
-	}})
+	})
+}
+func (w *Wallet) call(ctx context.Context, method string, params any) (json.RawMessage, error) {
+	body, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": "spore", "method": method, "params": params})
+	if err != nil {
+		return nil, err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, w.endpoint, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
