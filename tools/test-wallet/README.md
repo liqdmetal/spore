@@ -39,6 +39,10 @@ Build the local reader in Spore with `cargo build --locked --manifest-path tools
 
 The default transfer spends 0.2 local NAM plus a shielded fee with a gas limit of 100,000. For the smaller lab payment set `SPORE_LAB_PAYMENT=small` (0.05 NAM and 50,000 gas). Simulate first. There is no automatic fallback or retry. The lab reader is deliberately narrow. It reads the wallet's own viewing key, checks application results and recognizes a single MASPv5 section in a single transaction per block. Use a window of at most 1,024 blocks. This fixture parser does not support general public chain traffic. A production client needs a full transaction decoder and durable scan progress.
 
+## Housefire preflight
+
+Run `python3 housefire.py "$RPC_URL"` with Python 3.11+ and one or more public HTTPS RPC base URLs, without credentials. The output numbers endpoints in input order after removing duplicates. Exit 0 means at least one endpoint reported the documented Housefire chain ID, a synced node and two fresh blocks with increasing heights and timestamps and different hashes 30 seconds apart. A slow chain may need another check. The probe only reads `/status` and does not follow redirects. It cannot establish consensus or authorize a transaction. Cross-check against another operator before relying on an endpoint. The lab wallet remains restricted to the isolated chain.
+
 ## Read-only SSH sync
 
 Use a private directory on each receiving host. Install executable `inbox.py` there and point the receiving daemon’s `-test-wallet` at it with `SPORE_TEST_NETWORK` set. Keep browser spending disabled. The inbox only handles list requests. Go validates pointer contents, applies its height cursor and checks pinned contacts.
