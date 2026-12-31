@@ -721,12 +721,21 @@ and a second delivered slot left unburned, the watchdog reads green (`0`)
 while the unburned slot is inside its grace window and turns red (`1`) once it
 exits. That is the same polarity the local proof asserts.
 
-### STATUS: MyceliumMailbox on Base — PENDING
+### STATUS: MyceliumMailbox on Base — deployed, mainnet delivery pending
 
-- Base Sepolia rehearsal: address `0x…`, creation tx `0x…`, date …
-- Base mainnet: address `0x…`, creation tx `0x…`, deployer `0x…`, date …
-- Two-party E2E → receive → auto-burn → empty-slot proof: txids …
-- Default `-mailbox` (config `evm_mailbox`) shipped in: <release>
+On 2026-12-31 UTC, [Base mainnet creation](https://basescan.org/tx/0xc908c18bc0973635f24f6a7514e47846bb97cb04edf4b7033bfdce85b3d4dc96)
+landed in block 77489939. Use `-mailbox 0x02Df32b811760f84F7D85acd359BB2Eb0a570FD7`
+on chain 8453. Foundry cast deployed the pinned creation bytes. Two RPCs
+returned the expected runtime Keccak-256
+`0x1e69534e596daeab145b80c3a490b03bf5587ddd0d7d6141ebfb63c9a41a1d83`.
+Gate 5 and a release with a default mailbox remain open.
+
+The [Base Sepolia mailbox](https://sepolia.basescan.org/address/0x5a2ada8dbee55f3852857c2775f09fd49636a33b)
+passed the public Nostr rehearsal with the indexed `x` tag and a gas-based
+test funding check. The recipient decrypted the [delivery](https://sepolia.basescan.org/tx/0xbc8cde099966af9780c5af7f0dc23786bcc6502798fb0bb162183c8cf77ee010).
+After the [burn](https://sepolia.basescan.org/tx/0x7ddfe1aaf9e7a27391cb48be16c4ddddb144fe244c318804247defba4279c2ab),
+slot 2 returned empty bytes and a fresh scan found no message. This proves
+slot clearing only. Transaction history and relay copies may persist.
 
 ### Honest notes (sender-side reality)
 
