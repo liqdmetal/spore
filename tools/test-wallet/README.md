@@ -142,13 +142,15 @@ python3 -B test_carrier_preflight.py
 python3 carrier_preflight.py
 (cd spore_mailbox && leo test --prove)
 (cd aztec_wire && aztec-nargo test)
-(cd aztec_mailbox && aztec compile)
+python3 aztec_diagnostics.py && (cd aztec_mailbox && aztec compile --force --deny-warnings)
 python3 check_carrier_builds.py \
   spore_mailbox/build/spore_mailbox/spore_mailbox.aleo \
   aztec_mailbox/target/spore_mailbox-SporeMailbox.json
 ```
 
 **Aleo.** Use Leo 4.5.0. Create Alice, Bob and an unrelated observer once with `leo account new --network testnet --write` from three separate private directories. Load Alice's environment only for the sender. Use a private copy of the program for the estimate. Run `leo deploy --network testnet --endpoint https://api.explorer.provable.com/v1 --skip-deploy-certificate` without a broadcast flag. This estimate skips certificate generation. Repeat without `--skip-deploy-certificate` to include certificate generation. Leave `--broadcast` off. The build check verifies interface declarations only. It cannot establish end-to-end privacy. Only Alice needs fee credits for the first trial. The [official faucet](https://docs.aleo.org/participate/funding/faucet/index.html) supplies test credits. Check the existing balance and request history first.
+
+**Aztec compiler diagnostics.** Run `python3 aztec_diagnostics.py` from this directory with the pinned Aztec toolchain on PATH. It builds temporary copies of the mailbox and a one-field private event with no Spore dependency. Each compile uses `--force --deny-warnings` so cached artifacts cannot hide diagnostics. The script exits nonzero if either build fails, even when the reports match. A prior verification key or a passing interface check cannot clear this gate. Recheck both builds after an upstream fix, then rerun discovery and privacy tests before using the public testnet.
 
 **Aztec.** Use the [testnet toolchain](https://docs.aztec.network/developers/getting_started_on_testnet) at 6.2.0, including its own Nargo 1.0.0. The standalone library also passes on Nargo 1.1.0. Use a fresh wallet directory for each role. Pass the testnet URL explicitly. These commands prepare Alice once and simulate her deployment. They do not send a transaction.
 
