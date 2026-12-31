@@ -1,0 +1,8 @@
+[package]
+name = "aztec_test"
+type = "lib"
+
+[dependencies]
+aztec = { git = "https://github.com/aztec-labs-eng/aztec-nr", tag = "v6.2.0", directory = "aztec" }
+aztec_wire = { path = "../aztec_wire" }
+spore_mailbox = { path = "../aztec_mailbox" }

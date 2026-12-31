@@ -131,6 +131,29 @@ go test ./internal/ratchetwire -run TestPrivateCarrier
 
 The Leo tests run without proof generation. The Noir library tests payload encoding only. Never publish the raw fields in a public log.
 
+### Local carrier delivery checks
+
+Run `python3 aztec_txe.py` here with Aztec 6.2.0. It builds a fresh temporary workspace, calls the private mailbox as Alice and queries the test environment's private event oracle for Bob and an unrelated account. The event type is exported so tests can read its selector. Delivery remains private. The test expects one exact four-field event for Bob and none for the observer. This is a local simulation. The strict compiler gate below still applies to deployment.
+
+For Aleo use only disposable Leo 4.5.0 testnet profiles on Linux. Keep each profile's public address in `address` alongside its private `.env`. Use a private copy of the Leo program outside the checkout. Set `LAB` to the absolute directory containing `alice`, `bob` and `observer`, and `TOOLS` to this directory. Run from the program directory. The vector is synthetic. Never substitute a real message or use a broadcast flag. Treat the saved transaction and console output as sensitive.
+
+```sh
+set -eu
+umask 077
+trial=$(mktemp -d)
+vector=$(python3 -c 'print("[" + ",".join(str(x)+"u8" for x in [2,0]+list(range(1,65))+[255]*8+list(range(1,33))) + "]")')
+(
+  set -a
+  . "$LAB/alice/.env"
+  set +a
+  leo execute deliver "$(cat "$LAB/bob/address")" "$vector" --network testnet \
+    --endpoint https://api.explorer.provable.com/v1 --save "$trial" --yes
+) >"$trial.log" 2>&1
+python3 "$TOOLS/aleo_record_check.py" "$LAB" "$trial"/*
+```
+
+The verifier extracts only the encrypted record, passes each key to Leo through an anonymous file descriptor and checks Bob's address and every byte. It requires explicit decryption failures for both other profiles. Alice still knows the input and can see local execution output. This test does not establish a funded balance or chain inclusion.
+
 ### Aleo and Aztec testnet preparation
 
 Use disposable testnet profiles in separate owner-only directories outside the checkout. Keep the wallet CLI output private. Account creation can print private keys. Never reuse a local devnode key on a public network.

@@ -9,7 +9,7 @@ pub contract SporeMailbox {
     };
 
     #[event]
-    struct Envelope {
+    pub struct Envelope {
         pointer: [Field; 4],
     }
 

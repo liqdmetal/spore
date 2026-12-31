@@ -170,6 +170,8 @@ Both use the [Go carrier codec](../internal/ratchetwire/private_carrier.go) and 
 
 **Testnet setup (2026-12-31 UTC).** Both public endpoints returned advancing heights. Each network has separate disposable Alice, Bob and observer profiles. On Aztec the three accounts are registered locally only. Bob registered Alice for discovery. A sponsored account deployment simulation estimated 916 DA gas and 549,670 L2 gas for Alice. This does not guarantee fee sponsorship at submission. No faucet request, account deployment, program deployment or message broadcast was made.
 
+**Local delivery checks (2026-12-31 UTC).** Leo produced a saved execution without broadcasting. Bob decrypted the exact 106-byte v2 test vector from the output record. Alice and the observer both received explicit decryption errors for that record. In Aztec TXE, Bob discovered one private event with the expected four fields and the observer discovered none. The six compiler diagnostics persist. These [local checks](../tools/test-wallet/README.md#local-carrier-delivery-checks) establish neither public testnet inclusion nor a live Spore receive.
+
 Neither prototype registers a wallet route. Before enabling one, verify pinned receive, unknown and blocked sender rejection, replay after restart, off-chain expiry and the metadata visible to observers. [Testnet preparation](../tools/test-wallet/README.md#aleo-and-aztec-testnet-preparation).
 
 ### B3. Zano wallet comments
