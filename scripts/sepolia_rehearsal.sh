@@ -550,7 +550,7 @@ DELIVER_TX=$(grep -oE 'sent-e2 txid (0x[0-9a-f]{64})' "$ROOT/send.log" | awk '{p
 [[ -n "$DELIVER_TX" ]] || DELIVER_TX=$(first_hash_in "$ROOT/send.log")
 [[ -n "$DELIVER_TX" ]] || fail "send printed no pointer tx hash"
 ok "pointer delivered on chain: $DELIVER_TX"
-ok "body published to $NOSTR_STORE (the chain carried the 116-byte pointer only)"
+ok "body published to $NOSTR_STORE (the chain carried only the pointer)"
 
 step "proof: B decrypts (Inbox(to=B) log discovery + read)"
 GOT=0
@@ -647,7 +647,7 @@ receipt_lines "$CONTRACT" "$CREATION_CELL" "$DATE_UTC" "$DELIVER_TX" "$BURN_TX"
 cat <<EOF
 
 Rehearsal details (not for the STATUS block):
-- Bodies on the serverless commons ($NOSTR_STORE); the chain carried 116-byte pointers only.
+- Body store: $NOSTR_STORE. The chain carried only the pointer.
 - Sender signed through loopback proxy A ($ADDR_A); the recipient's proxy B ($ADDR_B) signed the burn.
 - Funding estimate at rehearsal time: ${FULL_TOTAL:-see $ROOT/estimate-full.txt} (re-run at deploy time — never fund from a stale number).
 - Workspace kept for inspection: $ROOT

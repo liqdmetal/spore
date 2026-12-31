@@ -721,14 +721,22 @@ and a second delivered slot left unburned, the watchdog reads green (`0`)
 while the unburned slot is inside its grace window and turns red (`1`) once it
 exits. That is the same polarity the local proof asserts.
 
-### STATUS: MyceliumMailbox on Base — deployed, mainnet delivery pending
+### STATUS: MyceliumMailbox on Base — mainnet delivery and burn verified
 
 On 2026-12-31 UTC, [Base mainnet creation](https://basescan.org/tx/0xc908c18bc0973635f24f6a7514e47846bb97cb04edf4b7033bfdce85b3d4dc96)
 landed in block 77489939. Use `-mailbox 0x02Df32b811760f84F7D85acd359BB2Eb0a570FD7`
 on chain 8453. Foundry cast deployed the pinned creation bytes. Two RPCs
 returned the expected runtime Keccak-256
 `0x1e69534e596daeab145b80c3a490b03bf5587ddd0d7d6141ebfb63c9a41a1d83`.
-Gate 5 and a release with a default mailbox remain open.
+A release with a default mailbox remains open.
+
+Gate 5 passed on 2026-12-31 UTC. The recipient retrieved the encrypted
+body from public Nostr relays and decrypted the [first mainnet message](https://basescan.org/tx/0x4e92d33c5be541ac0fb234083190fa9fd6201edf2794e3bbcc0b37abf6af26a1).
+Two RPCs returned a 164-byte JSON pointer in slot 0 at block 77527940
+and empty bytes at block 77527957 after the [recipient's auto-burn](https://basescan.org/tx/0x1a76bace85bbfd9055b68d9e0217a4322a9ad39116e0c5fd29aaf2f5e9ecd9ca).
+The inbox length remained 1 and a fresh-state rescan found no message.
+The burn clears current contract storage. Historical calldata, earlier
+state and copies of the encrypted body may remain available.
 
 The [Base Sepolia mailbox](https://sepolia.basescan.org/address/0x5a2ada8dbee55f3852857c2775f09fd49636a33b)
 passed the public Nostr rehearsal with the indexed `x` tag and a gas-based
