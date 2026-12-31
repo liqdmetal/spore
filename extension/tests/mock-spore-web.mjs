@@ -23,7 +23,7 @@ const BRIDGE_HTML = `<!doctype html>
 (() => {
   const ADDR = "${BRIDGE_ADDR}";
   const qs = new URLSearchParams(location.search);
-  const CHAIN = qs.get("chain") || "0x2105";
+  let CHAIN = qs.get("chain") || "0x2105";
   const REJECT = qs.get("reject") === "1";
   const calls = [];
   const mailbox = "0x02df32b811760f84f7d85acd359bb2eb0a570fd7";
@@ -36,6 +36,10 @@ const BRIDGE_HTML = `<!doctype html>
       const m = args && args.method;
       if (m === "eth_requestAccounts" || m === "eth_accounts") return Promise.resolve([ADDR]);
       if (m === "eth_chainId") return Promise.resolve(CHAIN);
+      if (m === "wallet_switchEthereumChain" && args.params[0].chainId === "0x2105") {
+        CHAIN = "0x2105";
+        return Promise.resolve(null);
+      }
       if (m === "eth_getTransactionByHash") return Promise.resolve({
         hash: args.params[0], input: "0x9dc29fac" + addr + word("0"), value: "0x0",
       });
@@ -132,6 +136,7 @@ export function startMockServer({ token = "", canSend = true } = {}) {
         wallet: state.evm ? false : canSend,
         evm: !!state.evm,
         chain: state.evm ? "evm" : "dero",
+        chain_id: state.evm ? state.evmChainId : undefined,
       });
     }
     if (req.method === "GET" && req.url === "/wallet/status") {

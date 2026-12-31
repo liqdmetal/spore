@@ -68,6 +68,7 @@ let walletNotice = "";
 async function renderBase() {
   $("deroHint").hidden = lastStatus?.chain !== "dero" || !!lastStatus.wallet;
   $("baseTools").hidden = lastStatus?.chain !== "evm";
+  $("switchBase").hidden = lastStatus?.chain_id !== 8453 || !evmWallet?.address || evmWallet.chainId === 8453;
   $("burnControls").hidden = !!evmWallet && evmWallet.chainId !== 8453;
   $("panelAutoBurn").checked = autoBurn;
   if ($("baseTools").hidden || $("connectWallet").disabled) return;
@@ -419,6 +420,23 @@ function connectPort() {
 function bind() {
   $("panelAutoBurn").onchange = e => chrome.storage.local.set({ autoBurn: e.target.checked });
   $("findWallets").onclick = () => connectWallet(true);
+  $("switchBase").onclick = async () => {
+    const button = $("switchBase");
+    button.disabled = true;
+    try {
+      const r = await chrome.runtime.sendMessage({type: "spore:switch-base"});
+      if (!r?.ok) throw Error(r?.error || "Could not verify Base. Reconnect your wallet.");
+      evmWallet = r.wallet;
+      walletNotice = "";
+      lastError = null;
+      applyConn();
+    } catch (err) {
+      walletNotice = err.message;
+      renderBase();
+    } finally {
+      button.disabled = false;
+    }
+  };
   $("connectWallet").onclick = () => connectWallet(false);
   async function connectWallet(discover) {
     walletNotice = "";

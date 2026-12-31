@@ -647,7 +647,6 @@ async function main() {
         return true;
       })()`
     );
-    await waitFor(() => mock.state.unsignedSends.length === 2, { timeout: 10000, label: "second POST /e2/send {unsigned}" });
     const chainErr = await waitFor(
       () =>
         evalIn(
@@ -668,6 +667,12 @@ async function main() {
       `window.__mockWalletCalls.filter((c) => c.method === "eth_sendTransaction").length`
     );
     check("no transaction was requested on the wrong chain", wrongChainCalls === 0, `sendTx calls=${wrongChainCalls}`);
+    check("wrong network blocked before preparing a body", mock.state.unsignedSends.length === 1);
+    await waitFor(() => evalIn(cdp, sessionId, '!document.getElementById("switchBase").hidden'), {label:"Base switch visible"});
+    await evalIn(cdp, sessionId, 'document.getElementById("switchBase").click()');
+    await waitFor(() => evalIn(cdp, sessionId, 'document.getElementById("baseState").textContent.includes("· Base")'), {label:"Base verified"});
+    check("switch requires a separate send", mock.state.unsignedSends.length === 1 &&
+      await evalIn(cdp, bridgeSession, 'window.__mockWalletCalls.filter(c => c.method === "wallet_switchEthereumChain").length === 1 && !window.__mockWalletCalls.some(c => c.method === "eth_sendTransaction")'));
     const outAfter = await evalIn(
       cdp,
       sessionId,

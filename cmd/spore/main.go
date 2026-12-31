@@ -40,6 +40,7 @@ import (
 	derodaemon "github.com/liqdmetal/spore/internal/daemon"
 	"github.com/liqdmetal/spore/internal/dero"
 	"github.com/liqdmetal/spore/internal/donate"
+	"github.com/liqdmetal/spore/internal/evm"
 	"github.com/liqdmetal/spore/internal/longmsg"
 	"github.com/liqdmetal/spore/internal/peer"
 	"github.com/liqdmetal/spore/internal/safehttp"
@@ -778,6 +779,11 @@ func webchat(args []string) {
 			}
 			if e2 != nil {
 				st["chain"] = e2.chainName()
+				if isEVM {
+					if deployment, ok := evm.MailboxDeploymentByAddress(e2.evmMailbox); ok {
+						st["chain_id"] = deployment.ChainID
+					}
+				}
 				if e2.testWallet != nil && e2.testWallet.native != nil {
 					ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 					_, height, err := e2.testWallet.native.Status(ctx)

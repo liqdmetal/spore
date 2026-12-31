@@ -128,7 +128,7 @@ async function evmWalletConnect(rdns, open = false, discover = false) {
 // EVM carrier (/e2/send answered {unsigned}): the daemon cannot sign, so ask
 // the connected wallet to submit the deliver() call. The wallet's own address
 // is the sender; the chain must match what the daemon expects.
-async function signEVMUnsigned(unsigned) {
+async function checkWallet(want, switchBase = false) {
   const cur = await chrome.storage.local.get({ evmWallet: null });
   const wallet = cur.evmWallet;
   if (!wallet || !wallet.address) {
@@ -138,14 +138,19 @@ async function signEVMUnsigned(unsigned) {
       kind: "evm-nowallet",
     };
   }
-  const want = Number(unsigned.chain_id) || 0;
   let have = Number(wallet.chainId) || 0;
   let haveName = wallet.chainName || evmChainName(have);
   // Ask the wallet for its live chain: the user may have switched networks
   // after connecting.
   const tab = await walletBridge();
   if (!tab) return { ok: false, error: "Open the wallet bridge and reconnect" };
-  const ch = await bridgeCall({ method: "eth_chainId", params: [], rdns: wallet.rdns }, tab);
+  const call = (method, params = []) => bridgeCall({ method, params, rdns: wallet.rdns }, tab);
+  let ch = await call("eth_chainId");
+  if (switchBase && want === 8453 && ch.ok && /^0x[0-9a-f]+$/i.test(ch.result) && Number(ch.result) !== want) {
+    const switched = await call("wallet_switchEthereumChain", [{ chainId: "0x2105" }]);
+    if (!switched.ok) return { ok: false, error: switched.error || "Network switch declined" };
+    ch = await call("eth_chainId");
+  }
   if (!want || !ch.ok || !/^0x[0-9a-f]+$/i.test(ch.result))
     return { ok: false, error: "Cannot verify wallet network", kind: "evm-chain" };
   if (ch.ok && typeof ch.result === "string") {
@@ -160,19 +165,28 @@ async function signEVMUnsigned(unsigned) {
   if (want && have !== want) {
     return {
       ok: false,
-      error: `wallet is on ${haveName} (chain ${have}) but the daemon expects chain ${want} — switch networks in the wallet and send again`,
+      error: `wallet is on ${haveName} (chain ${have}) but the daemon expects chain ${want}. ` +
+        (want === 8453 ? "Click Switch to Base in the side panel." : "Switch networks in your wallet."),
       kind: "evm-chain",
     };
   }
+  const accounts = await call("eth_accounts");
+  if (!accounts.ok || accounts.result?.[0]?.toLowerCase() !== wallet.address.toLowerCase())
+    return { ok: false, error: "Wallet account changed. Reconnect the sender.", kind: "evm-account" };
+  return { ok: true, wallet: { ...wallet, chainId: have, chainName: haveName }, tab };
+}
+
+async function signEVMUnsigned(unsigned) {
+  const want = Number(unsigned.chain_id) || 0;
+  const checked = await checkWallet(want);
+  if (!checked.ok) return checked;
+  const {wallet, tab} = checked;
   const tx = {
     from: wallet.address,
     to: unsigned.to,
     data: unsigned.data,
     value: unsigned.value || "0x0",
   };
-  const accounts = await bridgeCall({ method: "eth_accounts", params: [], rdns: wallet.rdns }, tab);
-  if (!accounts.ok || accounts.result?.[0]?.toLowerCase() !== wallet.address.toLowerCase())
-    return { ok: false, error: "Wallet account changed. Reconnect the sender.", kind: "evm-account" };
   tx.chainId = "0x" + want.toString(16);
   const sent = await bridgeCall({ method: "eth_sendTransaction", params: [tx], rdns: wallet.rdns }, tab);
   if (!sent.ok) {
@@ -333,6 +347,13 @@ async function sendMessageToPeer(to, msg) {
   }
   const client = await makeClient();
   try {
+    // Preparing a message writes a body and starts a session. Check first,
+    // then recheck against the unsigned transaction immediately before signing.
+    const status = await client.status();
+    if (status.chain === "evm" && status.chain_id) {
+      const ready = await checkWallet(status.chain_id);
+      if (!ready.ok) return ready;
+    }
     const r = await client.send(recipient, text);
     let txid = r.txid || "";
     const viaEVM = !!r.unsigned;
@@ -433,6 +454,16 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           providers: providers || [],
           bridgeTabs: tab ? 1 : 0,
         });
+        break;
+      }
+      case "spore:switch-base": {
+        if (_sender.url?.split(/[?#]/)[0] !== chrome.runtime.getURL("sidepanel.html") ||
+            (await (await makeClient()).status()).chain_id !== 8453) {
+          sendResponse({ ok: false, error: "Select a Base daemon first." });
+          break;
+        }
+        const result = await checkWallet(8453, true);
+        sendResponse({ok: result.ok, wallet: result.wallet, error: result.error});
         break;
       }
       case "spore:evm-wallet-connect":
