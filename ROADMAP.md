@@ -5,6 +5,20 @@
 [`docs/CARRIER_MATRIX.md`](docs/CARRIER_MATRIX.md). This roadmap tracks done vs.
 remaining; it does not re-state live status.*
 
+## Cross-network messaging
+
+- [x] **Base ↔ DERO pilot.** One operator sent a Base message, verified
+  decryption on DERO and routed a reply back to Base. The recipient approved
+  a burn in Phantom. The reply slot went from 164 bytes to zero.
+- [ ] **Next test.** Two people on separate devices exchange pinned invites,
+  send both ways and verify receipt after going offline. Check expiry, wrong
+  pins and duplicate protection after restart.
+- [ ] **Automatic burn prompt.** Verify that a fresh delivery triggers
+  exactly one wallet prompt without clicking Burn. Wallet approval is required.
+
+See the [network roadmap](docs/NETWORK_EXPANSION.md#any-network-to-any-network)
+for the pilot setup, operator requirements and privacy limits.
+
 ## Shipped
 
 ### Transport + privacy core

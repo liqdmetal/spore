@@ -9,11 +9,13 @@
 > |---|---|---|
 > | A1 | Base mainnet mailbox | `[x]` Deployed, CLI delivery and auto-burn verified. [Receipts](LIVE_NODES.md) |
 > | A2a | Base web send and receive | `[x]` Unsigned delivery, Phantom submission and mainnet receive verified. |
-> | A2b | Browser wallet round trip through the Base mailbox | `[~]` Manual Phantom burn verified on mainnet. The extension must still trigger the approval prompt on a fresh delivery. |
+> | A2b | Browser wallet round trip through the Base mailbox | `[x]` Phantom sent on Base and approved the reply burn after the DERO round trip. |
+> | A2c | Automatic extension burn request | `[~]` Verify one unsolicited approval prompt for a fresh, decrypted reply with auto-burn enabled. No prompt on replay. |
 > | A3 | Solana second-party confirmation receipt | `[ ]` blocked: a second person's wallet on their own machine |
 > | A4 | Extension panel EVM send flow | `[x]` panel takes `{unsigned}`, queries the wallet's live chain id, refuses on mismatch (banner names both chains, no bubble), submits `eth_sendTransaction` (from = wallet, to = mailbox, data = calldata, value 0x0) and records the wallet txid (`via: evm`, bubble labelled `evm tx`); no-wallet refusal; verified against the mock EIP-6963 provider page (28/28 mock E2E). Real browser wallet round trip tracked in A2b |
 > | A5 | Extension panel EVM receive rendering | `[x]` Recipient reported the message in the Chrome side panel. Base block 77,785,715 delivered slot 0. Block 77,802,564 cleared it through a separate manual wallet page. |
-> | R1 | [Any network to any network](#any-network-to-any-network) | `[~]` Base ↔ DERO mainnet receipts verified with one operator. Next, independent devices and operators. |
+> | R1 | [Base ↔ DERO pilot](#any-network-to-any-network) | `[x]` Single-operator mainnet round trip and Base reply burn verified. |
+> | R2 | Independent Base and DERO users | `[ ]` Next, repeat with separate devices and independently controlled wallets. |
 > | B1 | Zcash shielded memo carrier — feasibility | `[x]` findings below: feasible as a **Zallet wallet-RPC carrier** (like DERO's wallet RPC), not as a pure-Go light client (building the shielded tx needs librustzcash; a light mode would be a Rust sidecar) |
 > | B1a | Zcash E2 carrier | `[x]` Verified Ironwood delivery and body expiry on testnet, blocked-contact handling in local E2 tests and wallet privacy policy with unsigned controls. Testnet only. |
 > | B2 | Namada shielded memo carrier | `[~]` Shielded local v1 and v2 delivery, extension UI, history sync and expiry verified. Public testnet pending. |
@@ -44,6 +46,21 @@ destination writer. Test both directions independently, including malformed
 and expired input, duplicate delivery, ambiguous submission and relay outage.
 Require live receipts before marking a direction live. Never imply that a
 burn on one chain deletes the other chain's history.
+
+### Mainnet results
+
+One operator ran two pinned Spore identities with a shared encrypted body
+store. The Base delivery finalized before forwarding. Alice decrypted the
+message on DERO and replied through Engram. The operator verified the reply
+in the sender's outgoing history after six additional topoheights. The Base
+mailbox received the matching pointer. Each DERO transfer cost one atomic
+unit of postage and 181 atomic units in fees.
+
+The recipient approved the Base burn in Phantom. Reads immediately before
+and after the burn block showed 164 bytes and zero bytes in the reply slot.
+The receipt proves the burn but cannot show what triggered the prompt.
+The original relay slot, transaction history and any saved copies are
+separate. Independent operators and devices remain untested.
 
 ### Base → DERO operator pilot
 

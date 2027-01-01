@@ -10,8 +10,10 @@ Two commands: `spore init` then `spore msg send-e2 …`. (`spore demo` runs with
 no chain and no wallet if you just want to see it work.)
 
 **Using different networks?** The [Base ↔ DERO pilot](docs/NETWORK_EXPANSION.md#any-network-to-any-network)
-works in both directions locally. A relay operator pays destination postage.
-Two-person mainnet verification is pending.
+completed a mainnet round trip with one operator and a shared encrypted body
+store. The operator paid destination postage. A wallet-approved burn cleared
+the Base reply slot. The next test uses two people on separate devices.
+Build from source for this pilot. The v0.19.0 binaries predate routing.
 
 **Install (checksum-verified `spore`; optional `spore-peer` when the selected
 release provides a matching asset):**
