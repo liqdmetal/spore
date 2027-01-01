@@ -127,7 +127,9 @@ const boolCensusPinnedTrueDefaults = 3
 // It defaults to FALSE and, when set, contacts no store at all: it prints the
 // holder topic derived from the ticket and stops.
 // 72: spore route -submit defaults to false. Preview must never spend postage.
-const boolCensusPinnedSites = 72
+// 73: spore route -dero-outgoing defaults to false. Sender-side verification
+// requires explicit selection and leaves the separate -submit gate in place.
+const boolCensusPinnedSites = 73
 
 // justifiedTrueDefaults names every bool that is ON unless the user says
 // otherwise, with the reason its ON state is the safe one.
